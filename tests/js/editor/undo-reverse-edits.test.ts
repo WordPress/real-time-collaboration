@@ -92,6 +92,22 @@ function harness( userId = 1, clientId = 11, options: WireLinkOptions = {} ) {
 
 		return envelopes;
 	};
+	/**
+	 * Makes a local edit that joins the current undo step, the way the
+	 * provider does for a change still in progress (a later key of a run).
+	 *
+	 * @param intents The edits.
+	 * @return The edits as the session sent them.
+	 */
+	const editMore = (
+		intents: Array< { type: string; payload: Record< string, unknown > } >
+	) => {
+		const envelopes = session.authorFromEditor( intents );
+
+		history.record( session, envelopes, false );
+
+		return envelopes;
+	};
 	const undo = {
 		undo: () => history.undo( session ),
 		redo: () => history.redo( session ),
@@ -100,7 +116,7 @@ function harness( userId = 1, clientId = 11, options: WireLinkOptions = {} ) {
 	const serverText = ( syncId: string, field = 'content' ) =>
 		getBlock( wire.doc(), syncId )?.fields[ field ]?.text;
 
-	return { wire, session, link, undo, edit, serverText };
+	return { wire, session, link, undo, edit, editMore, serverText };
 }
 
 describe( 'undo: the reverse of one text edit', () => {
@@ -360,6 +376,84 @@ describe( 'undo: the reverse edits', () => {
 		expect( serverText( 'tail' ) ).toBe( ' PEERworld' );
 		// The tab shows the same: nothing of the redo is on screen.
 		expect( session.getDocument() ).toEqual( wire.doc() );
+	} );
+
+	it( 'undo of a burst of same-spot forward Deletes restores the text in order', () => {
+		// A burst of forward Deletes at one spot coalesces into one undo
+		// step. Reversing them must put the letters back in their original
+		// order, not mirrored (issue #206).
+		const { link, undo, edit, editMore, serverText } = harness();
+
+		// Caret before "Hello"; Delete five times to remove the word. Each
+		// keystroke is its own batch, all in one step.
+		edit( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 0, 1, '' ),
+				},
+			},
+		] );
+		link.settle();
+		for ( let i = 0; i < 4; i++ ) {
+			editMore( [
+				{
+					type: 'edit_text',
+					payload: {
+						syncId: 'p1',
+						field: 'content',
+						ops: changeOps( 0, 1, '' ),
+					},
+				},
+			] );
+			link.settle();
+		}
+		expect( serverText( 'p1' ) ).toBe( ' world' );
+
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
+	} );
+
+	it( 'undo of a burst of Backspaces restores the text in order', () => {
+		// Backspace removes right-to-left, the opposite of the forward-Delete
+		// burst above. Reversing the run must still put the letters back in
+		// their original order, not mirrored (the pair guards both gestures).
+		const { link, undo, edit, editMore, serverText } = harness();
+
+		// Caret after "Hello world"; Backspace five times to remove "world".
+		// Each keystroke removes the character before the caret.
+		edit( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 10, 1, '' ),
+				},
+			},
+		] );
+		link.settle();
+		for ( let offset = 9; offset >= 6; offset-- ) {
+			editMore( [
+				{
+					type: 'edit_text',
+					payload: {
+						syncId: 'p1',
+						field: 'content',
+						ops: changeOps( offset, 1, '' ),
+					},
+				},
+			] );
+			link.settle();
+		}
+		expect( serverText( 'p1' ) ).toBe( 'Hello ' );
+
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
 	} );
 
 	it( 'a settled text edit undoes and redoes, converging on the server', () => {

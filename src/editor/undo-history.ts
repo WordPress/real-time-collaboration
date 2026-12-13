@@ -4,7 +4,10 @@
 import { mintSyncId } from '../engines/intent-log/sync-id.js';
 import type { IntentEnvelope } from '../engines/intent-log/engine-types';
 import type { IntentLogSession } from '../engines/intent-log-session';
-import { deriveInverses } from '../engines/intent-log-undo';
+import {
+	deriveInverses,
+	deriveTextRunInverse,
+} from '../engines/intent-log-undo';
 
 /*
  * Undo and redo for the records the engine syncs.
@@ -290,7 +293,7 @@ export function createUndoHistory(): UndoHistory {
 		const currentDoc = session.getDocument();
 		const envelopes: IntentEnvelope[] = [];
 		const transactions = new Map< string, string >();
-		// The latest accepted edit is reversed first.
+		// The accepted edits in the order the server applied them.
 		const accepted = step.members
 			.flatMap( ( member ) => {
 				if (
@@ -303,9 +306,75 @@ export function createUndoHistory(): UndoHistory {
 
 				return [];
 			} )
-			.sort( ( a, b ) => b.seq - a.seq );
+			.sort( ( a, b ) => a.seq - b.seq );
 
-		for ( const { entry, seq } of accepted ) {
+		// A run of adjacent text edits on one field — a burst of keystrokes
+		// coalesced into one step — is reversed as a whole, so the restored
+		// text keeps its original order whatever the gesture that removed it
+		// (forward Delete and Backspace remove in opposite directions, and
+		// reversing edit by edit would mirror one of them). A run is only
+		// composed when its rows are adjacent in history: a foreign edit in
+		// between is a genuine concurrency, reversed edit by edit instead.
+		const isTextEdit = ( entry: IntentEnvelope ): boolean =>
+			'edit_text' === entry.type &&
+			! entry.payloadParts &&
+			'string' === typeof entry.payload.syncId &&
+			'string' === typeof entry.payload.field;
+
+		const sameField = ( a: IntentEnvelope, b: IntentEnvelope ): boolean =>
+			a.payload.syncId === b.payload.syncId &&
+			a.payload.field === b.payload.field;
+
+		let index = 0;
+
+		while ( index < accepted.length ) {
+			let run = 1;
+
+			if ( isTextEdit( accepted[ index ].entry ) ) {
+				while (
+					index + run < accepted.length &&
+					accepted[ index + run ].seq ===
+						accepted[ index + run - 1 ].seq + 1 &&
+					isTextEdit( accepted[ index + run ].entry ) &&
+					sameField(
+						accepted[ index ].entry,
+						accepted[ index + run ].entry
+					)
+				) {
+					run++;
+				}
+			}
+
+			if ( run > 1 ) {
+				const members = accepted.slice( index, index + run );
+				const docBefore = session.getDocumentAt( members[ 0 ].seq );
+
+				if ( docBefore ) {
+					const inverse = deriveTextRunInverse(
+						members.map( ( member ) => member.entry ),
+						docBefore
+					);
+
+					if ( inverse ) {
+						// Authored after the whole run: it already undoes the
+						// run itself, and the session moves it past what other
+						// people did since.
+						envelopes.push(
+							...session.authorAt( [ inverse ], {
+								seq: members[ run - 1 ].seq + 1,
+							} )
+						);
+					}
+				}
+
+				index += run;
+
+				continue;
+			}
+
+			const { entry, seq } = accepted[ index ];
+			index++;
+
 			const docBefore = session.getDocumentAt( seq );
 
 			if ( ! docBefore ) {
