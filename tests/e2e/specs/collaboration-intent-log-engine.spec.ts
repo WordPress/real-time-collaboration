@@ -2158,6 +2158,17 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 			timeout: 20000,
 		} );
 
+		// Close the typing undo level, so the forward-Delete burst that
+		// follows is a SEPARATE step (the two-step history #207 is about). A
+		// real person pauses between typing a line and deleting part of it,
+		// which ends the level on its own; under automation the keystrokes
+		// run back to back and would otherwise coalesce into one step.
+		await page1.evaluate( () =>
+			( window as any ).wp.data
+				.dispatch( 'core/block-editor' )
+				.__unstableMarkLastChangeAsPersistent()
+		);
+
 		// Caret before the first digit: start of line, then past
 		// "I am gitesh " (12 characters).
 		await page1.keyboard.press( 'Home' );
@@ -2180,6 +2191,11 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 		await expect( paragraph ).toHaveText( 'I am gitesh 12345', {
 			timeout: 20000,
 		} );
+
+		// Collaborative undo needs the previous step's reverse edits settled
+		// (accepted + acked) before the next undo, so let the first undo land
+		// before pressing again.
+		await page1.waitForTimeout( 3000 );
 
 		// Second undo: the whole typed line is taken back, leaving an empty
 		// paragraph — not the leading "I am gitesh " stripped away (#207).
