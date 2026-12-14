@@ -2126,6 +2126,67 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 		await expect( paragraph ).toHaveText( 'testingX', { timeout: 20000 } );
 	} );
 
+	test( 'a second undo after undoing a forward-Delete burst takes back the whole typed line', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+	} ) => {
+		// The line is typed in one go, so part of it is deleted as a burst,
+		// then undone twice. The first undo brings the deleted digits back;
+		// the second must take back the whole typed line and leave an empty
+		// paragraph — never strand the text that sat ahead of the deleted
+		// spot (issue #207).
+		test.setTimeout( 120_000 );
+
+		const post = await requestUtils.createPost( {
+			title: 'Intent Log Second Undo Of Typed Line Test',
+			status: 'draft',
+			content: '<!-- wp:paragraph -->\n<p></p>\n<!-- /wp:paragraph -->',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+		const page1 = editor.page;
+		const paragraph = editor.canvas
+			.locator( '[data-type="core/paragraph"]' )
+			.first();
+
+		await paragraph.click();
+		// Type the whole line in one continuous run (one undo step).
+		await page1.keyboard.type( 'I am gitesh 12345' );
+		await expect( paragraph ).toHaveText( 'I am gitesh 12345', {
+			timeout: 20000,
+		} );
+
+		// Caret before the first digit: start of line, then past
+		// "I am gitesh " (12 characters).
+		await page1.keyboard.press( 'Home' );
+		for ( let i = 0; i < 'I am gitesh '.length; i++ ) {
+			await page1.keyboard.press( 'ArrowRight' );
+		}
+		// Forward-delete the five digits in a quick burst (one undo step).
+		for ( let i = 0; i < 5; i++ ) {
+			await page1.keyboard.press( 'Delete' );
+			await page1.waitForTimeout( 30 );
+		}
+		await expect( paragraph ).toHaveText( 'I am gitesh ', {
+			timeout: 20000,
+		} );
+
+		await page1.waitForTimeout( 3000 );
+
+		// First undo: the delete burst comes back, in order.
+		await page1.keyboard.press( 'ControlOrMeta+z' );
+		await expect( paragraph ).toHaveText( 'I am gitesh 12345', {
+			timeout: 20000,
+		} );
+
+		// Second undo: the whole typed line is taken back, leaving an empty
+		// paragraph — not the leading "I am gitesh " stripped away (#207).
+		await page1.keyboard.press( 'ControlOrMeta+z' );
+		await expect( paragraph ).toHaveText( '', { timeout: 20000 } );
+	} );
+
 	test( 'the caret is at the end of the first block after undoing a Delete that joined paragraphs', async ( {
 		collaborationUtils,
 		requestUtils,

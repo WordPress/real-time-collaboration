@@ -325,9 +325,17 @@ document), and `outbox` (every edit the server has not answered).
   list (`authorShown`). The caret is moved through the same rows when they
   are shown.
 - **An edit worked out on an older stored document** (the reverse of an
-  edit, for undo) is moved past everything since (`authorAt`). It is
-  combined with the tab's own later edits without review: undo reverses the
-  newest edit first, so those cancel out along the way.
+  edit, for undo) is moved past everything since (`authorAt`). Rows by
+  other tabs are rebased over with the usual rules (a clash sets it aside).
+  The tab's own later rows from the undo stacks are **passed over
+  untouched**: undo reverses the newest edit first, so each own later step
+  and the reverse edit that undid it are both in the range and net to
+  zero — transforming the inverse over only one half of such a pair (a
+  delete without its later reinsertion) is what used to strand untouched
+  text (#207). The tab's own rows that are not on an undo stack — the
+  `undoIgnore` reconciliation and save writes (`ownNonUndoableIntentIds`),
+  and its own unanswered edits — are live, so they are combined with the
+  edit the way the library does, without review.
 
 The safety check for the send rule is `followsOwnRow`: a fresh edit that
 names a position with a row by the same tab after it was sent too early,

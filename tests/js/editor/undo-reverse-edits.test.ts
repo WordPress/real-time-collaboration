@@ -456,6 +456,65 @@ describe( 'undo: the reverse edits', () => {
 		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
 	} );
 
+	it( 'a second undo after undoing a forward-Delete burst takes back the whole typed run', () => {
+		// The person types a run, forward-Deletes part of it as a burst,
+		// then undoes twice. The first undo brings the deleted text back;
+		// the second must take back the WHOLE typed run and restore what was
+		// there before it — never strand the text that sat ahead of the
+		// deleted spot (issue #207). Redo is the exact inverse.
+		const { link, undo, edit, editMore, serverText } = harness();
+		const base = 'Hello world'.length; // 11
+		const op = ( offset: number, del: number, ins: string ) => ( {
+			type: 'edit_text',
+			payload: {
+				syncId: 'p1',
+				field: 'content',
+				ops: changeOps( offset, del, ins ),
+			},
+		} );
+
+		// Type " 12345" at the end of the paragraph, one key per batch, all
+		// in one undo step.
+		const typed = ' 12345';
+		edit( [ op( base, 0, typed[ 0 ] ) ] );
+		link.settle();
+		for ( let i = 1; i < typed.length; i++ ) {
+			editMore( [ op( base + i, 0, typed[ i ] ) ] );
+			link.settle();
+		}
+		expect( serverText( 'p1' ) ).toBe( 'Hello world 12345' );
+
+		// Caret before the first digit (offset 12); forward-Delete the five
+		// digits in a burst, all in one undo step.
+		edit( [ op( base + 1, 1, '' ) ] );
+		link.settle();
+		for ( let i = 0; i < 4; i++ ) {
+			editMore( [ op( base + 1, 1, '' ) ] );
+			link.settle();
+		}
+		expect( serverText( 'p1' ) ).toBe( 'Hello world ' );
+
+		// First undo: the digits come back, in order.
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world 12345' );
+
+		// Second undo: the whole typed run is taken back, leaving the text
+		// that was there before it — not the leading text stripped away.
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
+
+		// Redo retraces the two undos exactly.
+		undo.redo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world 12345' );
+
+		undo.redo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world ' );
+	} );
+
 	it( 'a settled text edit undoes and redoes, converging on the server', () => {
 		const { link, undo, edit, serverText } = harness();
 
