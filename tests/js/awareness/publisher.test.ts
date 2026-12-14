@@ -13,8 +13,8 @@ import {
 /**
  * Internal dependencies
  */
-import type { BlockTreeReader } from '../../../src/awareness/block-id';
-import { createPresencePublisher } from '../../../src/awareness/publisher';
+import type { BlockTreeReader } from '../../../plugins/real-time-collaboration/src/awareness/block-id';
+import { createPresencePublisher } from '../../../plugins/real-time-collaboration/src/awareness/publisher';
 
 /**
  * A tiny block tree: three paragraphs, the first two with a syncId.

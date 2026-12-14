@@ -232,7 +232,7 @@ if ( 'engines' !== SUITE ) {
 }
 
 const ENV_CONFIG = process.env.BENCH_WPENV_CONFIG ?? '.wp-env.tests.json';
-const ENV_CWD = `wp-content/plugins/${ path.basename( process.cwd() ) }`;
+const ENV_CWD = 'real-time-collaboration';
 const OUT_DIR = args.out ?? 'bench-results';
 const SEED = Number( args.seed ?? 42 );
 const KNOWN_ENGINES = [ 'intent-log' ];

@@ -13,25 +13,25 @@ import {
 	engineDocumentToBlocks,
 	type BridgeBlock,
 	type DerivedIntents,
-} from '../../../src/engines/intent-log-bridge';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log-bridge';
 import {
 	createIntentLogSession,
 	INTENT_LOG_UPDATE_TYPES,
-} from '../../../src/engines/intent-log-session';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log-session';
 import {
 	createDocument,
 	canonicalJson,
-} from '../../../src/engines/intent-log/document.js';
-import { htmlToField } from '../../../src/engines/intent-log/rich-text.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { htmlToField } from '../../../plugins/real-time-collaboration/src/engines/intent-log/rich-text.js';
 import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../src/engines/intent-log/rebase.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import type {
 	EngineDocument,
 	IntentEnvelope,
-} from '../../../src/engines/intent-log/engine-types';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
 
 const paragraph = (
 	syncId: string,

@@ -16,7 +16,7 @@ import {
 	resetTypingTracker,
 	startTypingTracker,
 	useTypingHold,
-} from '../../../src/review/typing-hold';
+} from '../../../plugins/real-time-collaboration/src/review/typing-hold';
 
 import { withCoreBlocks } from './core-blocks';
 

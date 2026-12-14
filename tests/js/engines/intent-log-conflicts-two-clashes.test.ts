@@ -6,19 +6,19 @@ import { describe, expect, it } from '@jest/globals';
 /**
  * Internal dependencies
  */
-import { buildConflictRecords } from '../../../src/engines/intent-log-conflicts';
+import { buildConflictRecords } from '../../../plugins/real-time-collaboration/src/engines/intent-log-conflicts';
 import {
 	createIntentLogSession,
 	INTENT_LOG_UPDATE_TYPES,
-} from '../../../src/engines/intent-log-session';
-import { getBlock } from '../../../src/engines/intent-log/document.js';
-import { createIntent } from '../../../src/engines/intent-log/intents.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log-session';
+import { getBlock } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { createIntent } from '../../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
 import {
 	createServer,
 	serverIngestBatch,
-} from '../../../src/engines/intent-log/rebase.js';
-import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
-import type { IntentEnvelope } from '../../../src/engines/intent-log/engine-types';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
+import { changeOps } from '../../../plugins/real-time-collaboration/src/engines/intent-log/text-ops.js';
+import type { IntentEnvelope } from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
 import { documentFromBlocks, paragraph } from '../known-defects/helpers';
 
 /*

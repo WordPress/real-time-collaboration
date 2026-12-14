@@ -6,22 +6,22 @@ import { describe, expect, it } from '@jest/globals';
 /**
  * Internal dependencies
  */
-import { createDocument } from '../../../src/engines/intent-log/document.js';
-import { applyIntent } from '../../../src/engines/intent-log/reducer.js';
-import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
+import { createDocument } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { applyIntent } from '../../../plugins/real-time-collaboration/src/engines/intent-log/reducer.js';
+import { changeOps } from '../../../plugins/real-time-collaboration/src/engines/intent-log/text-ops.js';
 import type {
 	EngineDocument,
 	IntentEnvelope,
 	TextOp,
-} from '../../../src/engines/intent-log/engine-types';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
 import {
 	caretInFrontOfDelete,
 	createEditorBlockBuilder,
 	moveSelection,
 	moveSelectionByText,
-} from '../../../src/editor/apply';
-import { createBlockIdentityTable } from '../../../src/editor/identity';
-import { deriveInverses } from '../../../src/engines/intent-log-undo';
+} from '../../../plugins/real-time-collaboration/src/editor/apply';
+import { createBlockIdentityTable } from '../../../plugins/real-time-collaboration/src/editor/identity';
+import { deriveInverses } from '../../../plugins/real-time-collaboration/src/engines/intent-log-undo';
 
 /**
  * Applies one edit to a document.

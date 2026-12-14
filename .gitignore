@@ -3,7 +3,10 @@
 /vendor
 
 # Build output
-/build
+/plugins/*/build
+
+# Where wp-env and Playground mount the root gutenberg/ for the plugin to load
+/plugins/real-time-collaboration/gutenberg
 
 # Environment / tooling caches
 /.wp-env.override.json

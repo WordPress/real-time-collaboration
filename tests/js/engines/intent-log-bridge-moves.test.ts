@@ -10,7 +10,7 @@ import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../src/engines/intent-log/rebase.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import {
 	blockOrder,
 	captureEdits,

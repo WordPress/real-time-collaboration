@@ -251,7 +251,7 @@ function wpEnvWorkDirectory( configBasename = '.wp-env.json' ) {
 		// mounts the same plugin, so its work dir would also match — skip
 		// the `-tests-` variant or a stopped dev env reads as running on
 		// the tests site's port.
-		const needle = `${ REPO_ROOT }:/var/www/html/wp-content/plugins/real-time-collaboration`;
+		const needle = `${ REPO_ROOT }/plugins/real-time-collaboration:/var/www/html/wp-content/plugins/real-time-collaboration`;
 		for ( const entry of readdirSync( home ) ) {
 			if ( entry.includes( '-tests-' ) ) {
 				continue;
@@ -358,7 +358,7 @@ async function ensurePluginsReady() {
 				'Run: cd gutenberg && npm install --ignore-scripts && npm run build'
 		);
 	}
-	if ( ! existsSync( path.join( REPO_ROOT, 'build/wp-rtc.js' ) ) ) {
+	if ( ! existsSync( path.join( REPO_ROOT, 'plugins/real-time-collaboration/build/wp-rtc.js' ) ) ) {
 		throw new Error(
 			"The plugin's client bundle is not built, so the editor has no engines or transports.\n" +
 				'Run: npm run build'
@@ -584,8 +584,8 @@ async function runDoctorMode() {
 	};
 
 	process.stdout.write( 'Builds:\n' );
-	if ( existsSync( path.join( REPO_ROOT, 'build/wp-rtc.js' ) ) ) {
-		ok( 'plugin client bundle (build/wp-rtc.js)' );
+	if ( existsSync( path.join( REPO_ROOT, 'plugins/real-time-collaboration/build/wp-rtc.js' ) ) ) {
+		ok( 'plugin client bundle (plugins/real-time-collaboration/build/wp-rtc.js)' );
 	} else {
 		fail(
 			'plugin client bundle missing — the editor has no engines or transports',

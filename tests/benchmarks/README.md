@@ -727,7 +727,7 @@ Under wp-env, the plugin is mounted at
 `wp-content/plugins/<checkout-dir-name>`:
 
 ```bash
-npx wp-env run cli --env-cwd=wp-content/plugins/$(basename "$PWD") \
+npx wp-env run cli --env-cwd=real-time-collaboration \
     wp eval-file tests/benchmarks/benchmark.php engine=intent-log
 ```
 

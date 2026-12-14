@@ -13,31 +13,31 @@ import { describe, expect, it } from '@jest/globals';
 /**
  * Internal dependencies
  */
-import { createDocument } from '../../../src/engines/intent-log/document.js';
+import { createDocument } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../src/engines/intent-log/rebase.js';
-import { applyIntent } from '../../../src/engines/intent-log/reducer.js';
-import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
+import { applyIntent } from '../../../plugins/real-time-collaboration/src/engines/intent-log/reducer.js';
+import { changeOps } from '../../../plugins/real-time-collaboration/src/engines/intent-log/text-ops.js';
 import {
 	buildConflictRecords,
 	coveringRun,
 	topMostIds,
 	type ConflictDeps,
-} from '../../../src/engines/intent-log-conflicts';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log-conflicts';
 import type {
 	EngineBlock,
 	EngineDocument,
 	IntentEnvelope,
-} from '../../../src/engines/intent-log/engine-types';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
 import {
 	createIntentLogSession,
 	INTENT_LOG_UPDATE_TYPES,
 	type IntentLogProposal,
 	type IntentLogSession,
-} from '../../../src/engines/intent-log-session';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log-session';
 
 let nextId = 0;
 const intent = (

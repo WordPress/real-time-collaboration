@@ -22,7 +22,7 @@
 import {
 	fieldToHtml,
 	htmlToField,
-} from '../../src/engines/intent-log/rich-text.js';
+} from '../../plugins/real-time-collaboration/src/engines/intent-log/rich-text.js';
 
 const HTML_CASES = [
 	'',

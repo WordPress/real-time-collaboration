@@ -12,11 +12,11 @@ import { store as noticesStore } from '@wordpress/notices';
 import {
 	registerConflictSource,
 	resetConflictSourcesForTesting,
-} from '../../../src/review/conflicts';
+} from '../../../plugins/real-time-collaboration/src/review/conflicts';
 import {
 	useDecideConflict,
 	withSeenCurrent,
-} from '../../../src/review/components/review-data';
+} from '../../../plugins/real-time-collaboration/src/review/components/review-data';
 import { PARAGRAPH_CONFLICT } from './fixtures';
 
 const ACCEPT = { action: 'accept', content: 'merged' };

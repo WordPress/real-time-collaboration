@@ -9,30 +9,30 @@ import { describe, expect, it, jest } from '@jest/globals';
 import {
 	createDocument,
 	getBlock,
-} from '../../../src/engines/intent-log/document.js';
-import { createIntent } from '../../../src/engines/intent-log/intents.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { createIntent } from '../../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
 import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../src/engines/intent-log/rebase.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import type {
 	EngineDocument,
 	IntentEnvelope,
-} from '../../../src/engines/intent-log/engine-types';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
 import {
 	captureBlockOperations,
 	type CaptureContext,
 	type CapturedIntent,
-} from '../../../src/editor/capture';
+} from '../../../plugins/real-time-collaboration/src/editor/capture';
 import type {
 	BlockOperation,
 	EditorBlock,
-} from '../../../src/editor/gutenberg-contract';
+} from '../../../plugins/real-time-collaboration/src/editor/gutenberg-contract';
 import {
 	createBlockIdentityTable,
 	type BlockIdentityTable,
-} from '../../../src/editor/identity';
+} from '../../../plugins/real-time-collaboration/src/editor/identity';
 import { seedRecord, summarize } from './recordings';
 
 /*

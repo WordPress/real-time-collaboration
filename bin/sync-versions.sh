@@ -11,7 +11,9 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-MAIN='real-time-collaboration.php'
+PLUGIN='plugins/real-time-collaboration'
+MAIN="${PLUGIN}/real-time-collaboration.php"
+README="${PLUGIN}/readme.txt"
 VERSION=$(jq -r '."."' .release-please-manifest.json)
 
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -22,15 +24,15 @@ fi
 # `sed -i.bak` works on both GNU sed (Linux CI) and BSD sed (macOS).
 sed -i.bak "s|^\( \* Version: *\).*$|\1${VERSION}|" "$MAIN"
 sed -i.bak "s|^\(define( 'WP_RTC_VERSION', '\)[^']*\(' );\)|\1${VERSION}\2|" "$MAIN"
-sed -i.bak "s|^Stable tag: .*$|Stable tag: ${VERSION}|" readme.txt
-rm -f "${MAIN}.bak" readme.txt.bak
+sed -i.bak "s|^Stable tag: .*$|Stable tag: ${VERSION}|" "$README"
+rm -f "${MAIN}.bak" "${README}.bak"
 
 grep -Eq "^ \* Version: +${VERSION//./\\.}$" "$MAIN" \
 	|| { echo "Failed to update the plugin header version in ${MAIN}" >&2; exit 1; }
 grep -qFx "define( 'WP_RTC_VERSION', '${VERSION}' );" "$MAIN" \
 	|| { echo "Failed to update WP_RTC_VERSION in ${MAIN}" >&2; exit 1; }
 
-grep -qFx "Stable tag: ${VERSION}" readme.txt \
+grep -qFx "Stable tag: ${VERSION}" "$README" \
 	|| { echo "Failed to update the Stable tag in readme.txt" >&2; exit 1; }
 
 npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null

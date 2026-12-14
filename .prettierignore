@@ -10,7 +10,7 @@ gutenberg
 
 # Frozen cross-language intent-log core (byte-matched against its PHP twin
 # and JSON vectors); reformatting would break the contract.
-src/engines/intent-log
+plugins/real-time-collaboration/src/engines/intent-log
 
 # Generated test vectors: their contract is byte parity with the generator
 # (tests/tools/generate-*) and between the Jest and PHPUnit copies, not

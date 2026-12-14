@@ -13,18 +13,18 @@ import assert from 'node:assert/strict';
 import {
 	createDocument,
 	getBlock,
-} from '../../../../src/engines/intent-log/document.js';
-import { createIntent } from '../../../../src/engines/intent-log/intents.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { createIntent } from '../../../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
 import {
 	createServer,
 	serverDocAt,
-} from '../../../../src/engines/intent-log/rebase.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import {
 	authorIntent,
 	catchUp,
 	createClient,
 	flushClient,
-} from '../../../../src/engines/intent-log/client.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/client.js';
 import { mulberry32, textOps } from './simulator.js';
 
 const MARKERS = [ 'ALPHA', 'BRAVO', 'CHARLIE' ];

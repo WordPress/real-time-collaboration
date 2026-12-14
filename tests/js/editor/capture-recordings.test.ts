@@ -9,7 +9,7 @@ import { describe, expect, it } from '@jest/globals';
 import {
 	changes,
 	isValid as isValidOps,
-} from '../../../src/engines/intent-log/text-ops.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/text-ops.js';
 import {
 	listRecordings,
 	loadRecording,

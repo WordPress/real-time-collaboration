@@ -18,38 +18,38 @@ import { addFilter, removeFilter } from '@wordpress/hooks';
 /**
  * Internal dependencies
  */
-import { createDocument } from '../../../src/engines/intent-log/document.js';
-import type { BlockSpec } from '../../../src/engines/intent-log/document.js';
-import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
+import { createDocument } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import type { BlockSpec } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { changeOps } from '../../../plugins/real-time-collaboration/src/engines/intent-log/text-ops.js';
 // The engine's reference server. One test runs a tab against it to
 // reproduce an order of events across two people.
 import {
 	createServer as rebaseCreateServer,
 	serverDocAt as serverDocAtForTest,
 	serverIngestBatch,
-} from '../../../src/engines/intent-log/rebase.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import {
 	INTENT_LOG_UPDATE_TYPES,
 	type IntentLogSession,
-} from '../../../src/engines/intent-log-session';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log-session';
 import type {
 	EditOperation,
 	EntitySyncContext,
 	EntitySyncRecord,
 	EntitySyncRecordHandlers,
-} from '../../../src/editor/gutenberg-contract';
-import { createIntentLogProvider } from '../../../src/editor/provider';
-import { resetProviderCreatorsForTesting } from '../../../src/registry/transports';
+} from '../../../plugins/real-time-collaboration/src/editor/gutenberg-contract';
+import { createIntentLogProvider } from '../../../plugins/real-time-collaboration/src/editor/provider';
+import { resetProviderCreatorsForTesting } from '../../../plugins/real-time-collaboration/src/registry/transports';
 import type {
 	EngineSessionCodec,
 	EngineUpdate,
 	ProviderCreator,
-} from '../../../src/registry/types';
+} from '../../../plugins/real-time-collaboration/src/registry/types';
 import {
 	registerConflictSource,
 	resetConflictSourcesForTesting,
 	resolveConflict as registryResolveConflict,
-} from '../../../src/review/conflicts';
+} from '../../../plugins/real-time-collaboration/src/review/conflicts';
 
 /*
  * Review through the provider: the records it publishes for edits the

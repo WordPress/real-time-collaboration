@@ -719,7 +719,7 @@ async function main() {
 			fix: 'cd gutenberg && npm install --ignore-scripts && npm run build',
 		},
 		{
-			relativePath: 'build/wp-rtc.js',
+			relativePath: 'plugins/real-time-collaboration/build/wp-rtc.js',
 			what: "plugin's client bundle is not built",
 			fix: 'npm run build',
 		},

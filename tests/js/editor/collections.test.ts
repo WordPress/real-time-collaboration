@@ -18,10 +18,10 @@ import { addFilter, removeFilter } from '@wordpress/hooks';
 /**
  * Internal dependencies
  */
-import { createCollectionRooms } from '../../../src/editor/collections';
-import type { EntitySyncContext } from '../../../src/editor/gutenberg-contract';
-import { resetProviderCreatorsForTesting } from '../../../src/registry/transports';
-import type { ProviderCreator } from '../../../src/registry/types';
+import { createCollectionRooms } from '../../../plugins/real-time-collaboration/src/editor/collections';
+import type { EntitySyncContext } from '../../../plugins/real-time-collaboration/src/editor/gutenberg-contract';
+import { resetProviderCreatorsForTesting } from '../../../plugins/real-time-collaboration/src/registry/transports';
+import type { ProviderCreator } from '../../../plugins/real-time-collaboration/src/registry/types';
 import {
 	connectToWire,
 	createWireServer,

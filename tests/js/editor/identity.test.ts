@@ -6,7 +6,7 @@ import { describe, expect, it } from '@jest/globals';
 /**
  * Internal dependencies
  */
-import { createBlockIdentityTable } from '../../../src/editor/identity';
+import { createBlockIdentityTable } from '../../../plugins/real-time-collaboration/src/editor/identity';
 
 describe( 'the block id table', () => {
 	it( 'looks a link up from both sides', () => {

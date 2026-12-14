@@ -9,7 +9,7 @@ import {
 	it,
 	jest,
 } from '@jest/globals';
-import type { EngineVerdict } from '../../../src/registry/types';
+import type { EngineVerdict } from '../../../plugins/real-time-collaboration/src/registry/types';
 
 /**
  * Internal dependencies
@@ -18,14 +18,14 @@ import {
 	createIntentLogSession,
 	INTENT_LOG_UPDATE_TYPES,
 	type IntentLogSession,
-} from '../../../src/engines/intent-log-session';
-import { createDocument } from '../../../src/engines/intent-log/document.js';
-import { createIntent } from '../../../src/engines/intent-log/intents.js';
-import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log-session';
+import { createDocument } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { createIntent } from '../../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
+import { changeOps } from '../../../plugins/real-time-collaboration/src/engines/intent-log/text-ops.js';
 import type {
 	EngineDocument,
 	IntentEnvelope,
-} from '../../../src/engines/intent-log/engine-types';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
 import { contentText } from '../known-defects/helpers';
 import { readSentUpdates } from '../sent-updates';
 

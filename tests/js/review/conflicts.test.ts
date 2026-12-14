@@ -10,11 +10,11 @@ import {
 	resetConflictSourcesForTesting,
 	resolveConflict,
 	subscribeConflicts,
-} from '../../../src/review/conflicts';
+} from '../../../plugins/real-time-collaboration/src/review/conflicts';
 import type {
 	SyncConflictOutcome,
 	SyncConflictSource,
-} from '../../../src/review/types';
+} from '../../../plugins/real-time-collaboration/src/review/types';
 import { PARAGRAPH_CONFLICT } from './fixtures';
 
 const POST = [ 'postType/post', '1' ] as const;

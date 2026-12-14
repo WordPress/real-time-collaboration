@@ -29,18 +29,18 @@ import assert from 'node:assert/strict';
 import {
 	canonicalJson,
 	createDocument,
-} from '../../../../src/engines/intent-log/document.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 import {
 	IntentTypes,
 	createIntent,
-} from '../../../../src/engines/intent-log/intents.js';
-import { replay } from '../../../../src/engines/intent-log/reducer.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
+import { replay } from '../../../../plugins/real-time-collaboration/src/engines/intent-log/reducer.js';
 import {
 	HOLD_REASONS,
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../../src/engines/intent-log/rebase.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import {
 	authorIntent,
 	catchUp,
@@ -49,7 +49,7 @@ import {
 	predictedVerdict,
 	takeAnswers,
 	takeToSend,
-} from '../../../../src/engines/intent-log/client.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/client.js';
 import { formatOps, textOps, verifyEffect } from './simulator.js';
 
 const baseDoc = () =>

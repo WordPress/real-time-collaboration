@@ -11,12 +11,12 @@ import {
 	BLOCK_FIELD,
 	createSyncChannel,
 	suppressRealtimeSelection,
-} from '../../../src/awareness/channels/sync-channel';
+} from '../../../plugins/real-time-collaboration/src/awareness/channels/sync-channel';
 import type {
 	AwarenessHost,
 	AwarenessPeerState,
-} from '../../../src/awareness/channels/sync-channel';
-import { registerAwareness } from '../../../src/awareness/registry';
+} from '../../../plugins/real-time-collaboration/src/awareness/channels/sync-channel';
+import { registerAwareness } from '../../../plugins/real-time-collaboration/src/awareness/registry';
 
 /**
  * A fake typed awareness: a local state, per-field equality checks, and a

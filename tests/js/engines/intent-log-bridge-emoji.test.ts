@@ -10,7 +10,7 @@ import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../src/engines/intent-log/rebase.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import {
 	captureEdits,
 	contentText,
@@ -19,7 +19,7 @@ import {
 	paragraph,
 	type CapturedEdit,
 } from '../known-defects/helpers';
-import type { TextOp } from '../../../src/engines/intent-log/engine-types';
+import type { TextOp } from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
 
 /*
  * An emoji takes two UTF-16 units, and two different emoji can share

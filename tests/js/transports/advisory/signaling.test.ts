@@ -28,7 +28,8 @@ jest.mock( '@wordpress/hooks', () => ( {
 	),
 } ) );
 
-type Signaling = typeof import('../../../../src/transports/advisory/signaling');
+type Signaling =
+	typeof import('../../../../plugins/real-time-collaboration/src/transports/advisory/signaling');
 
 function setSettings( advisory: Record< string, unknown > | null ): void {
 	( window as { _wpRtcSettings?: unknown } )._wpRtcSettings = advisory
@@ -57,7 +58,7 @@ describe( 'advisory signaling', () => {
 			delete hooks[ key ];
 		}
 		jest.isolateModules( () => {
-			signaling = require( '../../../../src/transports/advisory/signaling' );
+			signaling = require( '../../../../plugins/real-time-collaboration/src/transports/advisory/signaling' );
 		} );
 	} );
 

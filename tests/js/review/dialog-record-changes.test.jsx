@@ -12,34 +12,37 @@ import { describe, expect, it, jest } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createBlock, serialize } from '@wordpress/blocks';
-import { MergeDialogBody } from '../../../src/review/components/merge-dialog';
-import { TableMergeDialogBody } from '../../../src/review/components/table-merge-dialog';
+import { MergeDialogBody } from '../../../plugins/real-time-collaboration/src/review/components/merge-dialog';
+import { TableMergeDialogBody } from '../../../plugins/real-time-collaboration/src/review/components/table-merge-dialog';
 import { PARAGRAPH_CONFLICT, TABLE_GRIDS, paragraph } from './fixtures';
 
-jest.mock( '../../../src/review/components/merged-result-editor', () => ( {
-	__esModule: true,
-	default: ( { blocks, onChange } ) => {
-		const { createBlock: create, serialize: write } =
-			jest.requireActual( '@wordpress/blocks' );
+jest.mock(
+	'../../../plugins/real-time-collaboration/src/review/components/merged-result-editor',
+	() => ( {
+		__esModule: true,
+		default: ( { blocks, onChange } ) => {
+			const { createBlock: create, serialize: write } =
+				jest.requireActual( '@wordpress/blocks' );
 
-		return (
-			<div>
-				<pre data-testid="merged">{ write( blocks ) }</pre>
-				<button
-					onClick={ () =>
-						onChange( [
-							create( 'core/paragraph', {
-								content: 'Edited by hand',
-							} ),
-						] )
-					}
-				>
-					Edit by hand
-				</button>
-			</div>
-		);
-	},
-} ) );
+			return (
+				<div>
+					<pre data-testid="merged">{ write( blocks ) }</pre>
+					<button
+						onClick={ () =>
+							onChange( [
+								create( 'core/paragraph', {
+									content: 'Edited by hand',
+								} ),
+							] )
+						}
+					>
+						Edit by hand
+					</button>
+				</div>
+			);
+		},
+	} )
+);
 
 import { withCoreBlocks } from './core-blocks';
 
