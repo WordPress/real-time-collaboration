@@ -467,22 +467,8 @@ function checkInvariants( report, label, violations ) {
 
 fs.mkdirSync( OUT_DIR, { recursive: true } );
 console.log( `env: ${ ENV_CONFIG } (${ ENV_CWD }); activating plugins…` );
-/*
- * The framework is BUNDLED: the plugin loads the vendored Gutenberg subtree
- * itself, so only the plugin needs activating — and only its DIRECTORY-NAME
- * copy. wp-env mounts the plugin twice (the directory name via `plugins`,
- * plus the fixed `real-time-collaboration` mapping); in a worktree those are
- * two distinct plugin entries and activating both is a fatal redeclaration,
- * so activate the directory-name copy (the arrangement `wp-env start`
- * re-creates) and make sure the mapped copy is off. A stale `gutenberg`
- * stub activation (the precedence e2e fixture, left behind by an aborted
- * run) blocks the bundled framework, so switch it off too.
- */
-const PLUGIN_DIR = path.basename( process.cwd() );
-wp( 'wp', 'plugin', 'activate', PLUGIN_DIR );
-if ( 'real-time-collaboration' !== PLUGIN_DIR ) {
-	wpTry( 'wp', 'plugin', 'deactivate', 'real-time-collaboration' );
-}
+wp( 'wp', 'plugin', 'activate', 'real-time-collaboration' );
+// A stale Gutenberg stub from the precedence e2e fixture blocks the bundle.
 const gutenbergVersion = wpTry(
 	'wp',
 	'plugin',
