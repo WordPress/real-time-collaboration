@@ -161,28 +161,35 @@ class Tests_Collaboration_WpWebSocketCarets extends WP_UnitTestCase {
 	 * @param string|null              $room      The room. The first test post's when null.
 	 */
 	private function join( WP_WebSocket_Sync_Server $server, int $key, int $client_id, ?string $room = null ): void {
-		$this->send(
-			$server,
-			$key,
-			array(
-				'type'  => 'sync',
-				'rooms' => array(
-					array(
-						'room'            => $room ?? $this->room(),
-						'client_id'       => $client_id,
-						'afterRowId'      => 0,
-						'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
-						'awareness'       => array( 'user' => 'test' ),
-						'presence_token'  => 'caret-test-' . $client_id,
-						'updates'         => array(),
-					),
-				),
-			)
-		);
+		$this->send( $server, $key, $this->join_message( $client_id, $room ) );
 
 		foreach ( $this->connections as $conn ) {
 			$conn->sent = array();
 		}
+	}
+
+	/**
+	 * The message a tab joins a room with.
+	 *
+	 * @param int         $client_id The tab's client id.
+	 * @param string|null $room      The room. The first test post's when null.
+	 * @return array The message.
+	 */
+	private function join_message( int $client_id, ?string $room = null ): array {
+		return array(
+			'type'  => 'sync',
+			'rooms' => array(
+				array(
+					'room'            => $room ?? $this->room(),
+					'client_id'       => $client_id,
+					'afterRowId'      => 0,
+					'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
+					'awareness'       => array( 'user' => 'test' ),
+					'presence_token'  => 'caret-test-' . $client_id,
+					'updates'         => array(),
+				),
+			),
+		);
 	}
 
 	/**
@@ -253,23 +260,7 @@ class Tests_Collaboration_WpWebSocketCarets extends WP_UnitTestCase {
 	public function test_an_answer_to_a_sync_message_lists_the_caret_feature() {
 		$server = $this->daemon();
 		$this->add_socket( $server, 'alice', 1 );
-		$this->send(
-			$server,
-			1,
-			array(
-				'type'  => 'sync',
-				'rooms' => array(
-					array(
-						'room'            => $this->room(),
-						'client_id'       => 11,
-						'afterRowId'      => 0,
-						'engine_protocol' => Test_Opaque_Relay_Engine::PROTOCOL_VERSION,
-						'awareness'       => array( 'user' => 'test' ),
-						'updates'         => array(),
-					),
-				),
-			)
-		);
+		$this->send( $server, 1, $this->join_message( 11 ) );
 
 		$frames = $this->frames( 'alice' );
 
@@ -310,14 +301,13 @@ class Tests_Collaboration_WpWebSocketCarets extends WP_UnitTestCase {
 		$this->assertSame( 0, $wpdb->num_queries - $before, 'A caret message makes no database query.' );
 		$this->assertCount( 2, $this->frames( 'bob' ) );
 
-		// A person who joins afterwards is told nothing about a caret.
+		// A person who joins afterwards gets an answer with no caret in it.
+		$this->send( $server, 1, $this->caret( 11, $this->caret_at( 5 ) ) );
 		$this->add_socket( $server, 'dave', 4 );
-		$this->join( $server, 4, 44 );
-		$this->send( $server, 4, $this->caret( 44, $this->caret_at( 1 ) ) );
+		$this->send( $server, 4, $this->join_message( 44 ) );
 
-		foreach ( $this->frames( 'dave' ) as $frame ) {
-			$this->assertNotSame( 'caret', $frame['type'] );
-		}
+		$this->assertSame( array( 'sync' ), array_unique( array_column( $this->frames( 'dave' ), 'type' ) ) );
+		$this->assertStringNotContainsString( 'b7', implode( '', $this->connections['dave']->sent ) );
 	}
 
 	public function test_a_null_state_takes_the_caret_away() {
@@ -392,6 +382,12 @@ class Tests_Collaboration_WpWebSocketCarets extends WP_UnitTestCase {
 				'state'     => 'here',
 			)
 		);
+		// A number PHP cannot write as JSON again.
+		$this->send(
+			$server,
+			1,
+			str_replace( '"seq":340', '"seq":1e999', wp_json_encode( $this->caret( 11, $this->caret_at( 5 ) ) ) )
+		);
 
 		$this->assertSame( array(), $this->frames( 'bob' ) );
 		$this->assertSame( array(), $this->frames( 'alice' ) );
@@ -400,6 +396,31 @@ class Tests_Collaboration_WpWebSocketCarets extends WP_UnitTestCase {
 		// A caret of the usual size still goes through afterwards.
 		$this->send( $server, 1, $this->caret( 11, $this->caret_at( 5 ) ) );
 		$this->assertCount( 1, $this->frames( 'bob' ) );
+	}
+
+	public function test_an_old_socket_that_closes_late_does_not_remove_a_tab_that_came_back() {
+		$server     = $this->daemon_with_three_people();
+		$disconnect = new ReflectionMethod( WP_WebSocket_Sync_Server::class, 'disconnect' );
+		$disconnect->setAccessible( true );
+
+		// Alice's tab opens a new socket before the old one is noticed gone.
+		$this->add_socket( $server, 'alice again', 4 );
+		$this->join( $server, 4, 11 );
+		$disconnect->invoke( $server, 1 );
+
+		$this->assertSame( array(), $this->frames( 'bob' ), 'Nobody is told that Alice left.' );
+
+		// When the new socket closes, she is gone.
+		$disconnect->invoke( $server, 4 );
+
+		$frames = $this->frames( 'bob' );
+
+		$this->assertNotEmpty( $frames );
+
+		$awareness = end( $frames )['rooms'][0]['awareness'];
+
+		$this->assertArrayNotHasKey( 11, $awareness );
+		$this->assertArrayHasKey( 22, $awareness );
 	}
 
 	public function test_carets_over_the_rate_limit_are_dropped_and_the_socket_stays_open() {

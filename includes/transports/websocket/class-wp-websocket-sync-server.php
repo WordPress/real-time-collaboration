@@ -1263,17 +1263,8 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		private function handle_message( int $key, string $payload ): void {
 			// Per-socket rolling rate budget. A well-behaved client
 			// coalesces sends behind a debounce and stays far below this.
-			$now          = microtime( true );
-			$window_start = $now - self::MESSAGE_RATE_WINDOW_S;
-			$recent_times = array();
-
-			foreach ( $this->clients[ $key ]['message_times'] as $time ) {
-				if ( $time > $window_start ) {
-					$recent_times[] = $time;
-				}
-			}
-
-			$recent_times[]                         = $now;
+			$recent_times                           = $this->times_in_rate_window( $this->clients[ $key ]['message_times'] );
+			$recent_times[]                         = microtime( true );
 			$this->clients[ $key ]['message_times'] = $recent_times;
 
 			if ( count( $recent_times ) > self::MESSAGE_RATE_LIMIT ) {
@@ -1450,6 +1441,21 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		}
 
 		/**
+		 * The timestamps that still count toward a rate limit: the ones
+		 * within the last MESSAGE_RATE_WINDOW_S seconds.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param float[] $times Timestamps.
+		 * @return float[] The recent ones.
+		 */
+		private function times_in_rate_window( array $times ): array {
+			$window_start = microtime( true ) - self::MESSAGE_RATE_WINDOW_S;
+
+			return array_values( array_filter( $times, static fn( $time ) => $time > $window_start ) );
+		}
+
+		/**
 		 * Passes one tab's caret (where the person is in the text) on to
 		 * the room's other sockets, with the sender's client id.
 		 *
@@ -1495,23 +1501,14 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			// A relay multiplies what it is given, so carets have a
 			// rate limit of their own.
-			$now          = microtime( true );
-			$window_start = $now - self::MESSAGE_RATE_WINDOW_S;
-			$recent_times = array();
-
-			foreach ( $this->clients[ $key ]['caret_times'] ?? array() as $time ) {
-				if ( $time > $window_start ) {
-					$recent_times[] = $time;
-				}
-			}
+			$recent_times = $this->times_in_rate_window( $this->clients[ $key ]['caret_times'] ?? array() );
 
 			if ( count( $recent_times ) >= self::CARET_RATE_LIMIT ) {
-				$this->clients[ $key ]['caret_times'] = $recent_times;
 				$this->metrics()->inc( 'carets_total', array( 'result' => 'rate_limited' ) );
 				return;
 			}
 
-			$recent_times[]                       = $now;
+			$recent_times[]                       = microtime( true );
 			$this->clients[ $key ]['caret_times'] = $recent_times;
 
 			$frame = wp_json_encode(
@@ -1522,6 +1519,13 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 					'type'      => 'caret',
 				)
 			);
+
+			// JSON can hold a number PHP reads as infinite and cannot
+			// write again, such as 1e999.
+			if ( false === $frame ) {
+				$this->metrics()->inc( 'carets_total', array( 'result' => 'invalid' ) );
+				return;
+			}
 
 			foreach ( $this->clients as $other_key => $other ) {
 				if ( $other_key === $key || ! isset( $other['rooms'][ $room ] ) || ! $other['conn']->is_open() ) {
@@ -2086,7 +2090,8 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 		/**
 		 * Removes a closed socket's awareness and presence from its rooms
-		 * and tells each room's other sockets.
+		 * and tells each room's other sockets. A room the same tab already
+		 * joined on a newer socket is left alone: the person is still there.
 		 *
 		 * @since 0.0.3
 		 *
@@ -2096,6 +2101,10 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			$rooms = array_keys( $client['rooms'] );
 
 			foreach ( $rooms as $room ) {
+				if ( $this->is_client_id_connected( $room, $client['rooms'][ $room ]['client_id'] ) ) {
+					continue;
+				}
+
 				// Removing the client's awareness entry immediately mirrors
 				// the REST disconnect signal (awareness: null).
 				if ( $client['user_id'] > 0 ) {
@@ -2110,6 +2119,25 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				}
 				$this->broadcast_room( $room );
 			}
+		}
+
+		/**
+		 * Whether an open socket holds a client id in a room.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $room      Room identifier.
+		 * @param int    $client_id The client id.
+		 * @return bool True when one does.
+		 */
+		private function is_client_id_connected( string $room, int $client_id ): bool {
+			foreach ( $this->clients as $client ) {
+				if ( ( $client['rooms'][ $room ]['client_id'] ?? null ) === $client_id && $client['conn']->is_open() ) {
+					return true;
+				}
+			}
+
+			return false;
 		}
 
 		/**
