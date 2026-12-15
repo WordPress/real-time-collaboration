@@ -238,145 +238,83 @@ export const getSelectionRects = (
 };
 
 /**
- * Return the nearest [data-block] ancestor of el, or el itself if it has none.
- *
- * Used to promote inner blocks (e.g. list-items) to their parent container
- * (e.g. the list block) so the whole container is treated as one visual unit
- * rather than each child block being highlighted individually.
- *
- * @param el - The block element to promote.
- * @return The nearest [data-block] ancestor, or el itself.
- */
-export const blockContainerOf = ( el: HTMLElement ): HTMLElement => {
-	const parent = el.parentElement;
-	return parent?.hasAttribute( 'data-block' ) ? parent : el;
-};
-
-/**
- * Finds all block elements between two blocks in DOM order (exclusive of
- * start and end). Descendant blocks are filtered out — if a parent block is
- * already in the result, its children are skipped. This prevents
- * double-highlighting nested structures (e.g. selecting across a list returns
- * the list block, not the individual list items inside it).
- *
- * NOTE: startBlockId and endBlockId may be in either order — the function
- * normalises to DOM order internally.
- *
- * @param startBlockId   - The clientId of one end block
- * @param endBlockId     - The clientId of the other end block
- * @param editorDocument - The editor document
- * @return Intermediate block HTMLElements in document order, descendants excluded
- */
-const getBlocksBetween = (
-	startBlockId: string,
-	endBlockId: string,
-	editorDocument: Document
-): HTMLElement[] => {
-	const allBlocks =
-		editorDocument.querySelectorAll< HTMLElement >( '[data-block]' );
-
-	let startIndex = -1;
-	let endIndex = -1;
-
-	for ( let i = 0; i < allBlocks.length; i++ ) {
-		const blockId = allBlocks[ i ].getAttribute( 'data-block' );
-		if ( blockId === startBlockId ) {
-			startIndex = i;
-		}
-		if ( blockId === endBlockId ) {
-			endIndex = i;
-		}
-	}
-
-	if ( startIndex === -1 || endIndex === -1 ) {
-		return [];
-	}
-
-	// Normalize order.
-	if ( startIndex > endIndex ) {
-		[ startIndex, endIndex ] = [ endIndex, startIndex ];
-	}
-
-	const result: HTMLElement[] = [];
-	for ( let i = startIndex + 1; i < endIndex; i++ ) {
-		const block = allBlocks[ i ];
-		// Skip descendants of blocks already in the result to prevent
-		// double-highlights on nested blocks (e.g. list items inside a list).
-		if ( ! result.some( ( r ) => r.contains( block ) ) ) {
-			result.push( block );
-		}
-	}
-	return result;
-};
-
-/**
- * Result returned by getOrderedBlockRange.
+ * The blocks a selection covers, from one block to another.
  */
 export interface BlockRangeResult {
-	/** DOM-order first element, promoted to its nearest [data-block] ancestor. */
+	/** The first block in DOM order. */
 	firstEl: HTMLElement;
 	/** data-block value of firstEl. */
 	firstId: string;
-	/** DOM-order last element, promoted to its nearest [data-block] ancestor. */
+	/** The last block in DOM order. The same as firstEl for one block. */
 	lastEl: HTMLElement;
 	/** data-block value of lastEl. */
 	lastId: string;
-	/** Block elements strictly between first and last, descendants of either excluded. */
+	/**
+	 * The blocks between the two that are selected as a whole. A block inside
+	 * another one of these is left out.
+	 */
 	middleEls: HTMLElement[];
-	/** True when firstEl and lastEl resolve to the same container after promotion. */
-	sameContainer: boolean;
+	/**
+	 * The blocks that start after firstEl and hold lastEl, outermost first
+	 * (e.g. the list, when the selection goes from a paragraph into a list
+	 * item). Only a part of each is selected.
+	 */
+	partialEls: HTMLElement[];
 }
 
 /**
- * Resolve two block clientIds to a DOM-ordered, promotion-aware block range.
+ * Resolve two block clientIds to the blocks between them, in DOM order.
  *
- * Handles: querySelector for both blocks (returns null if either is missing),
- * DOM-order normalisation, promotion via blockContainerOf, and retrieval of
- * intermediate blocks with descendants of the endpoints excluded.
+ * An inner block counts as a block of its own, so a selection from one list
+ * item to the next covers those two items and not the list.
  *
- * When the input IDs are already at container level (e.g. already promoted by
- * the caller), blockContainerOf is a no-op and the result is identical to a
- * plain query + normalise.
- *
- * @param startId - clientId of one block endpoint (may be in either DOM order).
- * @param endId   - clientId of the other block endpoint.
+ * @param startId - clientId of one end (the two may be in either DOM order).
+ * @param endId   - clientId of the other end.
  * @param doc     - The editor document.
- * @return Ordered, promoted range, or null if either element is not in the DOM.
+ * @return The range, or null if either block is not in the DOM.
  */
 export const getOrderedBlockRange = (
 	startId: string,
 	endId: string,
 	doc: Document
 ): BlockRangeResult | null => {
-	const startEl = doc.querySelector< HTMLElement >(
-		`[data-block="${ startId }"]`
+	const allBlocks = Array.from(
+		doc.querySelectorAll< HTMLElement >( '[data-block]' )
 	);
-	const endEl = doc.querySelector< HTMLElement >(
-		`[data-block="${ endId }"]`
+	const startIndex = allBlocks.findIndex(
+		( el ) => el.getAttribute( 'data-block' ) === startId
 	);
-	if ( ! startEl || ! endEl ) {
+	const endIndex = allBlocks.findIndex(
+		( el ) => el.getAttribute( 'data-block' ) === endId
+	);
+
+	if ( startIndex === -1 || endIndex === -1 ) {
 		return null;
 	}
 
-	// Normalise to DOM order.
-	const rawFirstEl = isNodeBefore( endEl, startEl ) ? endEl : startEl;
-	const rawLastEl = isNodeBefore( endEl, startEl ) ? startEl : endEl;
+	const firstIndex = Math.min( startIndex, endIndex );
+	const lastIndex = Math.max( startIndex, endIndex );
+	const firstEl = allBlocks[ firstIndex ];
+	const lastEl = allBlocks[ lastIndex ];
+	const middleEls: HTMLElement[] = [];
+	const partialEls: HTMLElement[] = [];
 
-	// Promote inner-block elements (e.g. list-items) to their nearest
-	// [data-block] ancestor so both callers operate on container-level blocks.
-	const firstEl = blockContainerOf( rawFirstEl );
-	const lastEl = blockContainerOf( rawLastEl );
-	const firstId = firstEl.getAttribute( 'data-block' )!;
-	const lastId = lastEl.getAttribute( 'data-block' )!;
+	for ( const block of allBlocks.slice( firstIndex + 1, lastIndex ) ) {
+		if ( block.contains( lastEl ) ) {
+			partialEls.push( block );
+		} else if ( ! middleEls.some( ( el ) => el.contains( block ) ) ) {
+			middleEls.push( block );
+		}
+	}
 
-	const sameContainer = firstId === lastId;
-	const middleEls = sameContainer
-		? []
-		: getBlocksBetween( firstId, lastId, doc ).filter(
-				( el ) => ! firstEl.contains( el ) && ! lastEl.contains( el )
-			);
-
-	return { firstEl, firstId, lastEl, lastId, middleEls, sameContainer };
+	return {
+		firstEl,
+		firstId: firstEl.getAttribute( 'data-block' )!,
+		lastEl,
+		lastId: lastEl.getAttribute( 'data-block' )!,
+		middleEls,
+		partialEls,
+	};
 };
 
 /**
@@ -471,14 +409,3 @@ export const findInnerBlockOffset = (
 	// We didn't find any text nodes. Return the beginning of the block.
 	return { node: blockElement, offset: 0 };
 };
-
-/**
- * Check if node `a` precedes node `b` in document order.
- *
- * @param a - First node.
- * @param b - Second node.
- * @return True if `a` comes before `b`.
- */
-const isNodeBefore = ( a: Node, b: Node ): boolean =>
-	// eslint-disable-next-line no-bitwise
-	!! ( a.compareDocumentPosition( b ) & Node.DOCUMENT_POSITION_FOLLOWING );

@@ -234,19 +234,17 @@ function blockBoundingRect(
 /**
  * Compute overlay rects for a multi-block selection.
  *
- * Expects start/end to already carry container-level clientIds (inner-block
- * promotion is performed by the caller, use-render-cursors, before this
- * function is invoked). richTextOffset is null on promoted endpoints, which
- * triggers the full bounding-box path for those blocks.
- *
  * - Middle blocks always receive a full bounding-box overlay.
  * - First block: full bounding-box when offset is null or 0; partial otherwise.
  * - Last block: partial rects from 0 to offset; full bounding-box when null.
+ * - A block that is only partly selected because it holds the last block
+ *   (e.g. a list item, when the selection ends in its sub-list) receives
+ *   rects over its own text.
  * - Non-text blocks (image, spacer — no visible innerText) produce no rects;
  *   CSS outline in use-block-highlighting handles those instead.
  *
- * @param start          - Start endpoint (container-level clientId + text offset).
- * @param end            - End endpoint (container-level clientId + text offset).
+ * @param start          - Start endpoint (block clientId + text offset).
+ * @param end            - End endpoint (block clientId + text offset).
  * @param overlayContext - Shared editor document / overlay references.
  * @return selectionRects covering each text block in the selection, or {}.
  */
@@ -275,12 +273,11 @@ function computeMultiBlockOverlayRects(
 		firstEl: docFirstEl,
 		lastEl: docLastEl,
 		middleEls,
-		sameContainer,
+		partialEls,
 	} = range;
 
-	// When both endpoints resolve to the same container after promotion
-	// (e.g. two list-items in the same list), fall back to a full bounding-box.
-	if ( sameContainer ) {
+	// One block with a whole-block endpoint: the block is selected.
+	if ( docFirstEl === docLastEl ) {
 		return docFirstEl.innerText?.trim()
 			? {
 					selectionRects: [
@@ -293,11 +290,15 @@ function computeMultiBlockOverlayRects(
 	const MAX = Number.MAX_SAFE_INTEGER;
 	const rects: SelectionRect[] = [];
 
-	// First block: full bounding-box when offset is null or 0 (includes
-	// promoted endpoints whose offset was nulled in use-render-cursors).
+	// First block: full bounding-box when offset is null or 0. A block that
+	// holds other blocks of the selection (a list item with a sub-list) gets
+	// text rects also for offset 0, since its box covers those blocks too.
 	if ( docFirstEl.innerText?.trim() ) {
 		const firstOffset = docFirst.richTextOffset;
-		if ( firstOffset === null || firstOffset === 0 ) {
+		const holdsOthers =
+			docFirstEl.contains( docLastEl ) ||
+			middleEls.some( ( el ) => docFirstEl.contains( el ) );
+		if ( firstOffset === null || ( firstOffset === 0 && ! holdsOthers ) ) {
 			rects.push( blockBoundingRect( docFirstEl, overlayRect ) );
 		} else {
 			const el = resolveTargetElement( editorDocument, docFirst );
@@ -310,17 +311,47 @@ function computeMultiBlockOverlayRects(
 						overlayRect
 					)
 				: null;
-			rects.push(
-				...( textRects ?? [
-					blockBoundingRect( docFirstEl, overlayRect ),
-				] )
-			);
+
+			if ( textRects ) {
+				rects.push( ...textRects );
+			} else if ( ! holdsOthers ) {
+				rects.push( blockBoundingRect( docFirstEl, overlayRect ) );
+			}
 		}
 	}
 
-	// Middle blocks — always the full block width.
+	// Partly selected blocks — only the text of their own in front of the
+	// last block.
+	for ( const blockEl of partialEls ) {
+		blockEl
+			.querySelectorAll< HTMLElement >( '[data-wp-block-attribute-key]' )
+			.forEach( ( field ) => {
+				const isOwn = field.closest( '[data-block]' ) === blockEl;
+				const isInFront =
+					// eslint-disable-next-line no-bitwise
+					field.compareDocumentPosition( docLastEl ) &
+					Node.DOCUMENT_POSITION_FOLLOWING;
+
+				if ( isOwn && isInFront ) {
+					rects.push(
+						...( getSelectionRects(
+							field,
+							0,
+							MAX,
+							editorDocument,
+							overlayRect
+						) ?? [] )
+					);
+				}
+			} );
+	}
+
+	// Middle blocks — always the full block width. A first block selected as
+	// a whole covers the blocks inside it already.
 	for ( const blockEl of middleEls ) {
-		if ( blockEl.innerText?.trim() ) {
+		const isCovered =
+			docFirst.richTextOffset === null && docFirstEl.contains( blockEl );
+		if ( ! isCovered && blockEl.innerText?.trim() ) {
 			rects.push( blockBoundingRect( blockEl, overlayRect ) );
 		}
 	}
