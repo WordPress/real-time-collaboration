@@ -73,6 +73,69 @@ taken in time, which the client retries.
 
 Over the socket the same envelope travels as `{ "type": "sync", "rooms": [ … ] }`
 frames both ways, plus `type: "error"` frames when the daemon refuses something.
+The daemon's answer to a tab's own `sync` frame also carries `features`,
+the list of other message types the daemon understands. Today that is
+`[ "caret" ]`. A tab sends such a message only after it has seen its
+name in the list, so a tab with newer code sends nothing an older
+daemon would refuse.
+
+## The caret message
+
+A caret says where a person is in the text: their caret or their
+selection. It is passed on and **never stored**. No REST request, no
+`awareness` field and no row carries one. How the two transports carry
+it and how the editor draws it is in
+[transports.md](transports.md#carets-and-presence).
+
+Over the socket, a tab sends:
+
+```json
+{ "type": "caret", "room": "postType/post:123", "client_id": 12345,
+  "state": { "selection": { "type": "cursor",
+    "cursorPosition": { "syncId": "b7", "attributeKey": "content",
+                        "offset": 5, "seq": 340, "author": "u1c12345" } } } }
+```
+
+The daemon sends the same message to the room's other sockets. It
+checks that the socket already syncs the room and that `client_id` is
+the one the socket joined the room with, so no tab can move another
+person's caret. A `state` of `null` takes the tab's caret away. A
+message is at most <!-- const:MAX_CARET_SIZE -->2048<!-- /const --> bytes,
+and a socket may send
+<!-- const:CARET_RATE_LIMIT -->50<!-- /const --> of them in
+<!-- const:MESSAGE_RATE_WINDOW_S -->5<!-- /const --> seconds. A caret
+the daemon will not pass on is dropped with no answer: an `error` frame
+would make the tab leave the socket.
+
+Over polling, the same `state` travels on the advisory channel as the
+`editorState` field of the tab's presence. It is never part of the
+`awareness` a tab sends to the server.
+
+A position:
+
+| Field | Meaning |
+| --- | --- |
+| `syncId` | The block. |
+| `attributeKey` | The block's text field, for example `content`. |
+| `offset` | How many UTF-16 units are in front of the caret, in the text the server has confirmed. The sender's own unanswered edits are not counted. |
+| `seq` | The room position the offset was measured at. The receiver moves the offset through the edits it holds after it. |
+| `author` | The sender's tab id (`authorTabId`). The caret follows that tab's own edits: it ends up behind text the tab typed at it, and in the new block after the tab pressed Enter. It stays in front of text another tab puts in at the same place. |
+| `rangeStart` | `true` on the first end of a range. Text another tab puts in exactly there moves that end along, so the range does not grow around text its owner never selected. |
+
+`selection.type` is one of five, with Gutenberg's own names for the
+members:
+
+| `type` | Members |
+| --- | --- |
+| `none` | Nothing is selected. Sent as `"state": null`. |
+| `cursor` | `cursorPosition`: one position. |
+| `selection-in-one-block` | `cursorStartPosition` and `cursorEndPosition`, two positions in one block, and `selectionDirection`. |
+| `selection-in-multiple-blocks` | `startEndpoint` and `endEndpoint`, each a `cursor` or a `whole-block`, and `selectionDirection`. |
+| `whole-block` | `blockPosition`: `{ "syncId": "b7" }`. A block selected as a whole, such as an image. |
+
+`selectionDirection` is `"f"` when the caret is at the last end of the
+range and `"b"` when it is at the first. A tab ignores a caret it cannot
+read (`readCaretState` in `src/engines/intent-log-carets.ts`).
 
 ## Row types
 
@@ -238,7 +301,9 @@ sending a presence state (`awareness`) to `POST /wp-rtc/v1/updates`, of
 the same shape a tab sends and with no updates if it has none. People
 see its name, and the block it is in (`wpRtcBlock`) when the "Awareness
 interval" setting is on. The answer lists everyone present. An
-application password is enough to sign all of these requests.
+application password is enough to sign all of these requests. A writer
+on this route has no caret: a caret is never stored, so the route
+neither takes nor returns one.
 
 ## Who may do what
 
@@ -266,7 +331,7 @@ No separate transport secret is needed. The daemon checks sessions and room
 permissions every ten seconds; a revoked session closes the socket.
 The browser opens the socket directly without a token request. The Origin
 must match an allowed scheme, host, and port; a missing Origin is refused.
-The socket carries edits and their awareness state.
+The socket carries edits, their awareness state, and carets.
 
 ## Adding an engine or a transport
 

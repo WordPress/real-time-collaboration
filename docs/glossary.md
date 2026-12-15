@@ -90,8 +90,11 @@ use these terms freely; none of them is standard outside this project
   deleted. A client whose cursor is below the floor must start again
   from the latest full copy of the document.
 - **Slow awareness** — the optional mode where editors exchange only the
-  block they are in, once per interval, instead of live cursors. See
-  [transports.md](transports.md).
+  block they are in, once per interval, instead of live carets. See
+  [transports.md](transports.md#carets-and-presence).
+- **Caret**: where a person is in the text, or the text they have
+  selected, shown to the other people in the post. It is passed on and
+  never stored. See [transports.md](transports.md#carets-and-presence).
 - **syncId** — the stable identity stamped on each block
   (`metadata.syncId`) so engines can track a block across edits and
   saves.

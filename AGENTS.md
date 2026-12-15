@@ -209,6 +209,13 @@ before a big change. A durable lesson from an issue goes here.
   request or a socket was lost (`connectionLost`), and the session
   hands the same updates out again. A second copy of unsent work in a
   transport is how an edit sent on a dying socket used to be lost.
+- **Carets are never stored.** Where a person is in the text travels
+  in the socket's `caret` message, which the daemon passes on, and over
+  the advisory channel on polling. No REST request, no `awareness`
+  field and no row carries one (`getLocalAwareness` in
+  `src/engines/intent-log-session.ts` leaves it out), so each tab sends
+  its caret again when a new person appears. The rules:
+  `docs/transports.md`.
 - **The sync daemon never calls `wp_cache_flush()`**: with a shared
   object cache it empties the whole site's cache (`docs/wpvip.md`).
 - **A change made inside `gutenberg/` is listed under `local_changes`
@@ -284,6 +291,10 @@ before a big change. A durable lesson from an issue goes here.
 - **The first copy of a post's blocks the server builds (genesis) must
   set `isValid: true`** on every block, or the editor renders them as
   invalid-content recovery blocks.
+- **A caret is merged into a person's presence entry only on a
+  presence object that can compare it** (`canShowCarets` in
+  `src/editor/carets.ts`). Gutenberg throws on a presence field it has
+  no equality check for, which stops the tab's sync.
 - **`src/awareness/registry.ts` must register the `wpRtcBlock` presence
   field in every mode.** A peer can send the field at any time, and
   core-data throws on an unknown field.
