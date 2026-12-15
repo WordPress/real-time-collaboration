@@ -722,7 +722,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 				esc_attr( self::AWARENESS_INTERVAL_OPTION ),
 				(int) self::awareness_interval(),
 				esc_html__( 'seconds', 'real-time-collaboration' ),
-				esc_html__( '0 shows live carets: each editor sees where the others are in the text. Carets travel over the WebSocket, or between the browsers when the WebRTC advisory channel is on. With plain polling, no carets are shown. Any other value, up to 120 seconds, replaces carets with block presence. Once per interval, each editor shares the block they are in, and others see an outline and an avatar on that block. Use this on connections too slow for carets.', 'real-time-collaboration' ),
+				esc_html__( '0 shows live carets: each editor sees where the others are in the text. Carets travel over the WebSocket, or between the browsers when the WebRTC advisory channel is on. With plain polling, no carets are shown. Each person can also outline the blocks others are in, under Preferences in the editor. Any other value, up to 120 seconds, replaces carets with block presence. Once per interval, each editor shares the block they are in, and others see an outline and an avatar on that block. Use this on connections too slow for carets.', 'real-time-collaboration' ),
 				(int) self::AWARENESS_INTERVAL_MAX
 			);
 		}

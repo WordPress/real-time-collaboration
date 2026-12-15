@@ -28,7 +28,8 @@ use these terms freely; none of them is standard outside this project
 - **Materialize** — turn the shared document back into ordinary
   `post_content` so WordPress can save it.
 - **Advisory channel** — the link between the tabs editing one post:
-  browser to browser over WebRTC (`webrtc-advisory`). It carries presence and "I landed rows, go and poll" notices, never
+  browser to browser over WebRTC (`webrtc-advisory`). It carries
+  presence, carets and "I landed rows, go and poll" notices, never
   content; nothing on it is trusted for anything but display and a
   decision to poll sooner.
 - **Generation** — the token a room carries that changes whenever the

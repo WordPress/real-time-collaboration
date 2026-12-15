@@ -11,7 +11,15 @@
  * External dependencies
  */
 import type { Page } from '@playwright/test';
-import type { Editor } from '@wordpress/e2e-test-utils-playwright';
+import type {
+	Editor,
+	RequestUtils,
+} from '@wordpress/e2e-test-utils-playwright';
+
+/**
+ * Internal dependencies
+ */
+import type CollaborationUtils from './collaboration-utils';
 
 /** A place in the text of the post, as a person would name it. */
 export interface ShownCaret {
@@ -44,6 +52,35 @@ const CONTENT = '[data-type="core/post-content"]';
  */
 export function paragraphBlock( content: string ): string {
 	return `<!-- wp:paragraph -->\n<p>${ content }</p>\n<!-- /wp:paragraph -->`;
+}
+
+/** The post most specs use. */
+export const TWO_PARAGRAPHS = [ 'Hello world', 'Second paragraph' ]
+	.map( paragraphBlock )
+	.join( '\n\n' );
+
+/**
+ * Creates a draft and opens it for both people.
+ *
+ * @param requestUtils       The request utilities.
+ * @param collaborationUtils The collaboration utilities.
+ * @param title              The draft's title.
+ * @param content            The draft's content.
+ */
+export async function openSharedDraft(
+	requestUtils: RequestUtils,
+	collaborationUtils: CollaborationUtils,
+	title: string,
+	content = TWO_PARAGRAPHS
+): Promise< void > {
+	const post = await requestUtils.createPost( {
+		title,
+		content,
+		status: 'draft',
+		date_gmt: new Date().toISOString(),
+	} );
+
+	await collaborationUtils.openCollaborativeSession( post.id );
 }
 
 /**

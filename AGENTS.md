@@ -291,6 +291,12 @@ before a big change. A durable lesson from an issue goes here.
 - **The first copy of a post's blocks the server builds (genesis) must
   set `isValid: true`** on every block, or the editor renders them as
   invalid-content recovery blocks.
+- **The block editor does not report a selection that goes away** (a
+  click into the title, for example), and Gutenberg puts the last
+  selection it kept back when the blocks change. So the plugin watches
+  for it (`watchDeselect` in `src/editor/editor-state.ts`) and writes an
+  empty selection together with the blocks. Without that, text typed
+  into the title goes into a paragraph.
 - **A caret is merged into a person's presence entry only on a
   presence object that can compare it** (`canShowCarets` in
   `src/editor/carets.ts`). Gutenberg throws on a presence field it has

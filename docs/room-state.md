@@ -7,7 +7,9 @@ it can be in, and what it tells a transport.
 
 The rules for combining two people's edits are not here. They belong to
 the engine's core (`src/engines/intent-log/`). The replica only decides
-when the core runs and what is sent.
+when the core runs and what is sent. Other people's carets are not here
+either. The session keeps them (`src/engines/intent-log-session.ts`),
+because they are never part of the document.
 
 ## What it holds
 

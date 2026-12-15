@@ -9,7 +9,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from '../../config/collaboration-fixtures';
 import {
 	caretCount,
-	paragraphBlock,
+	openSharedDraft,
 	paragraphTexts,
 	placeCaret,
 	shownCaret,
@@ -84,17 +84,13 @@ test.describe( 'Collaboration - live carets on polling @engine-intent-log', () =
 	} ) => {
 		test.setTimeout( 120_000 );
 
-		const post = await requestUtils.createPost( {
-			title: 'Live carets on polling',
-			content: [ 'Hello world', 'Second paragraph' ]
-				.map( paragraphBlock )
-				.join( '\n\n' ),
-			status: 'draft',
-			date_gmt: new Date().toISOString(),
-		} );
 		const sentByA = collectSyncRequests( page );
 
-		await collaborationUtils.openCollaborativeSession( post.id );
+		await openSharedDraft(
+			requestUtils,
+			collaborationUtils,
+			'Live carets on polling'
+		);
 
 		const { editor2, page2 } = collaborationUtils;
 		const sentByB = collectSyncRequests( page2 );

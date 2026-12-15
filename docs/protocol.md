@@ -307,9 +307,10 @@ sending a presence state (`awareness`) to `POST /wp-rtc/v1/updates`, of
 the same shape a tab sends and with no updates if it has none. People
 see its name, and the block it is in (`wpRtcBlock`) when the "Awareness
 interval" setting is on. The answer lists everyone present. An
-application password is enough to sign all of these requests. A writer
-on this route has no caret: a caret is never stored, so the route
-neither takes nor returns one.
+application password is enough to sign all of these requests. Send no
+caret here. A presence state is stored as it comes, and a stored caret
+would show where the writer was and not where they are. The plugin's own
+tabs never send one on this route.
 
 ## Who may do what
 

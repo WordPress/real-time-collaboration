@@ -4,6 +4,7 @@
 import { test, expect } from '../../config/collaboration-fixtures';
 import {
 	caretCount,
+	openSharedDraft,
 	ownCaretOffset,
 	paragraphBlock,
 	paragraphTexts,
@@ -11,10 +12,6 @@ import {
 	shownCaret,
 	shownRanges,
 } from '../../config/caret-utils';
-
-const TWO_PARAGRAPHS = [ 'Hello world', 'Second paragraph' ]
-	.map( paragraphBlock )
-	.join( '\n\n' );
 
 const IMAGE =
 	'<!-- wp:image -->\n<figure class="wp-block-image"><img alt=""/></figure>\n<!-- /wp:image -->';
@@ -35,16 +32,11 @@ test.describe( 'Collaboration - live carets @engine-intent-log', () => {
 		requestUtils,
 		editor,
 	} ) => {
-		const post = await requestUtils.createPost( {
-			title: 'Live carets',
-			content: [ 'Hello world', 'Second paragraph' ]
-				.map( paragraphBlock )
-				.join( '\n\n' ),
-			status: 'draft',
-			date_gmt: new Date().toISOString(),
-		} );
-
-		await collaborationUtils.openCollaborativeSession( post.id );
+		await openSharedDraft(
+			requestUtils,
+			collaborationUtils,
+			'Live carets'
+		);
 
 		const { editor2, page2 } = collaborationUtils;
 
@@ -78,16 +70,11 @@ test.describe( 'Collaboration - live carets @engine-intent-log', () => {
 		editor,
 		page,
 	} ) => {
-		const post = await requestUtils.createPost( {
-			title: 'Live carets and typing',
-			content: [ 'Hello world', 'Second paragraph' ]
-				.map( paragraphBlock )
-				.join( '\n\n' ),
-			status: 'draft',
-			date_gmt: new Date().toISOString(),
-		} );
-
-		await collaborationUtils.openCollaborativeSession( post.id );
+		await openSharedDraft(
+			requestUtils,
+			collaborationUtils,
+			'Live carets and typing'
+		);
 
 		const { editor2, page2 } = collaborationUtils;
 
@@ -131,16 +118,11 @@ test.describe( 'Collaboration - live carets @engine-intent-log', () => {
 		requestUtils,
 		editor,
 	} ) => {
-		const post = await requestUtils.createPost( {
-			title: 'Live ranges',
-			content: [ 'Hello world', 'Second paragraph' ]
-				.map( paragraphBlock )
-				.join( '\n\n' ),
-			status: 'draft',
-			date_gmt: new Date().toISOString(),
-		} );
-
-		await collaborationUtils.openCollaborativeSession( post.id );
+		await openSharedDraft(
+			requestUtils,
+			collaborationUtils,
+			'Live ranges'
+		);
 
 		const { editor2, page2 } = collaborationUtils;
 
@@ -181,14 +163,11 @@ test.describe( 'Collaboration - live carets @engine-intent-log', () => {
 		requestUtils,
 		editor,
 	} ) => {
-		const post = await requestUtils.createPost( {
-			title: 'Live ranges across blocks',
-			content: TWO_PARAGRAPHS,
-			status: 'draft',
-			date_gmt: new Date().toISOString(),
-		} );
-
-		await collaborationUtils.openCollaborativeSession( post.id );
+		await openSharedDraft(
+			requestUtils,
+			collaborationUtils,
+			'Live ranges across blocks'
+		);
 
 		const { editor2, page2 } = collaborationUtils;
 
@@ -228,14 +207,12 @@ test.describe( 'Collaboration - live carets @engine-intent-log', () => {
 		requestUtils,
 		editor,
 	} ) => {
-		const post = await requestUtils.createPost( {
-			title: 'Live block selection',
-			content: [ paragraphBlock( 'Hello world' ), IMAGE ].join( '\n\n' ),
-			status: 'draft',
-			date_gmt: new Date().toISOString(),
-		} );
-
-		await collaborationUtils.openCollaborativeSession( post.id );
+		await openSharedDraft(
+			requestUtils,
+			collaborationUtils,
+			'Live block selection',
+			[ paragraphBlock( 'Hello world' ), IMAGE ].join( '\n\n' )
+		);
 
 		const { editor2 } = collaborationUtils;
 		const imageOnA = editor.canvas.locator( '[data-type="core/image"]' );
@@ -276,14 +253,11 @@ test.describe( 'Collaboration - live carets @engine-intent-log', () => {
 		editor,
 		page,
 	} ) => {
-		const post = await requestUtils.createPost( {
-			title: 'Live carets with outlines',
-			content: TWO_PARAGRAPHS,
-			status: 'draft',
-			date_gmt: new Date().toISOString(),
-		} );
-
-		await collaborationUtils.openCollaborativeSession( post.id );
+		await openSharedDraft(
+			requestUtils,
+			collaborationUtils,
+			'Live carets with outlines'
+		);
 
 		const { editor2, page2 } = collaborationUtils;
 		const setOutlines = ( on: boolean ) =>
@@ -325,14 +299,11 @@ test.describe( 'Collaboration - live carets @engine-intent-log', () => {
 		editor,
 		page,
 	} ) => {
-		const post = await requestUtils.createPost( {
-			title: 'Live carets for a late joiner',
-			content: TWO_PARAGRAPHS,
-			status: 'draft',
-			date_gmt: new Date().toISOString(),
-		} );
-
-		await collaborationUtils.openCollaborativeSession( post.id );
+		await openSharedDraft(
+			requestUtils,
+			collaborationUtils,
+			'Live carets for a late joiner'
+		);
 
 		const { editor2, page2 } = collaborationUtils;
 
@@ -384,14 +355,11 @@ test.describe( 'Collaboration - live carets @engine-intent-log', () => {
 		await requestUtils.activateTheme( 'emptytheme' );
 
 		try {
-			const post = await requestUtils.createPost( {
-				title: 'Live carets in a template',
-				content: TWO_PARAGRAPHS,
-				status: 'draft',
-				date_gmt: new Date().toISOString(),
-			} );
-
-			await collaborationUtils.openCollaborativeSession( post.id );
+			await openSharedDraft(
+				requestUtils,
+				collaborationUtils,
+				'Live carets in a template'
+			);
 
 			const { editor2, page2 } = collaborationUtils;
 
@@ -418,6 +386,123 @@ test.describe( 'Collaboration - live carets @engine-intent-log', () => {
 		}
 	} );
 
+	test( 'keeps the next letter where the person clicked when the other person types in the block they left', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+		page,
+	} ) => {
+		await openSharedDraft(
+			requestUtils,
+			collaborationUtils,
+			'Own caret in another block'
+		);
+
+		const { editor2, page2 } = collaborationUtils;
+
+		// A types in the first paragraph, then moves to the second.
+		await placeCaret( page, editor, 0, 5 );
+		await page.keyboard.type( '!' );
+		await placeCaret( page, editor, 1, 0 );
+
+		// B types in the paragraph A left.
+		await placeCaret( page2, editor2, 0, 0 );
+		await page2.keyboard.type( 'Oh, ', { delay: 30 } );
+		await expect
+			.poll( () => paragraphTexts( page ), { timeout: 10000 } )
+			.toEqual( [ 'Oh, Hello! world', 'Second paragraph' ] );
+
+		await page.keyboard.type( '*' );
+
+		const expected = [ 'Oh, Hello! world', '*Second paragraph' ];
+
+		await expect.poll( () => paragraphTexts( page ) ).toEqual( expected );
+		await expect.poll( () => paragraphTexts( page2 ) ).toEqual( expected );
+	} );
+
+	test( 'takes the caret away when its owner goes to the title, and leaves the title’s text in the title', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+		page,
+	} ) => {
+		await openSharedDraft( requestUtils, collaborationUtils, 'Title' );
+
+		const { editor2, page2 } = collaborationUtils;
+
+		await placeCaret( page2, editor2, 0, 5 );
+		await expect
+			.poll( () => shownCaret( editor ), { timeout: 10000 } )
+			.toEqual( { paragraph: 0, offset: 5 } );
+
+		await editor2.canvas.locator( '.editor-post-title' ).click();
+		await expect.poll( () => caretCount( editor ) ).toBe( 0 );
+
+		// A's edit is written into B's editor while B is in the title.
+		await placeCaret( page, editor, 0, 0 );
+		await page.keyboard.type( 'Oh, ', { delay: 30 } );
+		await expect
+			.poll( () => paragraphTexts( page2 ), { timeout: 10000 } )
+			.toEqual( [ 'Oh, Hello world', 'Second paragraph' ] );
+
+		await page2.keyboard.press( 'End' );
+		await page2.keyboard.type( ' more' );
+		await expect(
+			editor2.canvas.locator( '.editor-post-title' )
+		).toHaveText( 'Title more' );
+		expect( await paragraphTexts( page2 ) ).toEqual( [
+			'Oh, Hello world',
+			'Second paragraph',
+		] );
+	} );
+
+	test( 'sends no caret over the socket when the site shows block presence instead', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+		page,
+	} ) => {
+		const setInterval = ( seconds: number ) =>
+			requestUtils.rest( {
+				method: 'POST',
+				path: '/wp/v2/settings',
+				data: { wp_rtc_awareness_interval: seconds },
+			} );
+		const frames: string[] = [];
+
+		page.on( 'websocket', ( socket ) =>
+			socket.on( 'framesent', ( { payload } ) =>
+				frames.push( String( payload ) )
+			)
+		);
+		await setInterval( 1 );
+
+		try {
+			await openSharedDraft(
+				requestUtils,
+				collaborationUtils,
+				'Block presence on the socket'
+			);
+
+			const { editor2 } = collaborationUtils;
+
+			await placeCaret( page, editor, 0, 5 );
+			await page.keyboard.type( '!' );
+			await expect(
+				editor2.canvas.locator( '[data-type="core/paragraph"]' ).first()
+			).toHaveClass( /wp-rtc-presence/, { timeout: 15000 } );
+
+			expect( await caretCount( editor2 ) ).toBe( 0 );
+			// The socket did carry something, so the check is not empty.
+			expect( frames.length ).toBeGreaterThan( 0 );
+			expect(
+				frames.filter( ( frame ) => frame.includes( '"caret"' ) )
+			).toEqual( [] );
+		} finally {
+			await setInterval( 0 );
+		}
+	} );
+
 	/*
 	 * A caret a person put somewhere without typing (a click, an arrow
 	 * key) must hold when someone else's edit is written into their
@@ -432,14 +517,11 @@ test.describe( 'Collaboration - live carets @engine-intent-log', () => {
 			editor,
 			page,
 		} ) => {
-			const post = await requestUtils.createPost( {
-				title: `Own caret, ${ how }`,
-				content: TWO_PARAGRAPHS,
-				status: 'draft',
-				date_gmt: new Date().toISOString(),
-			} );
-
-			await collaborationUtils.openCollaborativeSession( post.id );
+			await openSharedDraft(
+				requestUtils,
+				collaborationUtils,
+				`Own caret, ${ how }`
+			);
 
 			const { editor2, page2 } = collaborationUtils;
 			const firstOnA = editor.canvas

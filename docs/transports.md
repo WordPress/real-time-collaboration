@@ -147,13 +147,19 @@ Ben types "Oh, " at the start. On Ben's screen, at once: "Oh, Hello| world".
 Ana's caret is drawn at offset 9. No new message from Ana was needed.
 ```
 
-A person who types sends no caret messages for the typing itself: the
-other tabs move the caret with the edits they receive.
+A person who types letters or presses Enter sends no caret messages for
+it: the other tabs move the caret with the edits they receive. Backspace
+and Delete can send one or two more.
+
+Each person can also turn on "Outline collaborators' blocks" in the
+editor's Preferences. The block a caret is in then has an outline too.
 
 What live carets do not do:
 
 - A caret in a block the receiver does not hold yet shows nothing until
   the block arrives.
+- A caret in a table cell shows as an outline around the whole table. The
+  engine keeps a table's cells as one value and not as texts.
 - A tab that drops from the socket to polling keeps receiving carets
   only from the tabs its advisory channel reaches.
 - If a caret message is lost on the socket, the caret stays where it
