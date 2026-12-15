@@ -815,6 +815,21 @@ describe( 'polling-manager cadence', () => {
 				2: { user: 2, editorState: null },
 			} );
 		} );
+
+		it( 'takes away the carets of the channel when the socket takes the room back', async () => {
+			mockPostSyncUpdate.mockResolvedValue( response( [ 1, 2 ] ) );
+			mockChannelPresence = { 2: { name: 'live', editorState: caret } };
+			const session = register();
+			await jest.advanceTimersByTimeAsync( 0 );
+
+			await pollingManager.releaseRoom( 'test-room' );
+
+			// The person is still listed. Only the caret is gone.
+			expect( session.applyRemoteAwareness ).toHaveBeenLastCalledWith( {
+				1: { user: 1 },
+				2: { user: 2, name: 'live', editorState: null },
+			} );
+		} );
 	} );
 
 	describe( 'handing a room to and from a preferred transport', () => {

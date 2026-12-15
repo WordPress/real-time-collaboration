@@ -739,6 +739,27 @@ function mergedAwareness( state: RoomState ): AwarenessState {
 	return merged;
 }
 
+/**
+ * Takes away the carets that came over the channel. This tab leaves the
+ * channel when the socket takes the room back, so nothing would move or
+ * remove them any more. The other tabs send theirs again over the socket.
+ *
+ * @param state The room.
+ */
+function forgetChannelCarets( state: RoomState ): void {
+	const list = mergedAwareness( state );
+
+	for ( const clientId of Object.keys( list ) ) {
+		const entry = list[ clientId ];
+
+		if ( entry && 'object' === typeof entry && CARET_FIELD in entry ) {
+			list[ clientId ] = { ...entry, [ CARET_FIELD ]: null };
+		}
+	}
+
+	state.session.applyRemoteAwareness( list );
+}
+
 const BASE_PRESENCE_FIELDS = [
 	'collaboratorInfo',
 	'name',
@@ -1833,6 +1854,7 @@ function releaseRoom( room: string ): Promise< ReleasedRoom > {
 			return { cursor: 0 };
 		}
 		const released = { cursor: state.endCursor };
+		forgetChannelCarets( state );
 		dropRoom( room );
 		return released;
 	};

@@ -126,7 +126,12 @@ request to the server and no database row ever carries one.
   caret is not shown. Their name and avatar still are.
 
 Because nothing remembers a caret, each tab sends its own again when a
-new person appears in the room and when its socket opens again.
+new person appears in the room, when its socket opens again, and with
+its presence every <!-- const:AWARENESS_INTERVAL_MS -->10000<!-- /const --> ms.
+The last one is for a person who comes back from polling, for example
+after the daemon restarted. They were on the presence list all along, so
+nobody can tell that they need the carets again. A tab that is alone in
+the post sends none.
 
 **How a caret stays at the right letter.** A caret names a block, a
 text field, an offset, and the room position (`seq`) that offset was
@@ -151,8 +156,8 @@ What live carets do not do:
   the block arrives.
 - A tab that drops from the socket to polling keeps receiving carets
   only from the tabs its advisory channel reaches.
-- If a caret message is lost, the caret stays where it was until its
-  owner moves again. Nothing sends it again on a timer.
+- If a caret message is lost on the socket, the caret stays where it
+  was for up to ten seconds, until its owner's tab sends it again.
 - A Gutenberg whose presence object cannot draw carets for this engine
   shows none (`canShowCarets` in `src/editor/carets.ts`). Names and
   avatars still work.

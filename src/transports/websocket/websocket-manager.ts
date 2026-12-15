@@ -57,8 +57,11 @@ import {
  * Carets (where each person is in the text) travel in a message of their
  * own, `{type:'caret'}`, which the daemon passes on to the room's other
  * sockets and never stores. Nothing remembers a caret, so this file sends
- * the tab's caret again when a new person shows up in a room and when the
- * socket opens again. See docs/protocol.md.
+ * the tab's caret again when a new person shows up in a room, when the
+ * socket opens again, and with the presence every ten seconds. The last
+ * one is for a person who comes back from polling: they never left the
+ * presence list, so nothing else tells that they need it.
+ * See docs/protocol.md.
  */
 
 const RECONNECT_BASE_MS = 1000;
@@ -271,7 +274,20 @@ function sendWaiting( state: RoomState ): void {
 }
 
 /**
- * Sends a room's caret now.
+ * Whether the room's last presence list has someone besides this tab.
+ *
+ * @param state The room.
+ * @return Whether someone else is there.
+ */
+function hasCompany( state: RoomState ): boolean {
+	const own = String( state.session.clientId );
+
+	return Array.from( state.knownClients ).some( ( id ) => id !== own );
+}
+
+/**
+ * Sends a room's caret now. A tab that is alone sends none: the first
+ * person to join gets it (see `noteClients`).
  *
  * @param state The room.
  */
@@ -283,7 +299,8 @@ function sendCaret( state: RoomState ): void {
 		state.held ||
 		! socket ||
 		WebSocket.OPEN !== socket.readyState ||
-		! session.getCaretToSend
+		! session.getCaretToSend ||
+		! hasCompany( state )
 	) {
 		return;
 	}
@@ -667,8 +684,11 @@ function parkRooms(): void {
 			continue;
 		}
 		state.held = true;
-		// Polling carries the caret now, over the browser link.
+		// Polling carries the caret now, over the browser link. The others
+		// may hold one this socket never sent, so the next socket has to
+		// say so when there is none any more.
 		clearCaretTimer( state );
+		state.caretShared = true;
 		const session: TransportSessionCodec = state.session;
 		session.onCaretWaiting?.( null );
 		// Whatever the socket carried and the server did not answer goes
@@ -735,7 +755,8 @@ async function reclaimRooms( opened: WebSocket ): Promise< void > {
 
 /**
  * Periodically pushes local awareness so peers see presence and the server
- * keeps this client's entry fresh.
+ * keeps this client's entry fresh. The carets go along, for a person who
+ * missed one.
  */
 function sendAwareness(): void {
 	if (
@@ -746,6 +767,7 @@ function sendAwareness(): void {
 		return;
 	}
 	sendFrame( new Map() );
+	rooms.forEach( sendCaret );
 }
 
 /**

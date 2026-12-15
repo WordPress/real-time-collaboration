@@ -227,7 +227,7 @@ describe( 'websocket manager: carets', () => {
 		const tab = caretSession();
 		const ws = await openSocket( tab );
 
-		ws.receive( answer( { 101: {} } ) );
+		ws.receive( answer( { 101: {}, 202: {} } ) );
 		tab.move( caretAt( 1 ) );
 		tab.move( caretAt( 2 ) );
 		tab.move( caretAt( 3 ) );
@@ -298,6 +298,70 @@ describe( 'websocket manager: carets', () => {
 		ws.receive( pushed( { 101: {}, 303: {} } ) );
 		jest.advanceTimersByTime( 1000 );
 		expect( ws.carets() ).toHaveLength( 2 );
+	} );
+
+	it( 'sends nothing while it is alone, and its caret to the first person who joins', async () => {
+		const tab = caretSession();
+		const ws = await openSocket( tab );
+
+		ws.receive( answer( { 101: {} } ) );
+		tab.move( caretAt( 1 ) );
+		jest.advanceTimersByTime( 1000 );
+		tab.move( caretAt( 2 ) );
+		jest.advanceTimersByTime( 11000 );
+
+		expect( ws.carets() ).toEqual( [] );
+
+		ws.receive( pushed( { 101: {}, 202: {} } ) );
+
+		expect( ws.carets().map( ( frame ) => frame.state ) ).toEqual( [
+			caretAt( 2 ),
+		] );
+	} );
+
+	it( 'sends the caret again within ten seconds, for a person who comes back from polling', async () => {
+		const tab = caretSession();
+		const ws = await openSocket( tab );
+
+		ws.receive( answer( { 101: {}, 202: {} } ) );
+		tab.move( caretAt( 5 ) );
+		expect( ws.carets() ).toHaveLength( 1 );
+
+		// 202 was on polling for a while and has the socket again. The
+		// presence list had them all along, so nobody looks new.
+		ws.receive( pushed( { 101: {}, 202: {} } ) );
+		jest.advanceTimersByTime( 10000 );
+
+		expect( ws.carets().map( ( frame ) => frame.state ) ).toEqual( [
+			caretAt( 5 ),
+			caretAt( 5 ),
+		] );
+	} );
+
+	it( 'takes away, on the socket, a caret the browser link carried', async () => {
+		const tab = caretSession();
+
+		// The daemon is down when the page opens. Polling has the room.
+		websocketManager.registerRoom( {
+			room: ROOM,
+			session: tab.session,
+			onStatusChange: () => {},
+		} );
+		await jest.advanceTimersByTimeAsync( 0 );
+		FakeWebSocket.instances[ 0 ].close();
+		tab.move( caretAt( 5 ) );
+		tab.move( null );
+		await jest.advanceTimersByTimeAsync( 2000 );
+
+		const ws = FakeWebSocket.instances[ 1 ];
+
+		ws.open();
+		await jest.advanceTimersByTimeAsync( 0 );
+		ws.receive( answer( { 101: {}, 202: {} } ) );
+
+		expect( ws.carets().map( ( frame ) => frame.state ) ).toEqual( [
+			null,
+		] );
 	} );
 
 	it( 'says nothing about a caret it never shared', async () => {
