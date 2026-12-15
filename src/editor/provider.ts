@@ -31,6 +31,7 @@ import { createEntityConflictSource } from '../review/entity-source';
 import { TYPING_HOLD_MAX_MS } from '../review/typing-hold';
 import type { SyncConflictSource } from '../review/types';
 import { createAwarenessDoc } from '../awareness/awareness-sync';
+import { canShowCarets, createRecordCarets, type RecordCarets } from './carets';
 import {
 	caretInFrontOfDelete,
 	createEditorBlockBuilder,
@@ -158,6 +159,13 @@ export interface IntentLogProviderOptions {
 
 	/** Tells the person that unsent changes were lost. */
 	showError?: ( message: string ) => void;
+
+	/**
+	 * Whether people's carets are shared live. False in block presence
+	 * mode, where each tab shares only the block it is in. On when
+	 * omitted.
+	 */
+	liveCarets?: boolean;
 }
 
 /** The document the editor shows, and where it sits in the room's history. */
@@ -176,6 +184,8 @@ interface RecordState {
 	handlers: EntitySyncRecordHandlers;
 	providers: ProviderCreatorResult[];
 	awareness?: PresenceObject;
+	/** Live carets, when the record shares them. */
+	carets: RecordCarets | null;
 	unloaded: boolean;
 	ids: BlockIdentityTable;
 	builder: EditorBlockBuilder;
@@ -706,6 +716,12 @@ export function createIntentLogProvider(
 			state.handlers.editRecord( edits, { undoIgnore: true } );
 		}
 
+		if ( edits.blocks ) {
+			// Other people's text changed on this screen. The carets
+			// drawn in it have to be placed again.
+			state.carets?.shownChanged( state.selection );
+		}
+
 		if ( builtBlocks ) {
 			// The editor shows this document now, so it can no longer
 			// name a block that is not in it.
@@ -940,6 +956,13 @@ export function createIntentLogProvider(
 		if ( needsCorrection || ! wasInStep ) {
 			pushLater( state, needsCorrection );
 		}
+
+		// Core-data reports a caret move without an edit as a batch with
+		// no operations, so every move of the person's caret passes here.
+		state.carets?.selectionChanged(
+			state.selection,
+			batch.operations.length > 0
+		);
 	};
 
 	/**
@@ -1086,6 +1109,7 @@ export function createIntentLogProvider(
 		}
 
 		undo.detach( state.session );
+		state.carets?.stop();
 		state.providers.forEach( ( provider ) => provider.destroy() );
 		state.awareness?.destroy?.();
 		state.session.destroy();
@@ -1189,10 +1213,19 @@ export function createIntentLogProvider(
 				createAwarenessDoc( clientId ),
 				objectId
 			);
+			// Carets are drawn by Gutenberg's overlay, from the presence
+			// object of a post. Without one that can, none are shared.
+			const caretAwareness =
+				false !== options.liveCarets &&
+				'postType' === kind &&
+				canShowCarets( awareness )
+					? awareness
+					: null;
 			const session = createIntentLogSession( {
 				userId,
 				clientId,
 				awareness,
+				carets: null !== caretAwareness,
 			} );
 			const ids = createBlockIdentityTable();
 			const loadedBlocks = blocksOf( record );
@@ -1205,6 +1238,7 @@ export function createIntentLogProvider(
 				handlers,
 				providers: [],
 				awareness,
+				carets: null,
 				unloaded: false,
 				ids,
 				builder: createEditorBlockBuilder( {
@@ -1246,6 +1280,18 @@ export function createIntentLogProvider(
 					droppedIntents: 0,
 				},
 			};
+
+			if ( caretAwareness ) {
+				state.carets = createRecordCarets( {
+					session,
+					ids,
+					awareness: caretAwareness,
+					getShown: () => state.shown?.doc ?? null,
+				} );
+				// An answer to this tab's own edit changes where its
+				// caret is in the confirmed document.
+				session.onAcceptedRows( () => state.carets?.rowsStored() );
+			}
 
 			records.set( key, state );
 			registerAwareness( objectType, objectId, awareness );

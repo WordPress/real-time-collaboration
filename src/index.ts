@@ -33,6 +33,7 @@ import { registerConflictSource } from './review';
 import { createHttpPollingProvider } from './transports/http-polling/http-polling-provider';
 import { createWebSocketProvider } from './transports/websocket/websocket-provider';
 import { bootstrapSlowAwareness } from './awareness';
+import { readSlowAwarenessSettings } from './awareness/settings';
 import { registerSyncEngine } from './registry/engines';
 import { registerSyncTransport } from './registry/transports';
 
@@ -45,6 +46,9 @@ registerSyncEngine( {
 			isComposing,
 			isTypingIn,
 			readEditorBlock,
+			// The two kinds of presence are exclusive: live carets, or
+			// (with an awareness interval set) the block each person is in.
+			liveCarets: 0 === readSlowAwarenessSettings().intervalMs,
 		} );
 
 		// The review screens show the edits this engine set aside.
