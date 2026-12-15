@@ -29,6 +29,9 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 	 * reconnecting clients catch up via their cursor, and new updates are
 	 * pushed immediately to other connected sockets subscribed to the room.
 	 *
+	 * One more message type, `caret`, carries where a person is in the
+	 * text. The daemon passes it on to the room's other sockets and stores
+	 * nothing (see relay_caret()).
 	 *
 	 * Auth: the handshake requires a valid WordPress logged_in cookie, an
 	 * allowed Origin, and permission to edit posts. Per-room permission
@@ -197,6 +200,40 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		const MESSAGE_RATE_WINDOW_S = 5;
 
 		/**
+		 * The message types the daemon understands besides `sync`, sent
+		 * with every answer to a socket's own request. A tab sends such a
+		 * message only after it has seen its name here, so a tab with
+		 * newer code never sends one to a daemon that is still running
+		 * older code.
+		 *
+		 * @since n.e.x.t
+		 * @var string[]
+		 */
+		const FEATURES = array( 'caret' );
+
+		/**
+		 * Maximum length, in bytes, of one caret message. A caret names a
+		 * block, a text field and an offset for each end of a selection.
+		 *
+		 * @since n.e.x.t
+		 * @var int
+		 */
+		const MAX_CARET_SIZE = 2048;
+
+		/**
+		 * Maximum number of caret messages the daemon passes on per socket
+		 * within the rolling MESSAGE_RATE_WINDOW_S window. The daemon
+		 * sends each one to every other socket of the room, so the limit
+		 * is lower than the one for messages as a whole. A tab sends at
+		 * most four per second. A caret over the limit is dropped, and
+		 * the socket stays open.
+		 *
+		 * @since n.e.x.t
+		 * @var int
+		 */
+		const CARET_RATE_LIMIT = 50;
+
+		/**
 		 * Transport-agnostic sync server core.
 		 *
 		 * @since 7.4.0
@@ -247,6 +284,8 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * - metrics:       bool Whether the socket arrived on the metrics port.
 		 * - last_seen:     float Last time bytes arrived from the peer.
 		 * - message_times: float[] Recent sync-message timestamps (rate budget).
+		 * - caret_times:   float[] Recent caret-message timestamps (their own
+		 *                  budget). Absent until the socket sends a caret.
 		 * - closing:       bool Whether to close once the write buffer drains.
 		 *
 		 * @since 7.4.0
@@ -1246,6 +1285,11 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 
 			$message = json_decode( $payload, true );
 
+			if ( is_array( $message ) && 'caret' === ( $message['type'] ?? '' ) ) {
+				$this->relay_caret( $key, $message, strlen( $payload ) );
+				return;
+			}
+
 			if ( ! is_array( $message ) || 'sync' !== ( $message['type'] ?? '' ) || ! isset( $message['rooms'] ) || ! is_array( $message['rooms'] ) ) {
 				$this->send_error( $key, new WP_Error( 'websocket_invalid_message', 'Expected a sync message.' ) );
 				return;
@@ -1385,8 +1429,9 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				$this->clients[ $key ]['conn']->send_text(
 					wp_json_encode(
 						array(
-							'rooms' => $responses,
-							'type'  => 'sync',
+							'features' => self::FEATURES,
+							'rooms'    => $responses,
+							'type'     => 'sync',
 						)
 					)
 				);
@@ -1402,6 +1447,91 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 					$unpushed[ $room ]['labels']
 				);
 			}
+		}
+
+		/**
+		 * Passes one tab's caret (where the person is in the text) on to
+		 * the room's other sockets, with the sender's client id.
+		 *
+		 * Nothing is stored and nothing is read: a caret is only useful
+		 * while it is fresh, and one daemon holds every socket of the
+		 * site. A null state takes the tab's caret away.
+		 *
+		 * A caret the daemon will not pass on is dropped without an
+		 * answer. An error answer makes a tab leave the socket for
+		 * polling, which is too much for a caret.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param int   $key     Client key.
+		 * @param array $message The decoded message: `room`, `client_id`, `state`.
+		 * @param int   $size    The message's length in bytes.
+		 */
+		private function relay_caret( int $key, array $message, int $size ): void {
+			$room      = $message['room'] ?? null;
+			$client_id = $message['client_id'] ?? null;
+			$state     = $message['state'] ?? null;
+
+			/*
+			 * The socket must sync the room already, which is where its
+			 * permission to see the post was checked. The client id must
+			 * be the one the socket joined the room with: the same
+			 * ownership rule as for presence, so no tab can move another
+			 * person's caret.
+			 */
+			if (
+				! is_string( $room )
+				|| ! isset( $this->clients[ $key ]['rooms'][ $room ] )
+				|| $this->clients[ $key ]['rooms'][ $room ]['client_id'] !== $client_id
+			) {
+				$this->metrics()->inc( 'carets_total', array( 'result' => 'refused' ) );
+				return;
+			}
+
+			if ( $size > self::MAX_CARET_SIZE || ( null !== $state && ! is_array( $state ) ) ) {
+				$this->metrics()->inc( 'carets_total', array( 'result' => 'invalid' ) );
+				return;
+			}
+
+			// A relay multiplies what it is given, so carets have a
+			// rate limit of their own.
+			$now          = microtime( true );
+			$window_start = $now - self::MESSAGE_RATE_WINDOW_S;
+			$recent_times = array();
+
+			foreach ( $this->clients[ $key ]['caret_times'] ?? array() as $time ) {
+				if ( $time > $window_start ) {
+					$recent_times[] = $time;
+				}
+			}
+
+			if ( count( $recent_times ) >= self::CARET_RATE_LIMIT ) {
+				$this->clients[ $key ]['caret_times'] = $recent_times;
+				$this->metrics()->inc( 'carets_total', array( 'result' => 'rate_limited' ) );
+				return;
+			}
+
+			$recent_times[]                       = $now;
+			$this->clients[ $key ]['caret_times'] = $recent_times;
+
+			$frame = wp_json_encode(
+				array(
+					'client_id' => $client_id,
+					'room'      => $room,
+					'state'     => $state,
+					'type'      => 'caret',
+				)
+			);
+
+			foreach ( $this->clients as $other_key => $other ) {
+				if ( $other_key === $key || ! isset( $other['rooms'][ $room ] ) || ! $other['conn']->is_open() ) {
+					continue;
+				}
+
+				$other['conn']->send_text( $frame );
+			}
+
+			$this->metrics()->inc( 'carets_total', array( 'result' => 'relayed' ) );
 		}
 
 		/**
@@ -2044,6 +2174,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 			);
 			$metrics->counter( 'messages_total', 'Total number of WebSocket messages received' );
 			$metrics->counter( 'message_bytes_total', 'Total bytes of WebSocket messages received' );
+			$metrics->counter( 'carets_total', 'Total number of caret messages received, by what the daemon did with them', array( 'result' ) );
 			$metrics->counter( 'connections_opened_total', 'Total number of WebSocket connections opened' );
 			$metrics->counter( 'connections_closed_total', 'Total number of WebSocket connections closed', array( 'code' ) );
 			$metrics->counter( 'room_connections_closed_total', 'Total number of room connections closed or refused', array( 'reason' ) );
