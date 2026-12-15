@@ -16,6 +16,7 @@ import {
 	websocketManager,
 	resetWebSocketManagerForTesting,
 } from '../../../../src/transports/websocket/websocket-manager';
+import { FakeWebSocket } from './fake-websocket';
 import type { EngineSessionCodec } from '../../../../src/registry/types';
 
 jest.mock( '@wordpress/api-fetch' );
@@ -39,45 +40,6 @@ const mockPolling = (
  ).pollingManager;
 
 // A minimal fake WebSocket capturing sends and exposing lifecycle triggers.
-class FakeWebSocket {
-	static instances: FakeWebSocket[] = [];
-	static OPEN = 1;
-	static failConstruction = false;
-	public readyState = 0;
-	public sent: string[] = [];
-	private listeners: Record< string, ( ( e: unknown ) => void )[] > = {};
-
-	public constructor(
-		public url: string,
-		public protocols?: string[]
-	) {
-		if ( FakeWebSocket.failConstruction ) {
-			throw new Error( 'Socket unavailable' );
-		}
-		FakeWebSocket.instances.push( this );
-	}
-	public addEventListener( type: string, cb: ( e: unknown ) => void ): void {
-		( this.listeners[ type ] ??= [] ).push( cb );
-	}
-	public send( data: string ): void {
-		this.sent.push( data );
-	}
-	public close(): void {
-		this.readyState = 3;
-		this.emit( 'close', {} );
-	}
-	public open(): void {
-		this.readyState = FakeWebSocket.OPEN;
-		this.emit( 'open', {} );
-	}
-	public receive( data: unknown ): void {
-		this.emit( 'message', { data: JSON.stringify( data ) } );
-	}
-	private emit( type: string, e: unknown ): void {
-		( this.listeners[ type ] ?? [] ).forEach( ( cb ) => cb( e ) );
-	}
-}
-
 /**
  * A stand-in session, as a transport sees one. `emitLocal` makes a local
  * edit: the update waits in the session and the transport is told.

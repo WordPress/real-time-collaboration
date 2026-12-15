@@ -10,7 +10,7 @@
  * moment, and the timer polls carry it to the rest; under websocket it
  * goes with the periodic awareness frame.
  *
- * The controller suppresses the framework's live-cursor field
+ * The controller suppresses the live caret field
  * (`editorState`) on the local state for as long as slow awareness runs
  * (`suppressRealtimeSelection`, below), and the registry installs the
  * field's equality check on every awareness instance the engines create,
@@ -62,6 +62,9 @@ export interface AwarenessPeerState {
 /** The awareness field the block name travels in. */
 export const BLOCK_FIELD = 'wpRtcBlock';
 
+/** The awareness field Gutenberg's overlay reads a live caret from. */
+export const CARET_FIELD = 'editorState';
+
 export interface SyncChannelOptions {
 	awareness: AwarenessHost;
 	onPeers: PeerRoster;
@@ -96,7 +99,7 @@ export function identityFromState( state: AwarenessPeerState ): PeerIdentity {
 }
 
 /**
- * Stops the framework's live-cursor field (`editorState`) from being
+ * Stops the live caret field (`editorState`) from being
  * published on the local awareness state, and clears the one already
  * published. Peers then see the block outline only.
  *
@@ -108,13 +111,13 @@ export function suppressRealtimeSelection(
 ): () => void {
 	const original = awareness.setLocalStateField.bind( awareness );
 	awareness.setLocalStateField = ( field, value ) => {
-		if ( 'editorState' === field ) {
+		if ( CARET_FIELD === field ) {
 			return;
 		}
 		original( field, value );
 	};
-	if ( awareness.getLocalState()?.editorState ) {
-		original( 'editorState', undefined );
+	if ( awareness.getLocalState()?.[ CARET_FIELD ] ) {
+		original( CARET_FIELD, undefined );
 	}
 	return () => {
 		awareness.setLocalStateField = original;

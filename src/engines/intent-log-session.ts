@@ -13,6 +13,7 @@ import {
 	type StaleBaseRecovery,
 } from '../replica/replica';
 import { applyServerAwarenessStates } from '../awareness/awareness-sync';
+import { CARET_FIELD } from '../awareness/channels/sync-channel';
 import type { PresenceObject } from '../editor/gutenberg-contract';
 import {
 	advanceCaret,
@@ -101,8 +102,17 @@ export interface IntentLogSessionOptions {
 	carets?: boolean;
 }
 
-/** The presence field a caret is shown through. Gutenberg's overlay reads it. */
-const CARET_FIELD = 'editorState';
+/**
+ * A presence entry without its caret.
+ *
+ * @param entry The entry.
+ * @return A copy, with every other field.
+ */
+function withoutCaret( entry: object ): Record< string, unknown > {
+	return Object.fromEntries(
+		Object.entries( entry ).filter( ( [ field ] ) => CARET_FIELD !== field )
+	);
+}
 
 /** Origin tag for awareness removals applied by this session. */
 const INTENT_LOG_SESSION_ORIGIN = 'intent-log-session';
@@ -473,26 +483,24 @@ export function createIntentLogSession(
 	let caretListener: ( () => void ) | null = null;
 
 	/**
-	 * The presence list with each person's caret laid over it. A caret
-	 * field the list carries itself is left out: it was taken already.
-	 *
-	 * @param state The presence list.
-	 * @return The list to show.
+	 * Hands the presence list to the presence object, with each person's
+	 * caret laid over it. A caret field the list carries itself is left
+	 * out: it was taken already.
 	 */
-	const withCarets = ( state: AwarenessState ): AwarenessState => {
+	const showPresence = (): void => {
+		if ( ! options.awareness ) {
+			return;
+		}
+
 		const shown: AwarenessState = {};
 
-		for ( const [ id, entry ] of Object.entries( state ) ) {
+		for ( const [ id, entry ] of Object.entries( peers ) ) {
 			if ( ! entry ) {
 				shown[ id ] = entry;
 				continue;
 			}
 
-			const fields = Object.fromEntries(
-				Object.entries( entry ).filter(
-					( [ field ] ) => CARET_FIELD !== field
-				)
-			);
+			const fields = withoutCaret( entry );
 			const caret = carets.get( Number( id ) );
 
 			if ( caret ) {
@@ -504,18 +512,11 @@ export function createIntentLogSession(
 			shown[ id ] = fields;
 		}
 
-		return shown;
-	};
-
-	/** Hands the presence list, with the carets, to the presence object. */
-	const showPresence = (): void => {
-		if ( options.awareness ) {
-			applyServerAwarenessStates(
-				withCarets( peers ),
-				options.awareness,
-				INTENT_LOG_SESSION_ORIGIN
-			);
-		}
+		applyServerAwarenessStates(
+			shown,
+			options.awareness,
+			INTENT_LOG_SESSION_ORIGIN
+		);
 	};
 
 	/**
@@ -547,17 +548,9 @@ export function createIntentLogSession(
 			return carets.delete( id );
 		}
 
-		const client = replica.getClient();
-		let rows: SeqRow[] = [];
-
-		if ( client ) {
-			// Rows below the first one held are gone. The caret is then
-			// used as it is.
-			rows = client.log.map( ( intent, index ) => ( {
-				seq: client.firstSeq + index + 1,
-				intent,
-			} ) );
-		}
+		// Rows below the first one held are gone. The caret is then used
+		// as it is.
+		const rows = session.getLogSince( session.getRetainedFloor() );
 
 		carets.set( id, advanceCaret( caret, rows ) );
 
@@ -679,11 +672,7 @@ export function createIntentLogSession(
 
 			// The caret is never stored, so it does not go to the server.
 			// It stays in the local state for the tab's own display.
-			return Object.fromEntries(
-				Object.entries(
-					options.awareness.getLocalState() ?? {}
-				).filter( ( [ field ] ) => CARET_FIELD !== field )
-			);
+			return withoutCaret( options.awareness.getLocalState() ?? {} );
 		},
 
 		applyRemoteAwareness: ( state ) => {

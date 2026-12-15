@@ -80,7 +80,7 @@ const CARET_FEATURE = 'caret';
 interface RoomState {
 	room: string;
 	isPrimaryRoom: boolean;
-	session: EngineSessionCodec;
+	session: TransportSessionCodec;
 	cursor: number;
 	/** The room generation this session bootstrapped under. */
 	generation?: string;
@@ -98,14 +98,6 @@ interface RoomState {
 	caretShared: boolean;
 	/** The timer of a caret that waits for its turn. */
 	caretTimer: ReturnType< typeof setTimeout > | null;
-}
-
-/** A caret message, in either direction. */
-interface CaretMessage {
-	type: 'caret';
-	room: string;
-	client_id: number;
-	state: object | null;
 }
 
 /** A message from the daemon, before its members are checked. */
@@ -292,34 +284,31 @@ function hasCompany( state: RoomState ): boolean {
  * @param state The room.
  */
 function sendCaret( state: RoomState ): void {
-	const session: TransportSessionCodec = state.session;
-
 	if (
 		! daemonRelaysCarets ||
 		state.held ||
 		! socket ||
 		WebSocket.OPEN !== socket.readyState ||
-		! session.getCaretToSend ||
 		! hasCompany( state )
 	) {
 		return;
 	}
 
-	const caret = session.getCaretToSend();
+	const caret = state.session.getCaretToSend?.() ?? null;
 
 	if ( null === caret && ! state.caretShared ) {
 		// Nobody holds a caret of this tab, so there is none to take away.
 		return;
 	}
 
-	const message: CaretMessage = {
-		type: 'caret',
-		room: state.room,
-		client_id: session.clientId,
-		state: caret,
-	};
-
-	socket.send( JSON.stringify( message ) );
+	socket.send(
+		JSON.stringify( {
+			type: 'caret',
+			room: state.room,
+			client_id: state.session.clientId,
+			state: caret,
+		} )
+	);
 	state.caretSentAt = Date.now();
 	state.caretShared = null !== caret;
 }
@@ -376,16 +365,12 @@ function noteClients( state: RoomState, awareness: AwarenessState ): void {
 	}
 
 	const own = String( state.session.clientId );
-	const listed = new Set( Object.keys( awareness ) );
-	let hasNewClient = false;
+	const listed = Object.keys( awareness );
+	const hasNewClient = listed.some(
+		( id ) => id !== own && ! state.knownClients.has( id )
+	);
 
-	for ( const id of listed ) {
-		if ( id !== own && ! state.knownClients.has( id ) ) {
-			hasNewClient = true;
-		}
-	}
-
-	state.knownClients = listed;
+	state.knownClients = new Set( listed );
 
 	if ( hasNewClient ) {
 		caretWaiting( state );
@@ -398,29 +383,18 @@ function noteClients( state: RoomState, awareness: AwarenessState ): void {
  * @param message The message.
  */
 function applyCaret( message: ServerMessage ): void {
-	const state =
-		'string' === typeof message.room
-			? rooms.get( message.room )
-			: undefined;
-	const session: TransportSessionCodec | undefined = state?.session;
+	const state = rooms.get( message.room ?? '' );
 
-	if (
-		! state ||
-		state.held ||
-		! session?.receiveCaret ||
-		'number' !== typeof message.client_id
-	) {
+	if ( ! state || state.held || 'number' !== typeof message.client_id ) {
 		return;
 	}
 
-	let caret: object | null = null;
-
-	if ( message.state && 'object' === typeof message.state ) {
-		caret = message.state;
-	}
-
 	try {
-		session.receiveCaret( message.client_id, caret );
+		// The session checks the content.
+		state.session.receiveCaret?.(
+			message.client_id,
+			message.state ?? null
+		);
 	} catch {
 		// A malformed caret must not tear down the socket.
 	}
@@ -562,10 +536,9 @@ function restartRoom(
 	generation: string | undefined,
 	updates: EngineUpdate[]
 ): void {
-	const session = state.session as TransportSessionCodec;
 	let decision: 'rebootstrap' | 'disconnect' = 'rebootstrap';
 	try {
-		decision = session.onRoomRestart?.( updates ) ?? 'rebootstrap';
+		decision = state.session.onRoomRestart?.( updates ) ?? 'rebootstrap';
 	} catch {
 		decision = 'disconnect';
 	}
@@ -652,10 +625,8 @@ function sendInitialSync(): void {
  * @param state The room.
  */
 function bindLocalUpdates( state: RoomState ): void {
-	const session: TransportSessionCodec = state.session;
-
-	session.onWorkWaiting( () => sendWaiting( state ) );
-	session.onCaretWaiting?.( () => caretWaiting( state ) );
+	state.session.onWorkWaiting( () => sendWaiting( state ) );
+	state.session.onCaretWaiting?.( () => caretWaiting( state ) );
 }
 
 function log(
@@ -684,13 +655,9 @@ function parkRooms(): void {
 			continue;
 		}
 		state.held = true;
-		// Polling carries the caret now, over the browser link. The others
-		// may hold one this socket never sent, so the next socket has to
-		// say so when there is none any more.
+		// Polling carries the caret now, over the browser link.
 		clearCaretTimer( state );
-		state.caretShared = true;
-		const session: TransportSessionCodec = state.session;
-		session.onCaretWaiting?.( null );
+		state.session.onCaretWaiting?.( null );
 		// Whatever the socket carried and the server did not answer goes
 		// out again, over polling. The socket stops listening first, so
 		// that this does not make it reconnect at once.

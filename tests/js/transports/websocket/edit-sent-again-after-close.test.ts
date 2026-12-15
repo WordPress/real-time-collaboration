@@ -17,6 +17,7 @@ import {
 	websocketManager,
 	resetWebSocketManagerForTesting,
 } from '../../../../src/transports/websocket/websocket-manager';
+import { FakeWebSocket } from './fake-websocket';
 import { postSyncUpdate } from '../../../../src/transports/http-polling/utils';
 import type {
 	SyncPayload,
@@ -47,53 +48,6 @@ jest.mock( '../../../../src/transports/http-polling/utils', () => ( {
 const mockPostSyncUpdate = jest.mocked( postSyncUpdate );
 
 const ROOM = 'postType/post:1';
-
-/** A stand-in socket that records what is sent and can be opened or closed. */
-class FakeWebSocket {
-	public static instances: FakeWebSocket[] = [];
-	public static OPEN = 1;
-	public readyState = 0;
-	public sent: string[] = [];
-	private listeners = new Map< string, Array< ( event: object ) => void > >();
-
-	public constructor( public url: string ) {
-		FakeWebSocket.instances.push( this );
-	}
-
-	public addEventListener(
-		type: string,
-		listener: ( event: object ) => void
-	): void {
-		this.listeners.set( type, [
-			...( this.listeners.get( type ) ?? [] ),
-			listener,
-		] );
-	}
-
-	public send( data: string ): void {
-		this.sent.push( data );
-	}
-
-	public close(): void {
-		this.readyState = 3;
-		this.emit( 'close', {} );
-	}
-
-	public open(): void {
-		this.readyState = FakeWebSocket.OPEN;
-		this.emit( 'open', {} );
-	}
-
-	public receive( frame: object ): void {
-		this.emit( 'message', { data: JSON.stringify( frame ) } );
-	}
-
-	private emit( type: string, event: object ): void {
-		for ( const listener of this.listeners.get( type ) ?? [] ) {
-			listener( event );
-		}
-	}
-}
 
 /**
  * The edits a socket was asked to carry, across all its frames.

@@ -34,7 +34,10 @@ import {
 	stopAdvisoryChannel,
 } from '../advisory/channel';
 import { announceLocalWrite } from '../advisory/announce';
-import { BLOCK_FIELD } from '../../awareness/channels/sync-channel';
+import {
+	BLOCK_FIELD,
+	CARET_FIELD,
+} from '../../awareness/channels/sync-channel';
 import {
 	applyAnswer,
 	buildProbe,
@@ -695,8 +698,8 @@ function pollSoonForAnnounce(): void {
 
 /**
  * The awareness map to hand a session: the poll response's copy with the
- * fresher channel copy overlaid for peers on the channel (a 25-second-old
- * server cursor must not jump a live cursor back).
+ * fresher channel copy overlaid for peers on the channel (the server's
+ * copy can be 25 seconds old).
  *
  * @param state The room.
  */
@@ -766,9 +769,6 @@ const BASE_PRESENCE_FIELDS = [
 	'isActive',
 	BLOCK_FIELD,
 ];
-
-/** The presence field a caret travels in over the channel. */
-const CARET_FIELD = 'editorState';
 
 /**
  * The part of an awareness state that says WHO this is and, under slow
