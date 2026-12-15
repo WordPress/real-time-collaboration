@@ -619,12 +619,12 @@ export function createIntentLogSession(
 		proposalsChange: () =>
 			proposalsChangeListeners.forEach( ( listener ) => listener() ),
 		reset: () => {
-			if ( null === replica.getClient() && carets.size > 0 ) {
-				// The room started over, and its log positions with it.
-				// Every tab sends its caret again from the new room.
-				carets.clear();
-				showPresence();
-			}
+			// This tab reads the room again. The carets stay: when only this
+			// tab starts over, the others never hear of it and would not
+			// send theirs. When the whole room did, a kept caret can be a
+			// few letters off until its owner's tab sends it again, which
+			// must then not be taken for a repeat.
+			receivedCarets.clear();
 
 			resetListeners.forEach( ( listener ) => listener() );
 		},
@@ -692,7 +692,11 @@ export function createIntentLogSession(
 			for ( const [ id, entry ] of Object.entries( state ) ) {
 				// A list that came over the browser link carries the
 				// caret in the entry itself.
-				if ( entry && CARET_FIELD in entry ) {
+				if (
+					entry &&
+					'object' === typeof entry &&
+					CARET_FIELD in entry
+				) {
 					takeCaret( Number( id ), entry[ CARET_FIELD ] );
 				}
 			}
