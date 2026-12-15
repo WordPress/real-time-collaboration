@@ -1,15 +1,7 @@
 /**
- * The revisions block differ, unlocked ONCE from `@wordpress/editor`'s
- * private APIs and re-exported for the review components. Every review
- * component imports these names from here, never from the subtree by
- * relative path. The names are the one change the bundled Gutenberg
- * carries on top of its pin (see AGENTS.md, "The gutenberg/ subtree").
+ * The editor's revision comparison, unlocked once from `@wordpress/editor`'s private APIs for the review components.
  *
- * A standalone Gutenberg wins over the bundled one, and it does not carry
- * that change: every name below is then undefined. A component must check
- * `hasBlockDiff` or `hasCodeDiff` before it uses a name, and show the
- * plain text comparison (components/plain-text-diff.jsx) when the answer
- * is no.
+ * A standalone Gutenberg lacks these names, so check `hasBlockDiff` or `hasCodeDiff` first and fall back to the plain text comparison.
  */
 
 /**
