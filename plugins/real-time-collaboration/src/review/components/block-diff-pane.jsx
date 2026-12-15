@@ -1,14 +1,9 @@
 // @ts-nocheck -- Plain JavaScript. The review components are not type-checked.
-import { useEffect, useMemo, useState } from '@wordpress/element';
 import { Disabled } from '@wordpress/components';
 import { BlockEditorProvider, BlockList } from '@wordpress/block-editor';
 import {
-	diffRevisionContent,
-	registerDiffFormatTypes,
-	unregisterDiffFormatTypes,
-	DiffDescriptions,
-	REVISION_DIFF_STYLES,
-	REVISION_REMOVED_FILTER_SVG,
+	useRevisionDiffBlocks,
+	RevisionDiffResources,
 	hasBlockDiff,
 } from '../revisions-diff';
 import PlainTextDiff, { textByBlock } from './plain-text-diff';
@@ -18,44 +13,6 @@ const PANE_EDITOR_SETTINGS = {
 	// Read-only rendering: no appenders or inserters.
 	templateLock: 'all',
 };
-
-// How many mounted panes need the revision diff format types. The types are
-// registered globally in the rich-text registry, so the first pane registers
-// them and the last one leaving unregisters them, mirroring the revisions
-// canvas's own register-on-mount lifecycle without double registration when
-// a dialog shows two panes.
-let diffFormatTypeUsers = 0;
-
-/**
- * Registers the revision diff format types for this pane's lifetime.
- *
- * Registration must happen BEFORE any diffed rich text renders: rendering
- * converts the diff formats to their tags (<ins>, <del>, <mark>) via the
- * registry. Returns whether the types are registered yet, so the caller can
- * hold off computing and rendering the diff until they are.
- *
- * @return {boolean} True once the format types are registered.
- */
-function useDiffFormatTypes() {
-	const [ isReady, setIsReady ] = useState( false );
-
-	useEffect( () => {
-		if ( diffFormatTypeUsers === 0 ) {
-			registerDiffFormatTypes();
-		}
-		diffFormatTypeUsers++;
-		setIsReady( true );
-
-		return () => {
-			diffFormatTypeUsers--;
-			if ( diffFormatTypeUsers === 0 ) {
-				unregisterDiffFormatTypes();
-			}
-		};
-	}, [] );
-
-	return isReady;
-}
 
 /**
  * The document-level resources the panes' diff highlighting depends on:
@@ -75,18 +32,7 @@ export function BlockDiffResources() {
 		return null;
 	}
 
-	return (
-		<>
-			<style>{ REVISION_DIFF_STYLES }</style>
-			<div
-				aria-hidden="true"
-				dangerouslySetInnerHTML={ {
-					__html: REVISION_REMOVED_FILTER_SVG,
-				} }
-			/>
-			<DiffDescriptions />
-		</>
-	);
+	return <RevisionDiffResources />;
 }
 
 /**
@@ -99,18 +45,7 @@ export function BlockDiffResources() {
  * @param {string} props.baseContent Serialized blocks of the base version.
  */
 function RenderedBlockDiff( { content, baseContent } ) {
-	const isReady = useDiffFormatTypes();
-
-	const blocks = useMemo( () => {
-		// Wait for the format types: diffRevisionContent stamps the diff
-		// formats into the rich text, and rendering resolves them through
-		// the registry.
-		if ( ! isReady ) {
-			return [];
-		}
-
-		return diffRevisionContent( content, baseContent );
-	}, [ isReady, content, baseContent ] );
+	const blocks = useRevisionDiffBlocks( content, baseContent );
 
 	return (
 		<ReviewSurface>
