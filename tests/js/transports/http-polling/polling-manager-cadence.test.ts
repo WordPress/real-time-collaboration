@@ -36,6 +36,7 @@ const mockCallbacks: {
 	engine: [],
 };
 const mockSetSignalCarrier = jest.fn();
+const mockSetPresenceSource = jest.fn< ( source: () => object[] ) => void >();
 const mockAnnounceLocalWrite = jest.fn();
 
 jest.mock( '@wordpress/hooks', () => ( {
@@ -74,7 +75,7 @@ jest.mock( '../../../../src/transports/advisory/channel', () => ( {
 		mockCallbacks.coverage.push( cb ),
 	onAdvisoryPresence: ( cb: ( room: string ) => void ) =>
 		mockCallbacks.presence.push( cb ),
-	setPresenceSource: jest.fn(),
+	setPresenceSource: mockSetPresenceSource,
 	startAdvisoryChannel: jest.fn(),
 	stopAdvisoryChannel: jest.fn(),
 } ) );
@@ -111,8 +112,9 @@ function response( clients: number[], cursor = 1 ) {
  * wait and hands them out when asked.
  *
  * @param clientId The client id the session announces.
+ * @param local    The presence the session gives for this tab.
  */
-function createMockSession( clientId = 1 ) {
+function createMockSession( clientId = 1, local: object = { user: clientId } ) {
 	let waiting: unknown[] = [];
 	let onTheirWay: unknown[] = [];
 	let listener: ( ( size: number ) => void ) | null = null;
@@ -122,7 +124,7 @@ function createMockSession( clientId = 1 ) {
 		clientId,
 		engineSlug: 'intent-log',
 		destroy: jest.fn(),
-		getLocalAwareness: jest.fn( () => ( { user: clientId } ) ),
+		getLocalAwareness: jest.fn( () => local ),
 		onWorkWaiting: jest.fn( ( callback: ( size: number ) => void ) => {
 			listener = callback;
 		} ),
@@ -173,6 +175,7 @@ describe( 'polling-manager cadence', () => {
 		mockCallbacks.cursor.length = 0;
 		mockCallbacks.engine.length = 0;
 		mockSetSignalCarrier.mockClear();
+		mockSetPresenceSource.mockClear();
 		mockAnnounceLocalWrite.mockClear();
 		jest.isolateModules( () => {
 			const managerModule: Manager = require( '../../../../src/transports/http-polling/polling-manager' );
@@ -724,19 +727,100 @@ describe( 'polling-manager cadence', () => {
 		const session = register();
 		await jest.advanceTimersByTimeAsync( 0 );
 		// The channel's base presence overlays the server's copy per
-		// client (server-only fields such as cursors survive), and a peer
-		// the server has not reported yet appears from the channel alone.
+		// client (server-only fields survive), and a peer the server has
+		// not reported yet appears from the channel alone. Neither sent a
+		// caret, and each entry says so.
 		expect( session.applyRemoteAwareness ).toHaveBeenLastCalledWith( {
 			1: { user: 1 },
-			2: { user: 2, name: 'live' },
-			3: { name: 'new' },
+			2: { user: 2, name: 'live', editorState: null },
+			3: { name: 'new', editorState: null },
 		} );
 
 		mockChannelPresence = { 2: { name: 'renamed' } };
 		mockCallbacks.presence.forEach( ( cb ) => cb( 'test-room' ) );
 		expect( session.applyRemoteAwareness ).toHaveBeenLastCalledWith( {
 			1: { user: 1 },
-			2: { user: 2, name: 'renamed' },
+			2: { user: 2, name: 'renamed', editorState: null },
+		} );
+	} );
+
+	describe( 'carets, which the server never stores', () => {
+		const caret = {
+			selection: {
+				type: 'cursor',
+				cursorPosition: {
+					syncId: 'p1',
+					attributeKey: 'content',
+					offset: 5,
+					seq: 4,
+					author: 'u1c1',
+				},
+			},
+		};
+
+		/** What this tab would send over the channel right now. */
+		const channelEntries = () => {
+			const source = mockSetPresenceSource.mock.calls.at( -1 )?.[ 0 ];
+
+			return source?.() ?? [];
+		};
+
+		it( 'sends the caret over the channel and never to the server', async () => {
+			mockPostSyncUpdate.mockResolvedValue( response( [ 1, 2 ] ) );
+			const session = Object.assign(
+				createMockSession( 1, { name: 'Me' } ),
+				{ getCaretToSend: () => caret }
+			);
+			register( session );
+			await jest.advanceTimersByTimeAsync( 0 );
+
+			expect( channelEntries() ).toEqual( [
+				{
+					room: 'test-room',
+					clientId: 1,
+					state: { name: 'Me', editorState: caret },
+				},
+			] );
+			// The request to the server carries the presence the session
+			// gives, which has no caret.
+			expect(
+				JSON.stringify( mockPostSyncUpdate.mock.calls )
+			).not.toContain( 'editorState' );
+		} );
+
+		it( 'sends no caret field for a tab that has no caret', async () => {
+			mockPostSyncUpdate.mockResolvedValue( response( [ 1 ] ) );
+			const session = Object.assign(
+				createMockSession( 1, { name: 'Me' } ),
+				{ getCaretToSend: () => null }
+			);
+			register( session );
+			await jest.advanceTimersByTimeAsync( 0 );
+
+			expect( channelEntries() ).toEqual( [
+				{ room: 'test-room', clientId: 1, state: { name: 'Me' } },
+			] );
+		} );
+
+		it( 'hands the session a caret that came over the channel, and says when it went away', async () => {
+			mockPostSyncUpdate.mockResolvedValue( response( [ 1, 2 ] ) );
+			mockChannelPresence = { 2: { name: 'live', editorState: caret } };
+			const session = register();
+			await jest.advanceTimersByTimeAsync( 0 );
+
+			expect( session.applyRemoteAwareness ).toHaveBeenLastCalledWith( {
+				1: { user: 1 },
+				2: { user: 2, name: 'live', editorState: caret },
+			} );
+
+			// The person deselects, or the channel to them closes.
+			mockChannelPresence = {};
+			mockCallbacks.presence.forEach( ( cb ) => cb( 'test-room' ) );
+
+			expect( session.applyRemoteAwareness ).toHaveBeenLastCalledWith( {
+				1: { user: 1 },
+				2: { user: 2, editorState: null },
+			} );
 		} );
 	} );
 

@@ -716,6 +716,26 @@ function mergedAwareness( state: RoomState ): AwarenessState {
 				  }
 				: server ?? base;
 	}
+
+	// On polling, a caret comes over the channel or not at all: the
+	// server stores none. An entry with no caret says so, so that the
+	// session drops a caret whose owner deselected, or whose channel
+	// went away, and does not go on showing the last one it got.
+	const own = String( state.session.clientId );
+
+	for ( const clientId of Object.keys( merged ) ) {
+		const entry = merged[ clientId ];
+
+		if (
+			clientId !== own &&
+			entry &&
+			'object' === typeof entry &&
+			! ( CARET_FIELD in entry )
+		) {
+			merged[ clientId ] = { ...entry, [ CARET_FIELD ]: null };
+		}
+	}
+
 	return merged;
 }
 
@@ -725,6 +745,9 @@ const BASE_PRESENCE_FIELDS = [
 	'isActive',
 	BLOCK_FIELD,
 ];
+
+/** The presence field a caret travels in over the channel. */
+const CARET_FIELD = 'editorState';
 
 /**
  * The part of an awareness state that says WHO this is and, under slow
@@ -744,6 +767,25 @@ function basePresence( state: unknown ): unknown {
 		}
 	}
 	return picked;
+}
+
+/**
+ * What the channel carries for one room: the base presence, and the
+ * person's caret when the session has one. The receiving session takes
+ * the caret out of the entry again (see `applyRemoteAwareness` in
+ * src/engines/intent-log-session.ts).
+ *
+ * @param session The room's session.
+ */
+function channelPresence( session: TransportSessionCodec ): unknown {
+	const base = basePresence( session.getLocalAwareness() );
+	const caret = session.getCaretToSend?.() ?? null;
+
+	if ( ! caret || ! base || 'object' !== typeof base ) {
+		return base;
+	}
+
+	return { ...base, [ CARET_FIELD ]: caret };
 }
 
 /*
@@ -821,17 +863,21 @@ function installAdvisoryHooks(): void {
 			state.session.applyRemoteAwareness( mergedAwareness( state ) );
 		}
 	} );
-	// Only BASE presence rides the channel (who is here: user info, name,
+	// The channel carries base presence (who is here: user info, name,
 	// activity, and the slow-awareness block name, which names a block
 	// the receiver may not hold yet and then shows nothing until it
-	// does). Cursors and selections stay on the polls by decision: over
-	// the channel they would point at content positions the receiver
-	// has not polled for yet.
+	// does) and the person's caret.
+	//
+	// The caret travels here and never on the polls, because a caret is
+	// never stored. It can name a place in content the receiver has not
+	// polled for yet. Each position carries the log position it was
+	// measured at, so the receiver's session moves it through the rows it
+	// gets, and draws it as well as it can until then.
 	setPresenceSource( () =>
 		Array.from( roomStates.values() ).map( ( state ) => ( {
 			room: state.room,
 			clientId: state.session.clientId,
-			state: basePresence( state.session.getLocalAwareness() ),
+			state: channelPresence( state.session ),
 		} ) )
 	);
 }
