@@ -2034,6 +2034,98 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 		} );
 	} );
 
+	test( 'undo of a burst of forward Deletes at one spot restores the word in order', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+	} ) => {
+		// A burst of forward Deletes at one spot coalesces into one undo
+		// step. Reversing it must put the letters back in their original
+		// order, not mirrored (issue #206).
+		test.setTimeout( 120_000 );
+
+		const post = await requestUtils.createPost( {
+			title: 'Intent Log Forward Delete Burst Undo Test',
+			status: 'draft',
+			content:
+				'<!-- wp:paragraph -->\n<p>testing</p>\n<!-- /wp:paragraph -->',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+		const page1 = editor.page;
+		const paragraph = editor.canvas
+			.locator( '[data-type="core/paragraph"]' )
+			.first();
+
+		await paragraph.click();
+		// Caret before the first letter.
+		await page1.keyboard.press( 'Home' );
+		// Forward-delete the whole word in a quick burst: these keystrokes
+		// coalesce into one undo step.
+		for ( let i = 0; i < 'testing'.length; i++ ) {
+			await page1.keyboard.press( 'Delete' );
+			await page1.waitForTimeout( 30 );
+		}
+		await expect( paragraph ).toHaveText( '', { timeout: 20000 } );
+
+		// One undo brings the word back exactly as it was, not mirrored.
+		await page1.waitForTimeout( 3000 );
+		await page1.keyboard.press( 'ControlOrMeta+z' );
+		await expect( paragraph ).toHaveText( 'testing', { timeout: 20000 } );
+
+		// The caret is back in front of the whole restored word, where it
+		// sat before the deletes, so a typed letter lands at the very start.
+		await page1.keyboard.type( 'X' );
+		await expect( paragraph ).toHaveText( 'Xtesting', { timeout: 20000 } );
+	} );
+
+	test( 'undo of a burst of Backspaces at one spot restores the word in order', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+	} ) => {
+		// Backspace removes right-to-left, the opposite of a forward-Delete
+		// burst. The coalesced undo must still bring the word back in its
+		// original order, not mirrored (the pair guards both gestures).
+		test.setTimeout( 120_000 );
+
+		const post = await requestUtils.createPost( {
+			title: 'Intent Log Backspace Burst Undo Test',
+			status: 'draft',
+			content:
+				'<!-- wp:paragraph -->\n<p>testing</p>\n<!-- /wp:paragraph -->',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+		const page1 = editor.page;
+		const paragraph = editor.canvas
+			.locator( '[data-type="core/paragraph"]' )
+			.first();
+
+		await paragraph.click();
+		// Caret after the last letter.
+		await page1.keyboard.press( 'End' );
+		// Backspace the whole word in a quick burst: these keystrokes
+		// coalesce into one undo step.
+		for ( let i = 0; i < 'testing'.length; i++ ) {
+			await page1.keyboard.press( 'Backspace' );
+			await page1.waitForTimeout( 30 );
+		}
+		await expect( paragraph ).toHaveText( '', { timeout: 20000 } );
+
+		// One undo brings the word back exactly as it was, not mirrored.
+		await page1.waitForTimeout( 3000 );
+		await page1.keyboard.press( 'ControlOrMeta+z' );
+		await expect( paragraph ).toHaveText( 'testing', { timeout: 20000 } );
+
+		// The caret is behind the restored word, where a Backspace's undo
+		// leaves it, so a typed letter lands at the very end.
+		await page1.keyboard.type( 'X' );
+		await expect( paragraph ).toHaveText( 'testingX', { timeout: 20000 } );
+	} );
+
 	test( 'the caret is at the end of the first block after undoing a Delete that joined paragraphs', async ( {
 		collaborationUtils,
 		requestUtils,

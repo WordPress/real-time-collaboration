@@ -1,4 +1,9 @@
 /**
+ * External dependencies
+ */
+import Delta from 'quill-delta';
+
+/**
  * Internal dependencies
  */
 import { getBlock, locateBlock } from './intent-log/document.js';
@@ -13,6 +18,7 @@ import type {
 	EngineBlock,
 	EngineDocument,
 	IntentEnvelope,
+	TextOp,
 } from './intent-log/engine-types';
 
 /*
@@ -49,6 +55,79 @@ export function deriveInverses(
 		doc = applyIntent( doc, part ).doc;
 	}
 	return inverses;
+}
+
+/**
+ * Inverts a run of adjacent text edits on one field as a single edit.
+ *
+ * A burst of keystrokes coalesced into one undo step — several forward
+ * Deletes, several Backspaces, a run of typing — arrives as several
+ * accepted rows, each an `edit_text` on the same field, one right after
+ * another in the room's history. Reversing them row by row is fragile: the
+ * inverse inserts all land at one spot and the editor stacks them in
+ * authoring order, so the restored text comes back in an order that depends
+ * on the gesture (forward Delete and Backspace remove in opposite
+ * directions). Composing the run into one net edit and inverting that once
+ * restores the exact text the run started from, whatever the gesture.
+ *
+ * The rows must be adjacent in history (no other edit landed between them),
+ * so that composing their ops in order is sound; the caller checks this.
+ *
+ * @param entries   The run's accepted rows, in the order they applied.
+ * @param docBefore The document right before the first row.
+ * @return The single inverse edit, or null when there is nothing to undo.
+ */
+export function deriveTextRunInverse(
+	entries: IntentEnvelope[],
+	docBefore: EngineDocument
+): { type: string; payload: Record< string, unknown > } | null {
+	if ( 0 === entries.length ) {
+		return null;
+	}
+
+	const first = entries[ 0 ].payload as Record< string, unknown >;
+	const syncId = first.syncId;
+	const field = first.field;
+
+	if ( 'string' !== typeof syncId || 'string' !== typeof field ) {
+		return null;
+	}
+
+	const before = getBlock( docBefore, syncId )?.fields?.[ field ];
+
+	if ( ! before ) {
+		return null;
+	}
+
+	// Compose the run's forward edits: each row applies to the result of the
+	// one before it. The rows are adjacent in history, so their ops line up.
+	let net: Delta | null = null;
+
+	for ( const entry of entries ) {
+		const ops = ( entry.payload as Record< string, unknown > ).ops;
+
+		if ( ! isValidOps( ops ) ) {
+			return null;
+		}
+
+		const delta = new Delta( ops as TextOp[] );
+		net = net ? net.compose( delta ) : delta;
+	}
+
+	if ( ! net ) {
+		return null;
+	}
+
+	const ops = reverseOps( net.ops as TextOp[], {
+		text: ( before.text as string ) ?? '',
+		formats: before.formats ?? [],
+	} );
+
+	if ( 0 === ops.length ) {
+		return null;
+	}
+
+	return { type: 'edit_text', payload: { syncId, field, ops } };
 }
 
 /**
