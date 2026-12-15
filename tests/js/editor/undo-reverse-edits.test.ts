@@ -676,6 +676,64 @@ describe( 'undo: the reverse edits', () => {
 		expect( alice.serverText( 'p1' ) ).toBe( 'BOB Hello world' );
 	} );
 
+	it( 'undo of a step a peer row split reverses both own edits, not just the later one (#209)', () => {
+		// One Alice step holds two edits, with a Bob row between them, so the
+		// step is reversed edit by edit rather than as a run. The inverse of
+		// the earlier edit must rebase over Alice's own later edit of the same
+		// step (not yet undone), or it strands the earlier one.
+		const alice = harness( 1, 11 );
+		const bobSession = createIntentLogSession( {
+			userId: 2,
+			clientId: 22,
+		} );
+		const bobLink = connect( alice.wire, bobSession );
+		bobLink.poll();
+
+		// Alice inserts "X" before "world" (offset 6): starts the step.
+		alice.edit( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 6, 0, 'X' ),
+				},
+			},
+		] );
+		alice.link.settle();
+		expect( alice.serverText( 'p1' ) ).toBe( 'Hello Xworld' );
+
+		// Bob appends "!" at the end — this row lands between Alice's edits.
+		bobLink.poll();
+		bobSession.author( 'edit_text', {
+			syncId: 'p1',
+			field: 'content',
+			ops: [ { retain: 12 }, { insert: '!' } ],
+		} );
+		bobLink.poll();
+		alice.link.settle();
+		expect( alice.serverText( 'p1' ) ).toBe( 'Hello Xworld!' );
+
+		// Alice inserts "Z" at the start, joining the same undo step.
+		alice.editMore( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 0, 0, 'Z' ),
+				},
+			},
+		] );
+		alice.link.settle();
+		expect( alice.serverText( 'p1' ) ).toBe( 'ZHello Xworld!' );
+
+		// One undo: both of Alice's letters come out, Bob's "!" survives.
+		alice.undo.undo();
+		alice.link.settle();
+		expect( alice.serverText( 'p1' ) ).toBe( 'Hello world!' );
+	} );
+
 	describe( 'after someone else typed earlier in the same paragraph', () => {
 		/**
 		 * Alice makes one change to "Hello world", and the server stores

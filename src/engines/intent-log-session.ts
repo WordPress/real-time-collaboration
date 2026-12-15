@@ -145,7 +145,11 @@ export interface IntentLogSession extends EngineSessionCodec {
 	 */
 	authorAt: (
 		intents: AuthoredEdit[],
-		options: { seq: number; txnId?: string }
+		options: {
+			seq: number;
+			txnId?: string;
+			reverseOf?: ReadonlySet< string >;
+		}
 	) => IntentEnvelope[];
 
 	/**

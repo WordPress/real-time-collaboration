@@ -642,6 +642,12 @@ export function authorShown( client, intents ) {
  *   inverse must glide over them. Transforming over them one at a time
  *   reshapes it asymmetrically — a delete without its later reinsertion
  *   would strand text the person never touched (#207).
+ * - The tab's own rows that belong to the very step being reversed
+ *   (`reverseOf`): rebased over like a foreign row, NOT passed over. A
+ *   peer's edit landing mid-step splits it, so the step is reversed edit by
+ *   edit and a sibling edit of the same step sits in the inverse's range.
+ *   That sibling has not been undone yet, so it does not cancel out; passing
+ *   over it strands the earlier edit (#209).
  * - The tab's own live rows the editor marked `undoIgnore` (reconciliation
  *   and save writes, in `ownNonUndoableIntentIds`) and its own unanswered
  *   edits: combined with the edit the way the library does, never sent to
@@ -654,16 +660,21 @@ export function authorShown( client, intents ) {
  * The edits do not come from the editor, so they join the list of what it
  * has not shown. Edits given with one `txnId` are set aside together.
  *
- * @param {ClientReplica}    client  Client.
- * @param {IntentEnvelope[]} intents The edits, each made on the stored
- *                                   document at `seq`, independent of each
- *                                   other.
- * @param {number}           seq     The log position.
+ * @param {ClientReplica}    client    Client.
+ * @param {IntentEnvelope[]} intents   The edits, each made on the stored
+ *                                     document at `seq`, independent of each
+ *                                     other.
+ * @param {number}           seq       The log position.
+ * @param {Set<string>}      reverseOf The intentIds of the step being
+ *                                     reversed, when these edits undo a step.
+ *                                     Its own rows found in the range are
+ *                                     rebased over rather than passed over as
+ *                                     already-undone rows (#209).
  * @return {IntentEnvelope[]} The edits as they joined the list. An edit
  *                            that came to nothing is left out (see
  *                            `client.dropped`).
  */
-export function authorAt( client, intents, seq ) {
+export function authorAt( client, intents, seq, reverseOf = new Set() ) {
 	const from = Math.min( Math.max( seq, client.firstSeq ), client.cursor );
 	/** @type {IntentEnvelope[]} */
 	const authored = [];
@@ -687,7 +698,8 @@ export function authorAt( client, intents, seq ) {
 				const own = stored.authorTabId === client.authorTabId;
 				if (
 					own &&
-					! client.ownNonUndoableIntentIds.has( stored.intentId )
+					! client.ownNonUndoableIntentIds.has( stored.intentId ) &&
+					! reverseOf.has( stored.intentId )
 				) {
 					// The tab's own later rows are its already-undone steps
 					// and the reverse edits that undid them (undo reverses the
@@ -696,8 +708,9 @@ export function authorAt( client, intents, seq ) {
 					// them untouched. Transforming over them reshapes it
 					// asymmetrically — a delete without its later reinsertion
 					// would strand text the person never touched (#207). Rows
-					// marked non-undoable are live and fall through to the
-					// usual rules below.
+					// marked non-undoable are live, and own rows of the step
+					// being reversed have not been undone yet (#209); both fall
+					// through to the usual rules below.
 					continue;
 				}
 				const pair = adjustPair( current, row, getDoc, own );

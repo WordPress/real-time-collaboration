@@ -335,7 +335,11 @@ document), and `outbox` (every edit the server has not answered).
   text (#207). The tab's own rows that are not on an undo stack — the
   `undoIgnore` reconciliation and save writes (`ownNonUndoableIntentIds`),
   and its own unanswered edits — are live, so they are combined with the
-  edit the way the library does, without review.
+  edit the way the library does, without review. So too are the tab's own
+  rows that belong to the very step being reversed: a peer's edit landing
+  mid-step splits it, so it is reversed edit by edit and a sibling edit of
+  the same step sits in an inverse's range; that sibling has not been undone
+  yet, so the inverse is rebased over it rather than passed over (#209).
 
 The safety check for the send rule is `followsOwnRow`: a fresh edit that
 names a position with a row by the same tab after it was sent too early,

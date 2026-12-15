@@ -412,7 +412,11 @@ export interface Replica {
 	 */
 	authorAt: (
 		intents: AuthoredEdit[],
-		options: { seq: number; txnId?: string }
+		options: {
+			seq: number;
+			txnId?: string;
+			reverseOf?: ReadonlySet< string >;
+		}
 	) => IntentEnvelope[];
 
 	/**
@@ -1681,7 +1685,8 @@ export function createReplica(
 						txnId: options.txnId,
 					} )
 				),
-				seq
+				seq,
+				options.reverseOf ? new Set( options.reverseOf ) : undefined
 			);
 
 			together( () => {
