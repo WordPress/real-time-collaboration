@@ -1,7 +1,7 @@
 /**
  * External dependencies
  */
-import { describe, expect, it, jest } from '@jest/globals';
+import { describe, expect, it } from '@jest/globals';
 
 /**
  * Internal dependencies
@@ -10,14 +10,13 @@ import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
 import type { IntentEnvelope } from '../../../src/engines/intent-log/engine-types';
 import {
 	advanceCaret,
-	advancePosition,
 	areCaretsEqual,
 	movePlaceThroughRow,
+	overlaySelection,
 	placeInConfirmed,
 	placeOnScreen,
 	readCaretState,
 	unmovePlaceThroughRow,
-	type CaretPosition,
 	type CaretState,
 	type SeqRow,
 	type TextPlace,
@@ -83,19 +82,20 @@ const place = ( syncId: string, offset: number ): TextPlace => ( {
 	offset,
 } );
 
-const position = (
+// Alice's caret in a paragraph, measured at a log position.
+const caretAt = (
 	syncId: string,
 	offset: number,
+	seq: number
+): CaretState => ( { seq, author: ALICE, start: place( syncId, offset ) } );
+
+// Alice's range between two places, measured at a log position.
+const rangeOf = (
+	start: TextPlace,
+	end: TextPlace,
 	seq: number,
-	extra: Partial< CaretPosition > = {}
-): CaretPosition => ( {
-	syncId,
-	attributeKey: 'content',
-	offset,
-	seq,
-	author: ALICE,
-	...extra,
-} );
+	direction: 'f' | 'b' = 'f'
+): CaretState => ( { seq, author: ALICE, start, end, direction } );
 
 /**
  * Numbers rows the way a tab's log does: each with the position the
@@ -254,7 +254,7 @@ describe( 'moving a place backward through a row', () => {
 	} );
 } );
 
-describe( 'a caret position moved through stored rows', () => {
+describe( 'a caret moved through stored rows', () => {
 	it( 'follows the plan example: three typed letters move the caret from 5 to 8', () => {
 		const rows = numbered( 340, [
 			textRow( ALICE, 'p1', 5, 0, 'a' ),
@@ -262,59 +262,39 @@ describe( 'a caret position moved through stored rows', () => {
 			textRow( ALICE, 'p1', 7, 0, 'c' ),
 		] );
 
-		expect( advancePosition( position( 'p1', 5, 340 ), rows ) ).toEqual(
-			position( 'p1', 8, 343 )
+		expect( advanceCaret( caretAt( 'p1', 5, 340 ), rows ) ).toEqual(
+			caretAt( 'p1', 8, 343 )
 		);
 	} );
 
 	it( 'stays in front of text someone else puts in exactly at the caret', () => {
 		const rows = numbered( 340, [ textRow( BOB, 'p1', 5, 0, 'xyz' ) ] );
 
-		expect( advancePosition( position( 'p1', 5, 340 ), rows ) ).toEqual(
-			position( 'p1', 5, 341 )
+		expect( advanceCaret( caretAt( 'p1', 5, 340 ), rows ) ).toEqual(
+			caretAt( 'p1', 5, 341 )
 		);
 	} );
 
 	it( 'does not let a range grow around text put in at its first end', () => {
 		const rows = numbered( 340, [ textRow( BOB, 'p1', 5, 0, 'xyz' ) ] );
-		const state: CaretState = {
-			selection: {
-				type: 'selection-in-one-block',
-				cursorStartPosition: position( 'p1', 5, 340, {
-					rangeStart: true,
-				} ),
-				cursorEndPosition: position( 'p1', 9, 340 ),
-			},
-		};
 
-		expect( advanceCaret( state, rows ) ).toEqual( {
-			selection: {
-				type: 'selection-in-one-block',
-				cursorStartPosition: position( 'p1', 8, 341, {
-					rangeStart: true,
-				} ),
-				cursorEndPosition: position( 'p1', 12, 341 ),
-			},
-		} );
+		expect(
+			advanceCaret(
+				rangeOf( place( 'p1', 5 ), place( 'p1', 9 ), 340 ),
+				rows
+			)
+		).toEqual( rangeOf( place( 'p1', 8 ), place( 'p1', 12 ), 341 ) );
 	} );
 
 	it( 'does not let a range grow around text put in at its last end', () => {
 		const rows = numbered( 340, [ textRow( BOB, 'p1', 9, 0, 'xyz' ) ] );
-		const state: CaretState = {
-			selection: {
-				type: 'selection-in-one-block',
-				cursorStartPosition: position( 'p1', 5, 340, {
-					rangeStart: true,
-				} ),
-				cursorEndPosition: position( 'p1', 9, 340 ),
-			},
-		};
-		const moved = advanceCaret( state, rows );
 
-		expect( moved.selection ).toMatchObject( {
-			cursorStartPosition: { offset: 5 },
-			cursorEndPosition: { offset: 9 },
-		} );
+		expect(
+			advanceCaret(
+				rangeOf( place( 'p1', 5 ), place( 'p1', 9 ), 340 ),
+				rows
+			)
+		).toEqual( rangeOf( place( 'p1', 5 ), place( 'p1', 9 ), 341 ) );
 	} );
 
 	it( 'follows the sender through Enter to the start of the new block', () => {
@@ -328,8 +308,8 @@ describe( 'a caret position moved through stored rows', () => {
 			textRow( ALICE, 'p9', 0, 0, 'N' ),
 		] );
 
-		expect( advancePosition( position( 'p1', 5, 340 ), rows ) ).toEqual(
-			position( 'p9', 1, 342 )
+		expect( advanceCaret( caretAt( 'p1', 5, 340 ), rows ) ).toEqual(
+			caretAt( 'p9', 1, 342 )
 		);
 	} );
 
@@ -343,12 +323,12 @@ describe( 'a caret position moved through stored rows', () => {
 			} ),
 		] );
 
-		expect( advancePosition( position( 'p1', 5, 340 ), rows ) ).toEqual(
-			position( 'p1', 5, 341 )
+		expect( advanceCaret( caretAt( 'p1', 5, 340 ), rows ) ).toEqual(
+			caretAt( 'p1', 5, 341 )
 		);
 	} );
 
-	it( 'skips the rows the position was measured in already', () => {
+	it( 'skips the rows the caret was measured in already', () => {
 		const rows = numbered( 338, [
 			textRow( BOB, 'p1', 0, 0, 'old ' ),
 			textRow( BOB, 'p1', 0, 0, 'old ' ),
@@ -356,39 +336,24 @@ describe( 'a caret position moved through stored rows', () => {
 		] );
 
 		// Rows 339 and 340 are in the document the caret was measured in.
-		expect( advancePosition( position( 'p1', 5, 340 ), rows ) ).toEqual(
-			position( 'p1', 9, 341 )
+		expect( advanceCaret( caretAt( 'p1', 5, 340 ), rows ) ).toEqual(
+			caretAt( 'p1', 9, 341 )
 		);
 	} );
 
 	it( 'returns the same object when no row is newer', () => {
-		const state: CaretState = {
-			selection: {
-				type: 'cursor',
-				cursorPosition: position( 'p1', 5, 340 ),
-			},
-		};
+		const caret = caretAt( 'p1', 5, 340 );
 
-		expect( advanceCaret( state, [] ) ).toBe( state );
+		expect( advanceCaret( caret, [] ) ).toBe( caret );
 		expect(
 			advanceCaret(
-				state,
+				caret,
 				numbered( 300, [ textRow( BOB, 'p1', 0, 0, 'x' ) ] )
 			)
-		).toBe( state );
+		).toBe( caret );
 	} );
 
-	it( 'turns a range in one block into a range across blocks when a row splits it', () => {
-		const state: CaretState = {
-			selection: {
-				type: 'selection-in-one-block',
-				cursorStartPosition: position( 'p1', 2, 340, {
-					rangeStart: true,
-				} ),
-				cursorEndPosition: position( 'p1', 9, 340 ),
-				selectionDirection: 'b',
-			},
-		};
+	it( 'moves the last end of a range into the new block when a row splits it', () => {
 		const rows = numbered( 340, [
 			row( BOB, 'split_block', {
 				syncId: 'p1',
@@ -398,40 +363,15 @@ describe( 'a caret position moved through stored rows', () => {
 			} ),
 		] );
 
-		expect( advanceCaret( state, rows ) ).toEqual( {
-			selection: {
-				type: 'selection-in-multiple-blocks',
-				startEndpoint: {
-					type: 'cursor',
-					cursorPosition: position( 'p1', 2, 341, {
-						rangeStart: true,
-					} ),
-				},
-				endEndpoint: {
-					type: 'cursor',
-					cursorPosition: position( 'p9', 4, 341 ),
-				},
-				selectionDirection: 'b',
-			},
-		} );
+		expect(
+			advanceCaret(
+				rangeOf( place( 'p1', 2 ), place( 'p1', 9 ), 340, 'b' ),
+				rows
+			)
+		).toEqual( rangeOf( place( 'p1', 2 ), place( 'p9', 4 ), 341, 'b' ) );
 	} );
 
-	it( 'turns a range across two blocks into a range in one block when a row joins them', () => {
-		const state: CaretState = {
-			selection: {
-				type: 'selection-in-multiple-blocks',
-				startEndpoint: {
-					type: 'cursor',
-					cursorPosition: position( 'p1', 2, 340, {
-						rangeStart: true,
-					} ),
-				},
-				endEndpoint: {
-					type: 'cursor',
-					cursorPosition: position( 'p2', 3, 340 ),
-				},
-			},
-		};
+	it( 'brings a range across two blocks into one block when a row joins them', () => {
 		const rows = numbered( 340, [
 			row( BOB, 'merge_blocks', {
 				survivorId: 'p1',
@@ -441,27 +381,117 @@ describe( 'a caret position moved through stored rows', () => {
 			} ),
 		] );
 
-		expect( advanceCaret( state, rows ).selection ).toEqual( {
-			type: 'selection-in-one-block',
-			cursorStartPosition: position( 'p1', 2, 341, {
-				rangeStart: true,
-			} ),
-			cursorEndPosition: position( 'p1', 14, 341 ),
-		} );
+		expect(
+			advanceCaret(
+				rangeOf( place( 'p1', 2 ), place( 'p2', 3 ), 340, 'b' ),
+				rows
+			)
+		).toEqual( rangeOf( place( 'p1', 2 ), place( 'p1', 14 ), 341, 'b' ) );
 	} );
 
-	it( 'leaves a whole-block selection as it is', () => {
-		const state: CaretState = {
-			selection: { type: 'whole-block', blockPosition: { syncId: 'i1' } },
+	it( 'keeps a selected block and only raises its log position', () => {
+		const whole: CaretState = {
+			seq: 340,
+			author: ALICE,
+			start: { syncId: 'i1' },
 		};
 
 		expect(
 			advanceCaret(
-				state,
-				numbered( 340, [ textRow( BOB, 'p1', 0, 0, 'x' ) ] )
+				whole,
+				numbered( 340, [ textRow( BOB, 'i1', 0, 0, 'x' ) ] )
 			)
-		).toBe( state );
+		).toEqual( { ...whole, seq: 341 } );
 	} );
+} );
+
+describe( 'the shape Gutenberg’s overlay reads', () => {
+	const first = place( 'p1', 2 );
+	const last = place( 'p1', 9 );
+
+	it( 'shows a caret and a selected block as one end', () => {
+		expect( overlaySelection( caretAt( 'p1', 5, 340 ) ) ).toEqual( {
+			type: 'cursor',
+			cursorPosition: {
+				...place( 'p1', 5 ),
+				rangeStart: false,
+				onScreen: false,
+			},
+		} );
+		expect(
+			overlaySelection(
+				{ seq: 340, author: ALICE, start: { syncId: 'i1' } },
+				true
+			)
+		).toEqual( {
+			type: 'whole-block',
+			blockPosition: {
+				syncId: 'i1',
+				rangeStart: false,
+				onScreen: true,
+			},
+		} );
+	} );
+
+	it( 'shows a range in one block, and marks its first end', () => {
+		expect( overlaySelection( rangeOf( first, last, 340, 'b' ) ) ).toEqual(
+			{
+				type: 'selection-in-one-block',
+				cursorStartPosition: {
+					...first,
+					rangeStart: true,
+					onScreen: false,
+				},
+				cursorEndPosition: {
+					...last,
+					rangeStart: false,
+					onScreen: false,
+				},
+				selectionDirection: 'b',
+			}
+		);
+	} );
+
+	it( 'shows a range that ends on a selected block as a range across blocks', () => {
+		const image = { syncId: 'i1' };
+
+		expect(
+			overlaySelection( {
+				seq: 340,
+				author: ALICE,
+				start: first,
+				end: image,
+				direction: 'f',
+			} )
+		).toMatchObject( {
+			type: 'selection-in-multiple-blocks',
+			startEndpoint: { type: 'cursor', cursorPosition: first },
+			endEndpoint: { type: 'whole-block', blockPosition: image },
+			selectionDirection: 'f',
+		} );
+	} );
+
+	it.each( [
+		[ 'first', { syncId: 'p1' }, last ],
+		[ 'last', first, { syncId: 'p1' } ],
+	] )(
+		'gives both ends of a range in one block whose %s end has no offset',
+		( _name, start, end ) => {
+			const shown = overlaySelection( {
+				seq: 340,
+				author: ALICE,
+				start,
+				end,
+				direction: 'f',
+			} );
+
+			expect( shown ).toMatchObject( {
+				type: 'selection-in-multiple-blocks',
+				startEndpoint: { type: expect.any( String ) },
+				endEndpoint: { type: expect.any( String ) },
+			} );
+		}
+	);
 } );
 
 describe( 'from the sender’s screen to the confirmed document', () => {
@@ -508,60 +538,32 @@ describe( 'from the sender’s screen to the confirmed document', () => {
 		expect( confirmed ).toEqual( place( 'p1', 11 ) );
 		// Every receiver walks it back to where the sender is.
 		expect(
-			advancePosition(
-				position( 'p1', 11, 340 ),
+			advanceCaret(
+				caretAt( 'p1', 11, 340 ),
 				numbered( 340, unanswered )
 			)
-		).toEqual( position( 'p9', 2, 343 ) );
+		).toEqual( caretAt( 'p9', 2, 343 ) );
 	} );
 } );
 
-describe( 'from a caret position to the receiver’s screen', () => {
-	const walk = (
-		overrides: Partial< Parameters< typeof placeOnScreen >[ 1 ] >
-	) => ( {
-		seq: 343,
-		floor: 300,
-		logSince: () => [],
-		unanswered: [],
-		unshown: [],
-		...overrides,
-	} );
-
-	it( 'walks the stored rows after the stamp', () => {
-		const log = numbered( 340, [
-			textRow( ALICE, 'p1', 5, 0, 'a' ),
-			textRow( ALICE, 'p1', 6, 0, 'b' ),
-			textRow( ALICE, 'p1', 7, 0, 'c' ),
-		] );
-
-		expect(
-			placeOnScreen(
-				position( 'p1', 5, 340 ),
-				walk( {
-					logSince: ( seq ) => log.filter( ( r ) => r.seq > seq ),
-				} )
-			)
-		).toEqual( place( 'p1', 8 ) );
-	} );
-
+describe( 'from the confirmed document to the receiver’s screen', () => {
 	it( 'walks the receiver’s own unanswered edits, so the caret does not slide', () => {
 		// Bob typed "Oh, " at the start and has no answer yet. Alice's
 		// caret sits behind it on Bob's screen.
 		expect(
-			placeOnScreen(
-				position( 'p1', 5, 343 ),
-				walk( { unanswered: [ textRow( BOB, 'p1', 0, 0, 'Oh, ' ) ] } )
-			)
+			placeOnScreen( place( 'p1', 5 ), {
+				unshown: [],
+				unanswered: [ textRow( BOB, 'p1', 0, 0, 'Oh, ' ) ],
+			} )
 		).toEqual( place( 'p1', 9 ) );
 	} );
 
 	it( 'keeps the caret in front of text the receiver types exactly at it', () => {
 		expect(
-			placeOnScreen(
-				position( 'p1', 5, 343 ),
-				walk( { unanswered: [ textRow( BOB, 'p1', 5, 0, 'x' ) ] } )
-			)
+			placeOnScreen( place( 'p1', 5 ), {
+				unshown: [],
+				unanswered: [ textRow( BOB, 'p1', 5, 0, 'x' ) ],
+			} )
 		).toEqual( place( 'p1', 5 ) );
 	} );
 
@@ -569,193 +571,83 @@ describe( 'from a caret position to the receiver’s screen', () => {
 		// Carol's "Oh, " is stored, and Bob's editor still shows the text
 		// without it.
 		expect(
-			placeOnScreen(
-				position( 'p1', 9, 343 ),
-				walk( { unshown: [ textRow( 'u3c33', 'p1', 0, 0, 'Oh, ' ) ] } )
-			)
+			placeOnScreen( place( 'p1', 9 ), {
+				unshown: [ textRow( 'u3c33', 'p1', 0, 0, 'Oh, ' ) ],
+				unanswered: [],
+			} )
 		).toEqual( place( 'p1', 5 ) );
-	} );
-
-	it( 'uses the offset as it is when the receiver is behind the stamp', () => {
-		const logSince = jest.fn( () => [] );
-
-		expect(
-			placeOnScreen(
-				position( 'p1', 5, 350 ),
-				walk( { seq: 343, logSince } )
-			)
-		).toEqual( place( 'p1', 5 ) );
-		expect( logSince ).not.toHaveBeenCalled();
-	} );
-
-	it( 'uses the offset as it is when the stamp is older than the rows held', () => {
-		const logSince = jest.fn( () =>
-			numbered( 300, [ textRow( BOB, 'p1', 0, 0, 'x' ) ] )
-		);
-
-		expect(
-			placeOnScreen(
-				position( 'p1', 5, 120 ),
-				walk( { floor: 300, logSince } )
-			)
-		).toEqual( place( 'p1', 5 ) );
-		expect( logSince ).not.toHaveBeenCalled();
 	} );
 } );
 
 describe( 'reading a caret that arrived', () => {
-	const cursor = {
-		type: 'cursor',
-		cursorPosition: {
-			syncId: 'b7',
-			attributeKey: 'content',
-			offset: 5,
-			seq: 340,
-			author: 'tab-a1',
-		},
+	const start = { syncId: 'b7', field: 'content', offset: 5 };
+	const caret = { seq: 340, author: 'tab-a1', start };
+	const range = {
+		...caret,
+		end: { ...start, offset: 9 },
+		direction: 'b',
 	};
 
-	it( 'reads each of the five kinds of selection', () => {
-		expect( readCaretState( { selection: { type: 'none' } } ) ).toEqual( {
-			selection: { type: 'none' },
-		} );
-		expect( readCaretState( { selection: cursor } ) ).toEqual( {
-			selection: cursor,
-		} );
+	it.each( [
+		[ 'a caret', caret ],
+		[ 'a selected block', { ...caret, start: { syncId: 'b7' } } ],
+		[ 'a range', range ],
+		[ 'a range that ends on a block', { ...range, end: { syncId: 'i1' } } ],
+	] )( 'reads %s', ( _name, value ) => {
+		expect( readCaretState( value ) ).toEqual( value );
+	} );
+
+	it( 'takes a range with no direction as one that runs forward', () => {
 		expect(
-			readCaretState( {
-				selection: {
-					type: 'whole-block',
-					blockPosition: { syncId: 'b7' },
-				},
-			} )
-		).toEqual( {
-			selection: { type: 'whole-block', blockPosition: { syncId: 'b7' } },
-		} );
-		expect(
-			readCaretState( {
-				selection: {
-					type: 'selection-in-one-block',
-					cursorStartPosition: {
-						...cursor.cursorPosition,
-						rangeStart: true,
-					},
-					cursorEndPosition: { ...cursor.cursorPosition, offset: 9 },
-					selectionDirection: 'b',
-				},
-			} )?.selection
-		).toMatchObject( {
-			type: 'selection-in-one-block',
-			cursorStartPosition: { offset: 5, rangeStart: true },
-			cursorEndPosition: { offset: 9 },
-			selectionDirection: 'b',
-		} );
-		expect(
-			readCaretState( {
-				selection: {
-					type: 'selection-in-multiple-blocks',
-					startEndpoint: cursor,
-					endEndpoint: {
-						type: 'whole-block',
-						blockPosition: { syncId: 'i1' },
-					},
-				},
-			} )?.selection
-		).toMatchObject( {
-			type: 'selection-in-multiple-blocks',
-			startEndpoint: { type: 'cursor' },
-			endEndpoint: { type: 'whole-block' },
-		} );
+			readCaretState( { ...range, direction: undefined } )?.direction
+		).toBe( 'f' );
 	} );
 
 	it( 'leaves out what it does not know', () => {
 		expect(
 			readCaretState( {
-				selection: {
-					...cursor,
-					cursorPosition: {
-						...cursor.cursorPosition,
-						screen: { syncId: 'x', field: 'content', offset: 1 },
-					},
-					extra: true,
-				},
-				shown: 3,
+				...caret,
+				start: { ...start, onScreen: true },
+				direction: 'b',
+				extra: true,
 			} )
-		).toEqual( { selection: cursor } );
+		).toEqual( caret );
 	} );
 
 	it.each( [
 		[ 'nothing', null ],
 		[ 'a string', 'caret' ],
 		[ 'a list', [] ],
-		[ 'no selection', {} ],
-		[ 'an unknown kind', { selection: { type: 'lasso' } } ],
-		[ 'a caret with no position', { selection: { type: 'cursor' } } ],
-		[
-			'a negative offset',
-			{
-				selection: {
-					type: 'cursor',
-					cursorPosition: { ...cursor.cursorPosition, offset: -1 },
-				},
-			},
-		],
+		[ 'an empty caret', {} ],
+		[ 'a caret with no place', { seq: 340, author: 'tab-a1' } ],
+		[ 'a caret with no log position', { author: 'tab-a1', start } ],
+		[ 'a caret with no author', { seq: 340, start } ],
+		[ 'a negative offset', { ...caret, start: { ...start, offset: -1 } } ],
 		[
 			'an offset that is not a whole number',
-			{
-				selection: {
-					type: 'cursor',
-					cursorPosition: { ...cursor.cursorPosition, offset: 1.5 },
-				},
-			},
+			{ ...caret, start: { ...start, offset: 1.5 } },
+		],
+		[
+			'a field with no offset',
+			{ ...caret, start: { syncId: 'b7', field: 'content' } },
 		],
 		[
 			'a block id that is not text',
-			{
-				selection: {
-					type: 'cursor',
-					cursorPosition: { ...cursor.cursorPosition, syncId: 7 },
-				},
-			},
+			{ ...caret, start: { ...start, syncId: 7 } },
 		],
 		[
 			'a block id that is too long',
-			{
-				selection: {
-					type: 'cursor',
-					cursorPosition: {
-						...cursor.cursorPosition,
-						syncId: 'x'.repeat( 201 ),
-					},
-				},
-			},
+			{ ...caret, start: { ...start, syncId: 'x'.repeat( 201 ) } },
 		],
-		[
-			'a range with one end missing',
-			{
-				selection: {
-					type: 'selection-in-one-block',
-					cursorStartPosition: cursor.cursorPosition,
-				},
-			},
-		],
-		[
-			'a whole block with no id',
-			{ selection: { type: 'whole-block', blockPosition: {} } },
-		],
+		[ 'a range with a broken end', { ...range, end: {} } ],
 	] )( 'refuses %s', ( _name, value ) => {
 		expect( readCaretState( value ) ).toBeNull();
 	} );
 
 	it( 'compares two carets with their stamps', () => {
-		const a = readCaretState( { selection: cursor } );
-		const b = readCaretState( { selection: cursor } );
-		const later = readCaretState( {
-			selection: {
-				...cursor,
-				cursorPosition: { ...cursor.cursorPosition, seq: 341 },
-			},
-		} );
+		const a = readCaretState( caret );
+		const b = readCaretState( caret );
+		const later = readCaretState( { ...caret, seq: 341 } );
 
 		expect( areCaretsEqual( a, b ) ).toBe( true );
 		expect( areCaretsEqual( a, later ) ).toBe( false );

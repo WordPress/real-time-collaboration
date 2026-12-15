@@ -7,16 +7,14 @@ import type {
 	IntentEnvelope,
 } from '../engines/intent-log/engine-types';
 import {
+	moveEnd,
+	overlaySelection,
 	placeInConfirmed,
 	placeOnScreen,
-	readCaretPosition,
-	type CaretBlockPosition,
 	type CaretDirection,
-	type CaretEndpoint,
-	type CaretPosition,
-	type CaretSelection,
+	type CaretEnd,
 	type CaretState,
-	type SeqRow,
+	type OverlayEnd,
 	type TextPlace,
 } from '../engines/intent-log-carets';
 import type {
@@ -50,6 +48,12 @@ import type { BlockIdentityTable } from './identity';
  * reports two changes in a row, and the first has no offset.
  */
 const SETTLE_MS = 5;
+
+/** What the overlay asks about: a selection `overlaySelection` made. */
+interface OverlayQuestion {
+	cursorPosition?: OverlayEnd;
+	blockPosition?: OverlayEnd;
+}
 
 /** The answer that draws nothing. */
 const NOWHERE: ResolvedCaret = {
@@ -95,8 +99,6 @@ export function canShowCarets(
 export interface CaretSession {
 	authorTabId: string;
 	getSeq: () => number;
-	getRetainedFloor: () => number;
-	getLogSince: ( seq: number ) => SeqRow[];
 	getUnshown: () => IntentEnvelope[];
 	getUnansweredEdits: () => IntentEnvelope[];
 	setCaret: ( state: CaretState | null ) => void;
@@ -143,32 +145,6 @@ export interface RecordCarets {
 	/** Stops the timers. */
 	stop: () => void;
 }
-
-/**
- * A text position in the tab's own presence state: the position as it
- * travels, and the place on this tab's screen it was worked out from.
- * The tab's own caret is drawn from the screen place.
- */
-interface OwnPosition extends CaretPosition {
-	screen: TextPlace;
-}
-
-/** One end of the selection, as it travels and as this tab keeps it. */
-interface BuiltEnd {
-	sent: CaretEndpoint;
-	own: CaretEndpoint;
-}
-
-/** A selection, as it travels and as this tab keeps it. */
-interface BuiltSelection {
-	sent: CaretSelection;
-	own: CaretSelection;
-}
-
-const NOTHING_SELECTED: BuiltSelection = {
-	sent: { type: 'none' },
-	own: { type: 'none' },
-};
 
 /**
  * Whether two selection ends name the same place.
@@ -286,43 +262,6 @@ function clientIdAt( blocks: PresenceBlock[], path: number[] ): string | null {
 }
 
 /**
- * Whether a value is an object with named members.
- *
- * @param value Any value.
- * @return Whether it is one.
- */
-function isRecord( value: unknown ): value is Record< string, unknown > {
-	return !! value && 'object' === typeof value && ! Array.isArray( value );
-}
-
-/**
- * Reads the screen place this tab put into one of its own positions.
- *
- * @param position A position from a presence state.
- * @return The place, or null for another tab's position.
- */
-function readScreenPlace(
-	position: Record< string, unknown >
-): TextPlace | null {
-	const { screen } = position;
-
-	if (
-		! isRecord( screen ) ||
-		'string' !== typeof screen.syncId ||
-		'string' !== typeof screen.field ||
-		'number' !== typeof screen.offset
-	) {
-		return null;
-	}
-
-	return {
-		syncId: screen.syncId,
-		field: screen.field,
-		offset: screen.offset,
-	};
-}
-
-/**
  * Starts live carets for one record.
  *
  * It makes the three changes to the presence object that the contract
@@ -414,270 +353,122 @@ export function createRecordCarets(
 	};
 
 	/**
-	 * Answers the overlay's question: where is this selection in this
-	 * editor? Never throws: a caret that cannot be placed is not drawn.
+	 * Answers the overlay's question: where is this end of a selection in
+	 * this editor? Only the plugin writes the selections it asks about
+	 * (`overlaySelection`), so their content needs no check.
 	 *
-	 * @param asked  A whole-block selection, or one text position as a
-	 *               `cursor` selection.
+	 * @param asked  One end: a text position or a whole block.
 	 * @param blocks The post's blocks as the overlay sees them.
 	 * @return The block, the field and the offset.
 	 */
 	const resolve = (
-		asked: object,
+		asked: OverlayQuestion,
 		blocks: PresenceBlock[] = []
 	): ResolvedCaret => {
-		try {
-			const asRecord: Record< string, unknown > = { ...asked };
+		const end = asked.cursorPosition ?? asked.blockPosition;
 
-			if ( 'whole-block' === asRecord.type ) {
-				const block = asRecord.blockPosition;
-
-				if ( ! isRecord( block ) || 'string' !== typeof block.syncId ) {
-					return NOWHERE;
-				}
-
-				return {
-					richTextOffset: null,
-					localClientId: clientIdOf( block.syncId, blocks ),
-					attributeKey: null,
-				};
-			}
-
-			// The overlay asks about a range by its first end.
-			const askedPosition =
-				asRecord.cursorPosition ?? asRecord.cursorStartPosition;
-
-			if ( ! isRecord( askedPosition ) ) {
-				return NOWHERE;
-			}
-
-			// The tab's own caret is where the editor says it is.
-			const screen = readScreenPlace( askedPosition );
-
-			if ( screen ) {
-				return resolvePlace( screen, blocks );
-			}
-
-			const position = readCaretPosition( askedPosition );
-
-			if ( ! position ) {
-				return NOWHERE;
-			}
-
-			return resolvePlace(
-				placeOnScreen( position, {
-					seq: session.getSeq(),
-					floor: session.getRetainedFloor(),
-					logSince: session.getLogSince,
-					unanswered: session.getUnansweredEdits(),
-					unshown: session.getUnshown(),
-				} ),
-				blocks
-			);
-		} catch {
+		if ( ! end ) {
 			return NOWHERE;
 		}
-	};
 
-	/**
-	 * One text end of the selection, measured in the confirmed document.
-	 *
-	 * @param end        The end the editor reported.
-	 * @param rangeStart Whether it is the first end of a range.
-	 * @return The end, or null when it is not in a text the table knows.
-	 */
-	const buildTextEnd = (
-		end: SelectionEnd,
-		rangeStart: boolean
-	): { sent: CaretPosition; own: OwnPosition } | null => {
-		if (
-			undefined === end.clientId ||
-			undefined === end.attributeKey ||
-			'number' !== typeof end.offset
-		) {
-			return null;
+		if ( undefined === end.field || undefined === end.offset ) {
+			return {
+				...NOWHERE,
+				localClientId: clientIdOf( end.syncId, blocks ),
+			};
 		}
 
-		const syncId = ids.getSyncId( end.clientId );
-
-		if ( undefined === syncId ) {
-			return null;
-		}
-
-		const screen: TextPlace = {
-			syncId,
-			field: end.attributeKey,
+		const place: TextPlace = {
+			syncId: end.syncId,
+			field: end.field,
 			offset: end.offset,
 		};
-		const confirmed = placeInConfirmed(
-			screen,
-			{
-				unshown: session.getUnshown(),
-				unanswered: session.getUnansweredEdits(),
-			},
-			rangeStart
-		);
-		const sent: CaretPosition = {
-			syncId: confirmed.syncId,
-			attributeKey: confirmed.field,
-			offset: confirmed.offset,
-			seq: session.getSeq(),
-			author: session.authorTabId,
-		};
 
-		if ( rangeStart ) {
-			sent.rangeStart = true;
+		// The tab's own caret is where the editor says it is.
+		if ( end.onScreen ) {
+			return resolvePlace( place, blocks );
 		}
 
-		return { sent, own: { ...sent, screen } };
+		return resolvePlace(
+			placeOnScreen( place, walk(), end.rangeStart ),
+			blocks
+		);
 	};
 
+	/** The rows between the confirmed document and this tab's screen. */
+	const walk = () => ( {
+		unshown: session.getUnshown(),
+		unanswered: session.getUnansweredEdits(),
+	} );
+
 	/**
-	 * A whole block.
+	 * One end of the editor's selection, as this tab shows it: a text
+	 * position, or the whole block when the end is in no text.
 	 *
 	 * @param end The end the editor reported.
-	 * @return The block, or null when the table does not know it.
-	 */
-	const buildBlock = ( end: SelectionEnd ): CaretBlockPosition | null => {
-		const syncId =
-			undefined === end.clientId
-				? undefined
-				: ids.getSyncId( end.clientId );
-
-		if ( undefined === syncId ) {
-			return null;
-		}
-
-		return { syncId };
-	};
-
-	/**
-	 * One end of a range across blocks: a text position when the end is
-	 * in a text, and the whole block otherwise.
-	 *
-	 * @param end        The end the editor reported.
-	 * @param rangeStart Whether it is the first end.
 	 * @return The end, or null when the table does not know the block.
 	 */
-	const buildEnd = (
-		end: SelectionEnd,
-		rangeStart: boolean
-	): BuiltEnd | null => {
-		const text = buildTextEnd( end, rangeStart );
+	const readScreenEnd = (
+		end: SelectionEnd | undefined
+	): CaretEnd | null => {
+		const syncId = end?.clientId && ids.getSyncId( end.clientId );
 
-		if ( text ) {
-			return {
-				sent: { type: 'cursor', cursorPosition: text.sent },
-				own: { type: 'cursor', cursorPosition: text.own },
-			};
-		}
-
-		const blockPosition = buildBlock( end );
-
-		if ( ! blockPosition ) {
+		if ( ! end || ! syncId ) {
 			return null;
 		}
 
-		const endpoint: CaretEndpoint = { type: 'whole-block', blockPosition };
+		if ( undefined === end.attributeKey || undefined === end.offset ) {
+			return { syncId };
+		}
 
-		return { sent: endpoint, own: endpoint };
+		return { syncId, field: end.attributeKey, offset: end.offset };
 	};
 
 	/**
-	 * The editor's selection as one of the five kinds Gutenberg has:
-	 * nothing, a caret, a range in one block, a range across blocks, a
-	 * whole block.
+	 * The editor's selection, measured on this tab's screen.
 	 *
-	 * @return The selection as it travels, and as this tab keeps it.
+	 * @return The selection, or null when nothing the table knows is
+	 *         selected.
 	 */
-	const build = (): BuiltSelection => {
-		const start = selection?.selectionStart;
-		const end = selection?.selectionEnd;
+	const readScreen = (): CaretState | null => {
+		const start = readScreenEnd( selection?.selectionStart );
+		const end = readScreenEnd( selection?.selectionEnd );
 
-		if ( undefined === start?.clientId || undefined === end?.clientId ) {
-			return NOTHING_SELECTED;
+		if ( ! start || ! end ) {
+			return null;
 		}
 
-		const inOneBlock = start.clientId === end.clientId;
+		const stamp = { seq: session.getSeq(), author: session.authorTabId };
 
-		// A selection with no offset is a whole block.
-		if (
-			inOneBlock &&
-			undefined === start.offset &&
-			undefined === end.offset
-		) {
-			const blockPosition = buildBlock( start );
-
-			if ( ! blockPosition ) {
-				return NOTHING_SELECTED;
-			}
-
-			const whole: CaretSelection = {
-				type: 'whole-block',
-				blockPosition,
-			};
-
-			return { sent: whole, own: whole };
+		if ( start.syncId === end.syncId && start.offset === end.offset ) {
+			return { ...stamp, start };
 		}
 
-		if ( inOneBlock && start.offset === end.offset ) {
-			const caret = buildTextEnd( start, false );
+		return { ...stamp, start, end, direction };
+	};
 
-			if ( ! caret ) {
-				return NOTHING_SELECTED;
-			}
-
-			return {
-				sent: { type: 'cursor', cursorPosition: caret.sent },
-				own: { type: 'cursor', cursorPosition: caret.own },
-			};
-		}
-
-		if ( inOneBlock ) {
-			const first = buildTextEnd( start, true );
-			const last = buildTextEnd( end, false );
-
-			if ( ! first || ! last ) {
-				return NOTHING_SELECTED;
-			}
-
-			return {
-				sent: {
-					type: 'selection-in-one-block',
-					cursorStartPosition: first.sent,
-					cursorEndPosition: last.sent,
-					selectionDirection: direction,
-				},
-				own: {
-					type: 'selection-in-one-block',
-					cursorStartPosition: first.own,
-					cursorEndPosition: last.own,
-					selectionDirection: direction,
-				},
-			};
-		}
-
-		const first = buildEnd( start, true );
-		const last = buildEnd( end, false );
-
-		if ( ! first || ! last ) {
-			return NOTHING_SELECTED;
-		}
-
-		return {
-			sent: {
-				type: 'selection-in-multiple-blocks',
-				startEndpoint: first.sent,
-				endEndpoint: last.sent,
-				selectionDirection: direction,
-			},
-			own: {
-				type: 'selection-in-multiple-blocks',
-				startEndpoint: first.own,
-				endEndpoint: last.own,
-				selectionDirection: direction,
-			},
+	/**
+	 * A selection on this tab's screen, measured in the confirmed document.
+	 *
+	 * @param caret The selection.
+	 * @return The caret to send.
+	 */
+	const toConfirmed = ( caret: CaretState ): CaretState => {
+		const rows = walk();
+		const sent: CaretState = {
+			...caret,
+			start: moveEnd( caret.start, ( place ) =>
+				placeInConfirmed( place, rows, undefined !== caret.end )
+			),
 		};
+
+		if ( caret.end ) {
+			sent.end = moveEnd( caret.end, ( place ) =>
+				placeInConfirmed( place, rows )
+			);
+		}
+
+		return sent;
 	};
 
 	/** Works the caret out, hands it to the session, and keeps a copy. */
@@ -695,9 +486,9 @@ export function createRecordCarets(
 		before = undefined;
 		hasBefore = false;
 
-		const built = build();
+		const screen = readScreen();
 
-		session.setCaret( { selection: built.sent } );
+		session.setCaret( screen && toConfirmed( screen ) );
 
 		if ( redraw ) {
 			redraw = false;
@@ -711,7 +502,9 @@ export function createRecordCarets(
 		 * count changes whenever what the editor shows did.
 		 */
 		awareness.setLocalStateField( 'editorState', {
-			selection: built.own,
+			selection: screen
+				? overlaySelection( screen, true )
+				: { type: 'none' },
 			shown: shownCount,
 		} );
 	};

@@ -33,73 +33,30 @@ export interface TextPlace {
 	offset: number;
 }
 
-/** One end of a caret, as it travels. */
-export interface CaretPosition {
-	/** The block. */
+/**
+ * One end of a selection, as it travels. An end with no field and offset
+ * is the whole block.
+ */
+export interface CaretEnd {
 	syncId: string;
-	/** The text field of the block. */
-	attributeKey: string;
-	/** The position in the field's text, in the confirmed document. */
-	offset: number;
-	/** The log position the confirmed document had. */
-	seq: number;
-	/** The tab that sent the caret (its `authorTabId`). */
-	author: string;
-	/**
-	 * Set on the first end of a range. Text that someone else puts in
-	 * exactly here goes in front of this end, so the range does not grow
-	 * around it.
-	 */
-	rangeStart?: true;
+	field?: string;
+	offset?: number;
 }
-
-/** A whole block, as it travels. */
-export interface CaretBlockPosition {
-	syncId: string;
-}
-
-/** A caret in a text. */
-export interface CaretCursor {
-	type: 'cursor';
-	cursorPosition: CaretPosition;
-}
-
-/** A selected block. */
-export interface CaretWholeBlock {
-	type: 'whole-block';
-	blockPosition: CaretBlockPosition;
-}
-
-/** One end of a range across blocks. */
-export type CaretEndpoint = CaretCursor | CaretWholeBlock;
 
 /** Which end of a range holds the caret: `f` the last, `b` the first. */
 export type CaretDirection = 'f' | 'b';
 
-/**
- * What a person has selected. The outer names are the ones Gutenberg's
- * overlay reads. The content of each position is the plugin's own.
- */
-export type CaretSelection =
-	| { type: 'none' }
-	| CaretCursor
-	| {
-			type: 'selection-in-one-block';
-			cursorStartPosition: CaretPosition;
-			cursorEndPosition: CaretPosition;
-			selectionDirection?: CaretDirection;
-	  }
-	| {
-			type: 'selection-in-multiple-blocks';
-			startEndpoint: CaretEndpoint;
-			endEndpoint: CaretEndpoint;
-			selectionDirection?: CaretDirection;
-	  }
-	| CaretWholeBlock;
-
-/** The caret message's content. */
+/** What a person has selected, as it travels. */
 export interface CaretState {
-	selection: CaretSelection;
+	/** The log position the confirmed document had. */
+	seq: number;
+	/** The tab that sent the caret (its `authorTabId`). */
+	author: string;
+	/** The caret, the selected block, or the first end of a range. */
+	start: CaretEnd;
+	/** The last end of a range. */
+	end?: CaretEnd;
+	direction?: CaretDirection;
 }
 
 /** A stored row with the log position the document has once it applied. */
@@ -346,21 +303,26 @@ export function unmovePlaceThroughRow(
 }
 
 /**
- * The place of a caret position.
+ * Moves one end of a caret. A whole block has no place in a text to move.
  *
- * @param position The position.
- * @return The place.
+ * @param end  The end.
+ * @param move Moves a place in a text.
+ * @return The end after it.
  */
-export function placeOf( position: CaretPosition ): TextPlace {
-	return {
-		syncId: position.syncId,
-		field: position.attributeKey,
-		offset: position.offset,
-	};
+export function moveEnd(
+	end: CaretEnd,
+	move: ( place: TextPlace ) => TextPlace
+): CaretEnd {
+	if ( undefined === end.field || undefined === end.offset ) {
+		return end;
+	}
+
+	return move( { syncId: end.syncId, field: end.field, offset: end.offset } );
 }
 
 /**
- * Moves a place through one stored row, as the caret of one person.
+ * Moves a caret forward through stored rows. A row at or below the caret's
+ * own `seq` is part of the document it was measured in, and is skipped.
  *
  * - Someone else's row that inserts exactly at the caret: the caret stays
  *   in front of it. The first end of a range moves past it, so a range
@@ -368,219 +330,95 @@ export function placeOf( position: CaretPosition ): TextPlace {
  * - The person's own row: the caret follows it. Typing puts the caret
  *   behind the new letter, and Enter puts it at the start of the new block.
  *
- * @param place    The place.
- * @param row      The row.
- * @param position The caret position the place came from.
- * @return The place after the row.
- */
-function moveCaretPlace(
-	place: TextPlace,
-	row: IntentEnvelope,
-	position: Pick< CaretPosition, 'author' | 'rangeStart' >
-): TextPlace {
-	if ( row.authorTabId === position.author ) {
-		return movePlaceThroughRow( place, row, false, true );
-	}
-
-	return movePlaceThroughRow( place, row, true !== position.rangeStart );
-}
-
-/**
- * Moves a caret position forward through stored rows. A row at or below
- * the position's own `seq` is part of the document the position was
- * measured in already, and is skipped.
- *
- * @param position The position.
- * @param rows     The rows, in order.
- * @return The position after the rows, with the last row's `seq`. The same
- *         object when no row was newer.
- */
-export function advancePosition(
-	position: CaretPosition,
-	rows: SeqRow[]
-): CaretPosition {
-	let place = placeOf( position );
-	let seq = position.seq;
-
-	for ( const row of rows ) {
-		if ( row.seq <= seq ) {
-			continue;
-		}
-
-		place = moveCaretPlace( place, row.intent, position );
-		seq = row.seq;
-	}
-
-	if ( seq === position.seq ) {
-		return position;
-	}
-
-	return {
-		...position,
-		syncId: place.syncId,
-		attributeKey: place.field,
-		offset: place.offset,
-		seq,
-	};
-}
-
-/**
- * Applies a function to one end of a range across blocks.
- *
- * @param endpoint The end.
- * @param change   The function.
- * @return The end, changed. The same object when nothing changed.
- */
-function mapEndpoint(
-	endpoint: CaretEndpoint,
-	change: ( position: CaretPosition ) => CaretPosition
-): CaretEndpoint {
-	if ( 'cursor' !== endpoint.type ) {
-		return endpoint;
-	}
-
-	const cursorPosition = change( endpoint.cursorPosition );
-
-	if ( cursorPosition === endpoint.cursorPosition ) {
-		return endpoint;
-	}
-
-	return { type: 'cursor', cursorPosition };
-}
-
-/**
- * Applies a function to every text position of a selection.
- *
- * @param selection The selection.
- * @param change    The function.
- * @return The selection, changed. The same object when nothing changed.
- */
-function mapSelection(
-	selection: CaretSelection,
-	change: ( position: CaretPosition ) => CaretPosition
-): CaretSelection {
-	switch ( selection.type ) {
-		case 'cursor': {
-			const cursorPosition = change( selection.cursorPosition );
-
-			if ( cursorPosition === selection.cursorPosition ) {
-				return selection;
-			}
-
-			return { ...selection, cursorPosition };
-		}
-
-		case 'selection-in-one-block': {
-			const cursorStartPosition = change( selection.cursorStartPosition );
-			const cursorEndPosition = change( selection.cursorEndPosition );
-
-			if (
-				cursorStartPosition === selection.cursorStartPosition &&
-				cursorEndPosition === selection.cursorEndPosition
-			) {
-				return selection;
-			}
-
-			return { ...selection, cursorStartPosition, cursorEndPosition };
-		}
-
-		case 'selection-in-multiple-blocks': {
-			const startEndpoint = mapEndpoint(
-				selection.startEndpoint,
-				change
-			);
-			const endEndpoint = mapEndpoint( selection.endEndpoint, change );
-
-			if (
-				startEndpoint === selection.startEndpoint &&
-				endEndpoint === selection.endEndpoint
-			) {
-				return selection;
-			}
-
-			return { ...selection, startEndpoint, endEndpoint };
-		}
-
-		default:
-			return selection;
-	}
-}
-
-/**
- * Gives a range the type that matches where its two ends are. A row can
- * split the block a range is in, or join the two blocks a range spans.
- *
- * @param selection The selection.
- * @return The selection, with its type put right.
- */
-function withMatchingType( selection: CaretSelection ): CaretSelection {
-	if ( 'selection-in-one-block' === selection.type ) {
-		const { cursorStartPosition: start, cursorEndPosition: end } =
-			selection;
-
-		if ( start.syncId === end.syncId ) {
-			return selection;
-		}
-
-		const spread: CaretSelection = {
-			type: 'selection-in-multiple-blocks',
-			startEndpoint: { type: 'cursor', cursorPosition: start },
-			endEndpoint: { type: 'cursor', cursorPosition: end },
-		};
-
-		if ( selection.selectionDirection ) {
-			spread.selectionDirection = selection.selectionDirection;
-		}
-
-		return spread;
-	}
-
-	if ( 'selection-in-multiple-blocks' === selection.type ) {
-		const { startEndpoint: start, endEndpoint: end } = selection;
-
-		if (
-			'cursor' !== start.type ||
-			'cursor' !== end.type ||
-			start.cursorPosition.syncId !== end.cursorPosition.syncId ||
-			start.cursorPosition.attributeKey !==
-				end.cursorPosition.attributeKey
-		) {
-			return selection;
-		}
-
-		const joined: CaretSelection = {
-			type: 'selection-in-one-block',
-			cursorStartPosition: start.cursorPosition,
-			cursorEndPosition: end.cursorPosition,
-		};
-
-		if ( selection.selectionDirection ) {
-			joined.selectionDirection = selection.selectionDirection;
-		}
-
-		return joined;
-	}
-
-	return selection;
-}
-
-/**
- * Moves a caret forward through stored rows (see `advancePosition`).
- *
- * @param state The caret.
+ * @param caret The caret.
  * @param rows  The rows, in order.
  * @return The caret after the rows. The same object when no row was newer.
  */
-export function advanceCaret( state: CaretState, rows: SeqRow[] ): CaretState {
-	const selection = mapSelection( state.selection, ( position ) =>
-		advancePosition( position, rows )
-	);
+export function advanceCaret( caret: CaretState, rows: SeqRow[] ): CaretState {
+	const newer = rows.filter( ( row ) => row.seq > caret.seq );
 
-	if ( selection === state.selection ) {
-		return state;
+	if ( 0 === newer.length ) {
+		return caret;
 	}
 
-	return { selection: withMatchingType( selection ) };
+	const walk = ( end: CaretEnd, isRangeStart: boolean ): CaretEnd =>
+		moveEnd( end, ( place ) =>
+			newer.reduce( ( moved, { intent } ) => {
+				const isOwn = intent.authorTabId === caret.author;
+
+				return movePlaceThroughRow(
+					moved,
+					intent,
+					! isOwn && ! isRangeStart,
+					isOwn
+				);
+			}, place )
+		);
+	const advanced: CaretState = {
+		...caret,
+		seq: newer[ newer.length - 1 ].seq,
+		start: walk( caret.start, undefined !== caret.end ),
+	};
+
+	if ( caret.end ) {
+		advanced.end = walk( caret.end, false );
+	}
+
+	return advanced;
+}
+
+/** One end of a caret as the overlay hands it back to the plugin. */
+export interface OverlayEnd extends CaretEnd {
+	/** The first end of a range. */
+	rangeStart?: boolean;
+	/** The end is measured on this tab's own screen already. */
+	onScreen?: boolean;
+}
+
+/**
+ * A caret in the shape Gutenberg's overlay reads: one of its four kinds of
+ * selection. The overlay takes a range apart and asks about each end alone,
+ * so each end says which one it is.
+ *
+ * @param caret    The caret.
+ * @param onScreen Whether it is this tab's own, measured on its screen.
+ * @return The selection.
+ */
+export function overlaySelection( caret: CaretState, onScreen = false ) {
+	const endpoint = ( end: CaretEnd, rangeStart: boolean ) => {
+		const position: OverlayEnd = { ...end, rangeStart, onScreen };
+
+		if ( undefined === end.offset ) {
+			return { type: 'whole-block', blockPosition: position };
+		}
+
+		return { type: 'cursor', cursorPosition: position };
+	};
+	const { start, end, direction: selectionDirection } = caret;
+
+	if ( ! end ) {
+		return endpoint( start, false );
+	}
+
+	if (
+		start.syncId === end.syncId &&
+		undefined !== start.offset &&
+		undefined !== end.offset
+	) {
+		return {
+			type: 'selection-in-one-block',
+			cursorStartPosition: endpoint( start, true ).cursorPosition,
+			cursorEndPosition: endpoint( end, false ).cursorPosition,
+			selectionDirection,
+		};
+	}
+
+	return {
+		type: 'selection-in-multiple-blocks',
+		startEndpoint: endpoint( start, true ),
+		endEndpoint: endpoint( end, false ),
+		selectionDirection,
+	};
 }
 
 /**
@@ -642,58 +480,30 @@ export function placeInConfirmed(
 }
 
 /**
- * What a receiver needs to turn a caret position into a place on its own
- * screen.
- */
-export interface ReceiverWalk extends SenderWalk {
-	/** The log position the receiver's confirmed document has. */
-	seq: number;
-	/** The lowest log position the receiver still holds rows above. */
-	floor: number;
-	/**
-	 * The rows the receiver holds above a log position, in order, each
-	 * with the position the document has once it applied.
-	 */
-	logSince: ( seq: number ) => SeqRow[];
-}
-
-/**
- * Turns a caret position into a place on the receiver's screen: through
- * the stored rows after its `seq`, through the receiver's own unanswered
- * edits, and back through what the receiver's editor has not shown.
+ * Turns a place in the confirmed document into a place on the receiver's
+ * screen: through the receiver's own unanswered edits, and back through
+ * what the receiver's editor has not shown. The session has moved the
+ * caret through the stored rows already.
  *
- * A position the receiver cannot walk is used as it is: one stamped above
- * the rows the receiver has, or below the rows it still holds.
- *
- * @param position The position.
- * @param walk     The rows around it.
+ * @param place      The place.
+ * @param walk       The rows around it.
+ * @param rangeStart Whether the place is the first end of a range.
  * @return The place in the document the receiver's editor shows.
  */
 export function placeOnScreen(
-	position: CaretPosition,
-	walk: ReceiverWalk
+	place: TextPlace,
+	walk: SenderWalk,
+	rangeStart = false
 ): TextPlace {
-	let place = placeOf( position );
-
-	if ( position.seq >= walk.floor && position.seq < walk.seq ) {
-		const moved = advancePosition(
-			position,
-			walk.logSince( position.seq )
-		);
-
-		place = placeOf( moved );
-	}
-
 	// The receiver's own edits are someone else's to this caret.
-	place = walk.unanswered.reduce(
-		( moved, row ) =>
-			movePlaceThroughRow( moved, row, true !== position.rangeStart ),
+	const confirmed = walk.unanswered.reduce(
+		( moved, row ) => movePlaceThroughRow( moved, row, ! rangeStart ),
 		place
 	);
 
 	return walk.unshown.reduceRight(
 		( moved, row ) => unmovePlaceThroughRow( moved, row ),
-		place
+		confirmed
 	);
 }
 
@@ -744,183 +554,30 @@ function isRecord( value: unknown ): value is Record< string, unknown > {
 }
 
 /**
- * Reads one text position of a received caret.
- *
- * @param value Any value.
- * @return The position, or null when it is malformed.
- */
-function readPosition( value: unknown ): CaretPosition | null {
-	if ( ! isRecord( value ) ) {
-		return null;
-	}
-
-	const syncId = readName( value.syncId );
-	const attributeKey = readName( value.attributeKey );
-	const offset = readCount( value.offset );
-	const seq = readCount( value.seq );
-	const author = readName( value.author );
-
-	if (
-		null === syncId ||
-		null === attributeKey ||
-		null === offset ||
-		null === seq ||
-		null === author
-	) {
-		return null;
-	}
-
-	const position: CaretPosition = {
-		syncId,
-		attributeKey,
-		offset,
-		seq,
-		author,
-	};
-
-	if ( true === value.rangeStart ) {
-		position.rangeStart = true;
-	}
-
-	return position;
-}
-
-/**
- * Reads a whole-block position of a received caret.
- *
- * @param value Any value.
- * @return The position, or null when it is malformed.
- */
-function readBlockPosition( value: unknown ): CaretBlockPosition | null {
-	if ( ! isRecord( value ) ) {
-		return null;
-	}
-
-	const syncId = readName( value.syncId );
-
-	if ( null === syncId ) {
-		return null;
-	}
-
-	return { syncId };
-}
-
-/**
- * Reads one end of a range across blocks.
+ * Reads one end of a received caret.
  *
  * @param value Any value.
  * @return The end, or null when it is malformed.
  */
-function readEndpoint( value: unknown ): CaretEndpoint | null {
-	if ( ! isRecord( value ) ) {
+function readEnd( value: unknown ): CaretEnd | null {
+	const syncId = isRecord( value ) ? readName( value.syncId ) : null;
+
+	if ( ! isRecord( value ) || null === syncId ) {
 		return null;
 	}
 
-	if ( 'cursor' === value.type ) {
-		const cursorPosition = readPosition( value.cursorPosition );
-
-		if ( ! cursorPosition ) {
-			return null;
-		}
-
-		return { type: 'cursor', cursorPosition };
+	if ( undefined === value.field && undefined === value.offset ) {
+		return { syncId };
 	}
 
-	if ( 'whole-block' === value.type ) {
-		const blockPosition = readBlockPosition( value.blockPosition );
+	const field = readName( value.field );
+	const offset = readCount( value.offset );
 
-		if ( ! blockPosition ) {
-			return null;
-		}
-
-		return { type: 'whole-block', blockPosition };
-	}
-
-	return null;
-}
-
-/**
- * Reads the direction of a range.
- *
- * @param value Any value.
- * @return The direction, or undefined when there is none.
- */
-function readDirection( value: unknown ): CaretDirection | undefined {
-	if ( 'f' === value || 'b' === value ) {
-		return value;
-	}
-
-	return undefined;
-}
-
-/**
- * Reads a selection of a received caret.
- *
- * @param value Any value.
- * @return The selection, or null when it is malformed.
- */
-function readSelection( value: unknown ): CaretSelection | null {
-	if ( ! isRecord( value ) ) {
+	if ( null === field || null === offset ) {
 		return null;
 	}
 
-	switch ( value.type ) {
-		case 'none':
-			return { type: 'none' };
-
-		case 'cursor':
-		case 'whole-block':
-			return readEndpoint( value );
-
-		case 'selection-in-one-block': {
-			const cursorStartPosition = readPosition(
-				value.cursorStartPosition
-			);
-			const cursorEndPosition = readPosition( value.cursorEndPosition );
-
-			if ( ! cursorStartPosition || ! cursorEndPosition ) {
-				return null;
-			}
-
-			const selection: CaretSelection = {
-				type: 'selection-in-one-block',
-				cursorStartPosition,
-				cursorEndPosition,
-			};
-			const direction = readDirection( value.selectionDirection );
-
-			if ( direction ) {
-				selection.selectionDirection = direction;
-			}
-
-			return selection;
-		}
-
-		case 'selection-in-multiple-blocks': {
-			const startEndpoint = readEndpoint( value.startEndpoint );
-			const endEndpoint = readEndpoint( value.endEndpoint );
-
-			if ( ! startEndpoint || ! endEndpoint ) {
-				return null;
-			}
-
-			const selection: CaretSelection = {
-				type: 'selection-in-multiple-blocks',
-				startEndpoint,
-				endEndpoint,
-			};
-			const direction = readDirection( value.selectionDirection );
-
-			if ( direction ) {
-				selection.selectionDirection = direction;
-			}
-
-			return selection;
-		}
-
-		default:
-			return null;
-	}
+	return { syncId, field, offset };
 }
 
 /**
@@ -936,22 +593,26 @@ export function readCaretState( value: unknown ): CaretState | null {
 		return null;
 	}
 
-	const selection = readSelection( value.selection );
+	const seq = readCount( value.seq );
+	const author = readName( value.author );
+	const start = readEnd( value.start );
 
-	if ( ! selection ) {
+	if ( null === seq || null === author || ! start ) {
 		return null;
 	}
 
-	return { selection };
-}
+	const caret: CaretState = { seq, author, start };
 
-/**
- * Reads one text position the overlay asks about. The overlay takes a
- * range apart and asks about each end alone.
- *
- * @param value Any value.
- * @return The position, or null when it is malformed.
- */
-export function readCaretPosition( value: unknown ): CaretPosition | null {
-	return readPosition( value );
+	if ( undefined !== value.end ) {
+		const end = readEnd( value.end );
+
+		if ( ! end ) {
+			return null;
+		}
+
+		caret.end = end;
+		caret.direction = 'b' === value.direction ? 'b' : 'f';
+	}
+
+	return caret;
 }

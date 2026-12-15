@@ -92,16 +92,9 @@ class FakeWebSocket {
  * @param offset How many letters are in front of the caret.
  */
 const caretAt = ( offset: number ) => ( {
-	selection: {
-		type: 'cursor',
-		cursorPosition: {
-			syncId: 'p1',
-			attributeKey: 'content',
-			offset,
-			seq: 4,
-			author: 'u1c101',
-		},
-	},
+	seq: 4,
+	author: 'u1c101',
+	start: { syncId: 'p1', field: 'content', offset },
 } );
 
 /** A stand-in session with a caret a test can move. */

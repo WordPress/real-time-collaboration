@@ -141,7 +141,7 @@ test.describe( 'Collaboration - live carets on polling @engine-intent-log', () =
 		// No request to the server carried a caret.
 		for ( const body of [ ...sentByA, ...sentByB ] ) {
 			expect( body ).not.toContain( 'editorState' );
-			expect( body ).not.toContain( 'cursorPosition' );
+			expect( body ).not.toContain( '"start":' );
 		}
 	} );
 } );

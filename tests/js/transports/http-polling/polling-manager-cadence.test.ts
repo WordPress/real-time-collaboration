@@ -746,16 +746,9 @@ describe( 'polling-manager cadence', () => {
 
 	describe( 'carets, which the server never stores', () => {
 		const caret = {
-			selection: {
-				type: 'cursor',
-				cursorPosition: {
-					syncId: 'p1',
-					attributeKey: 'content',
-					offset: 5,
-					seq: 4,
-					author: 'u1c1',
-				},
-			},
+			seq: 4,
+			author: 'u1c1',
+			start: { syncId: 'p1', field: 'content', offset: 5 },
 		};
 
 		/** What this tab would send over the channel right now. */

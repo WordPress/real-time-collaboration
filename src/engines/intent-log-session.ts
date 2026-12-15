@@ -17,6 +17,7 @@ import type { PresenceObject } from '../editor/gutenberg-contract';
 import {
 	advanceCaret,
 	areCaretsEqual,
+	overlaySelection,
 	readCaretState,
 	type CaretState,
 	type SeqRow,
@@ -495,7 +496,9 @@ export function createIntentLogSession(
 			const caret = carets.get( Number( id ) );
 
 			if ( caret ) {
-				fields[ CARET_FIELD ] = caret;
+				fields[ CARET_FIELD ] = {
+					selection: overlaySelection( caret ),
+				};
 			}
 
 			shown[ id ] = fields;
@@ -540,7 +543,7 @@ export function createIntentLogSession(
 
 		const caret = readCaretState( value );
 
-		if ( ! caret || 'none' === caret.selection.type ) {
+		if ( ! caret ) {
 			return carets.delete( id );
 		}
 
@@ -846,20 +849,11 @@ export function createIntentLogSession(
 		},
 
 		setCaret: ( state ) => {
-			let caret = state;
-
-			// "Nothing selected" and "no caret" are the same to the other
-			// tabs. Kept as one value, a tab that never had a caret sends
-			// no message to say so.
-			if ( 'none' === caret?.selection.type ) {
-				caret = null;
-			}
-
-			if ( ! sharesCarets || areCaretsEqual( caret, ownCaret ) ) {
+			if ( ! sharesCarets || areCaretsEqual( state, ownCaret ) ) {
 				return;
 			}
 
-			ownCaret = caret;
+			ownCaret = state;
 			caretListener?.();
 		},
 		getPredictedHeld: () => replica.getPredictedHeld(),

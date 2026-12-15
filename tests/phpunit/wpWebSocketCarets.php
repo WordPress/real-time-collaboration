@@ -210,15 +210,12 @@ class Tests_Collaboration_WpWebSocketCarets extends WP_UnitTestCase {
 	 */
 	private function caret_at( int $offset ): array {
 		return array(
-			'selection' => array(
-				'type'           => 'cursor',
-				'cursorPosition' => array(
-					'syncId'       => 'b7',
-					'attributeKey' => 'content',
-					'offset'       => $offset,
-					'seq'          => 340,
-					'author'       => 'tab-a1',
-				),
+			'seq'    => 340,
+			'author' => 'tab-a1',
+			'start'  => array(
+				'syncId' => 'b7',
+				'field'  => 'content',
+				'offset' => $offset,
 			),
 		);
 	}
@@ -382,7 +379,7 @@ class Tests_Collaboration_WpWebSocketCarets extends WP_UnitTestCase {
 
 		$big = $this->caret_at( 5 );
 
-		$big['selection']['cursorPosition']['syncId'] = str_repeat( 'x', WP_WebSocket_Sync_Server::MAX_CARET_SIZE );
+		$big['start']['syncId'] = str_repeat( 'x', WP_WebSocket_Sync_Server::MAX_CARET_SIZE );
 
 		$this->send( $server, 1, $this->caret( 11, $big ) );
 		$this->send(

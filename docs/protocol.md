@@ -91,9 +91,8 @@ Over the socket, a tab sends:
 
 ```json
 { "type": "caret", "room": "postType/post:123", "client_id": 12345,
-  "state": { "selection": { "type": "cursor",
-    "cursorPosition": { "syncId": "b7", "attributeKey": "content",
-                        "offset": 5, "seq": 340, "author": "u1c12345" } } } }
+  "state": { "seq": 340, "author": "u1c12345",
+             "start": { "syncId": "b7", "field": "content", "offset": 5 } } }
 ```
 
 The daemon sends the same message to the room's other sockets. It
@@ -111,31 +110,38 @@ Over polling, the same `state` travels on the advisory channel as the
 `editorState` field of the tab's presence. It is never part of the
 `awareness` a tab sends to the server.
 
-A position:
+The `state`:
+
+| Field | Meaning |
+| --- | --- |
+| `seq` | The room position the offsets were measured at. The receiver moves them through the edits it holds after it. |
+| `author` | The sender's tab id (`authorTabId`). The caret follows that tab's own edits: it ends up behind text the tab typed at it, and in the new block after the tab pressed Enter. It stays in front of text another tab puts in at the same place. |
+| `start` | The caret, or the first end of a range. |
+| `end` | The last end of a range. Left out when there is no range. |
+| `direction` | Only with `end`: `"f"` when the caret is at the last end of the range, `"b"` when it is at the first. |
+
+Each end is a place in a text, or a whole block such as an image:
 
 | Field | Meaning |
 | --- | --- |
 | `syncId` | The block. |
-| `attributeKey` | The block's text field, for example `content`. |
-| `offset` | How many UTF-16 units are in front of the caret, in the text the server has confirmed. The sender's own unanswered edits are not counted. |
-| `seq` | The room position the offset was measured at. The receiver moves the offset through the edits it holds after it. |
-| `author` | The sender's tab id (`authorTabId`). The caret follows that tab's own edits: it ends up behind text the tab typed at it, and in the new block after the tab pressed Enter. It stays in front of text another tab puts in at the same place. |
-| `rangeStart` | `true` on the first end of a range. Text another tab puts in exactly there moves that end along, so the range does not grow around text its owner never selected. |
+| `field` | The block's text field, for example `content`. Left out for a whole block. |
+| `offset` | How many UTF-16 units are in front of the place, in the text the server has confirmed. The sender's own unanswered edits are not counted. Left out for a whole block. |
 
-`selection.type` is one of five, with Gutenberg's own names for the
-members:
+A range from one paragraph into the next:
 
-| `type` | Members |
-| --- | --- |
-| `none` | Nothing is selected. Sent as `"state": null`. |
-| `cursor` | `cursorPosition`: one position. |
-| `selection-in-one-block` | `cursorStartPosition` and `cursorEndPosition`, two positions in one block, and `selectionDirection`. |
-| `selection-in-multiple-blocks` | `startEndpoint` and `endEndpoint`, each a `cursor` or a `whole-block`, and `selectionDirection`. |
-| `whole-block` | `blockPosition`: `{ "syncId": "b7" }`. A block selected as a whole, such as an image. |
+```json
+{ "seq": 340, "author": "u1c12345", "direction": "f",
+  "start": { "syncId": "b7", "field": "content", "offset": 5 },
+  "end": { "syncId": "b8", "field": "content", "offset": 2 } }
+```
 
-`selectionDirection` is `"f"` when the caret is at the last end of the
-range and `"b"` when it is at the first. A tab ignores a caret it cannot
-read (`readCaretState` in `src/engines/intent-log-carets.ts`).
+A range does not grow around text another tab puts in exactly at one of
+its ends. A tab with nothing selected sends `"state": null`. A tab
+ignores a caret it cannot read (`readCaretState` in
+`src/engines/intent-log-carets.ts`). Each tab turns the message into the
+shape Gutenberg's overlay reads only when it draws it
+(`overlaySelection` in the same file).
 
 ## Row types
 

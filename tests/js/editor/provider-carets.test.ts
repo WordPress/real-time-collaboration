@@ -594,16 +594,9 @@ describe( 'live carets: where another person’s caret is drawn', () => {
 
 		// A caret from a tab that is ahead of this one.
 		bob.session.receiveCaret( alice.session.clientId, {
-			selection: {
-				type: 'cursor',
-				cursorPosition: {
-					syncId: 'p2',
-					attributeKey: 'content',
-					offset: 40,
-					seq: 999,
-					author: alice.session.authorTabId,
-				},
-			},
+			seq: 999,
+			author: alice.session.authorTabId,
+			start: { syncId: 'p2', field: 'content', offset: 40 },
 		} );
 
 		expect( bob.locate( alice ) ).toEqual( {
@@ -613,7 +606,7 @@ describe( 'live carets: where another person’s caret is drawn', () => {
 		} );
 	} );
 
-	it( 'never throws for a selection it cannot read', async () => {
+	it( 'draws nothing for a selection it cannot place', async () => {
 		const { bob } = await openAliceAndBob();
 		const resolve = bob.presence.convertSelectionStateToAbsolute;
 
@@ -621,7 +614,6 @@ describe( 'live carets: where another person’s caret is drawn', () => {
 			{},
 			{ type: 'cursor' },
 			{ type: 'cursor', cursorPosition: 'here' },
-			{ type: 'cursor', cursorPosition: { syncId: 'p1' } },
 			{ type: 'whole-block' },
 			{ type: 'whole-block', blockPosition: { syncId: 'gone' } },
 		] ) {
@@ -743,7 +735,7 @@ describe( 'live carets: the five kinds of selection', () => {
 			selectionEnd: { clientId: 'a-2' },
 		} );
 
-		expect( bob.caretOf( alice )?.selection ).toEqual( {
+		expect( bob.caretOf( alice )?.selection ).toMatchObject( {
 			type: 'whole-block',
 			blockPosition: { syncId: 'p2' },
 		} );
