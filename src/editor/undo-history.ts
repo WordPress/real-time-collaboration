@@ -308,6 +308,15 @@ export function createUndoHistory(): UndoHistory {
 			} )
 			.sort( ( a, b ) => a.seq - b.seq );
 
+		// The rows of the step being reversed. When a peer's edit lands
+		// mid-step the step is split and reversed edit by edit, so a sibling
+		// edit of the same step can sit in an inverse's range. authorAt must
+		// rebase the inverse over such a sibling (it has not been undone yet),
+		// not pass over it as an already-undone own row (#209).
+		const stepIntentIds = new Set(
+			accepted.map( ( member ) => member.entry.intentId )
+		);
+
 		// A run of adjacent text edits on one field — a burst of keystrokes
 		// coalesced into one step — is reversed as a whole, so the restored
 		// text keeps its original order whatever the gesture that removed it
@@ -399,6 +408,7 @@ export function createUndoHistory(): UndoHistory {
 					envelopes.push(
 						...session.authorAt( [ inverse ], {
 							seq: members[ members.length - 1 ].seq + 1,
+							reverseOf: stepIntentIds,
 						} )
 					);
 				}
@@ -440,6 +450,7 @@ export function createUndoHistory(): UndoHistory {
 				...session.authorAt( inverses, {
 					txnId,
 					seq: seq + 1,
+					reverseOf: stepIntentIds,
 				} )
 			);
 		}

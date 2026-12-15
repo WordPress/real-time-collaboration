@@ -456,6 +456,65 @@ describe( 'undo: the reverse edits', () => {
 		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
 	} );
 
+	it( 'a second undo after undoing a forward-Delete burst takes back the whole typed run', () => {
+		// The person types a run, forward-Deletes part of it as a burst,
+		// then undoes twice. The first undo brings the deleted text back;
+		// the second must take back the WHOLE typed run and restore what was
+		// there before it — never strand the text that sat ahead of the
+		// deleted spot (issue #207). Redo is the exact inverse.
+		const { link, undo, edit, editMore, serverText } = harness();
+		const base = 'Hello world'.length; // 11
+		const op = ( offset: number, del: number, ins: string ) => ( {
+			type: 'edit_text',
+			payload: {
+				syncId: 'p1',
+				field: 'content',
+				ops: changeOps( offset, del, ins ),
+			},
+		} );
+
+		// Type " 12345" at the end of the paragraph, one key per batch, all
+		// in one undo step.
+		const typed = ' 12345';
+		edit( [ op( base, 0, typed[ 0 ] ) ] );
+		link.settle();
+		for ( let i = 1; i < typed.length; i++ ) {
+			editMore( [ op( base + i, 0, typed[ i ] ) ] );
+			link.settle();
+		}
+		expect( serverText( 'p1' ) ).toBe( 'Hello world 12345' );
+
+		// Caret before the first digit (offset 12); forward-Delete the five
+		// digits in a burst, all in one undo step.
+		edit( [ op( base + 1, 1, '' ) ] );
+		link.settle();
+		for ( let i = 0; i < 4; i++ ) {
+			editMore( [ op( base + 1, 1, '' ) ] );
+			link.settle();
+		}
+		expect( serverText( 'p1' ) ).toBe( 'Hello world ' );
+
+		// First undo: the digits come back, in order.
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world 12345' );
+
+		// Second undo: the whole typed run is taken back, leaving the text
+		// that was there before it — not the leading text stripped away.
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
+
+		// Redo retraces the two undos exactly.
+		undo.redo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world 12345' );
+
+		undo.redo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world ' );
+	} );
+
 	it( 'a settled text edit undoes and redoes, converging on the server', () => {
 		const { link, undo, edit, serverText } = harness();
 
@@ -615,6 +674,64 @@ describe( 'undo: the reverse edits', () => {
 		alice.link.settle();
 		// Alice's words came out; Bob's survived the rebase.
 		expect( alice.serverText( 'p1' ) ).toBe( 'BOB Hello world' );
+	} );
+
+	it( 'undo of a step a peer row split reverses both own edits, not just the later one (#209)', () => {
+		// One Alice step holds two edits, with a Bob row between them, so the
+		// step is reversed edit by edit rather than as a run. The inverse of
+		// the earlier edit must rebase over Alice's own later edit of the same
+		// step (not yet undone), or it strands the earlier one.
+		const alice = harness( 1, 11 );
+		const bobSession = createIntentLogSession( {
+			userId: 2,
+			clientId: 22,
+		} );
+		const bobLink = connect( alice.wire, bobSession );
+		bobLink.poll();
+
+		// Alice inserts "X" before "world" (offset 6): starts the step.
+		alice.edit( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 6, 0, 'X' ),
+				},
+			},
+		] );
+		alice.link.settle();
+		expect( alice.serverText( 'p1' ) ).toBe( 'Hello Xworld' );
+
+		// Bob appends "!" at the end — this row lands between Alice's edits.
+		bobLink.poll();
+		bobSession.author( 'edit_text', {
+			syncId: 'p1',
+			field: 'content',
+			ops: [ { retain: 12 }, { insert: '!' } ],
+		} );
+		bobLink.poll();
+		alice.link.settle();
+		expect( alice.serverText( 'p1' ) ).toBe( 'Hello Xworld!' );
+
+		// Alice inserts "Z" at the start, joining the same undo step.
+		alice.editMore( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 0, 0, 'Z' ),
+				},
+			},
+		] );
+		alice.link.settle();
+		expect( alice.serverText( 'p1' ) ).toBe( 'ZHello Xworld!' );
+
+		// One undo: both of Alice's letters come out, Bob's "!" survives.
+		alice.undo.undo();
+		alice.link.settle();
+		expect( alice.serverText( 'p1' ) ).toBe( 'Hello world!' );
 	} );
 
 	describe( 'after someone else typed earlier in the same paragraph', () => {
