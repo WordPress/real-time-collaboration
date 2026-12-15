@@ -72,6 +72,8 @@ export interface CaretPresenceObject extends PostEditorPresenceObject {
 		selection: object,
 		blocks: PresenceBlock[]
 	) => ResolvedCaret;
+	on: ( name: 'change', listener: () => void ) => void;
+	off: ( name: 'change', listener: () => void ) => void;
 }
 
 /**
@@ -81,7 +83,7 @@ export interface CaretPresenceObject extends PostEditorPresenceObject {
  * no carets.
  *
  * @param awareness The presence object, if any.
- * @return Whether it has the three members live carets use.
+ * @return Whether it has the members live carets use.
  */
 export function canShowCarets(
 	awareness: PostEditorPresenceObject | undefined
@@ -90,6 +92,8 @@ export function canShowCarets(
 		!! awareness &&
 		'function' === typeof awareness.setLocalStateField &&
 		'function' === typeof awareness.convertSelectionStateToAbsolute &&
+		'function' === typeof awareness.on &&
+		'function' === typeof awareness.off &&
 		!! awareness.equalityFieldChecks &&
 		'editorState' in awareness.equalityFieldChecks
 	);
@@ -142,7 +146,7 @@ export interface RecordCarets {
 	/** Rows were stored. The caret is measured again in the new document. */
 	rowsStored: () => void;
 
-	/** Stops the timers. */
+	/** Stops the timer and the listener. */
 	stop: () => void;
 }
 
@@ -286,6 +290,8 @@ export function createRecordCarets(
 	let shownCount = 0;
 	let redraw = false;
 	let stopped = false;
+	/** Whether the tab's own state holds the caret as it is now. */
+	let ownStateIsCurrent = false;
 
 	/**
 	 * The editor id of a document block. The id table knows it, unless
@@ -471,6 +477,8 @@ export function createRecordCarets(
 		return sent;
 	};
 
+	const isAlone = (): boolean => awareness.getStates().size < 2;
+
 	/** Works the caret out, hands it to the session, and keeps a copy. */
 	const publish = (): void => {
 		timer = null;
@@ -489,6 +497,16 @@ export function createRecordCarets(
 		const screen = readScreen();
 
 		session.setCaret( screen && toConfirmed( screen ) );
+
+		// Every change of the tab's own state makes Gutenberg draw the
+		// whole editor frame again, which costs more than the key press
+		// itself in a long post. Alone, there is no caret to draw.
+		if ( isAlone() ) {
+			ownStateIsCurrent = false;
+			return;
+		}
+
+		ownStateIsCurrent = true;
 
 		if ( redraw ) {
 			redraw = false;
@@ -523,6 +541,15 @@ export function createRecordCarets(
 		JSON.stringify( a ?? null ) === JSON.stringify( b ?? null );
 	awareness.convertSelectionStateToAbsolute = resolve;
 
+	/** Someone joined: the tab's own state is needed from now on. */
+	const presenceChanged = (): void => {
+		if ( ! ownStateIsCurrent && ! isAlone() ) {
+			schedule();
+		}
+	};
+
+	awareness.on( 'change', presenceChanged );
+
 	return {
 		selectionChanged: ( next, textChanged ) => {
 			// The direction of a range is read across every change that
@@ -547,6 +574,7 @@ export function createRecordCarets(
 
 		stop: () => {
 			stopped = true;
+			awareness.off( 'change', presenceChanged );
 
 			if ( timer ) {
 				clearTimeout( timer );

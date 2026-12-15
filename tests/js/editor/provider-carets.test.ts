@@ -90,6 +90,7 @@ function makePresence( clientID: number ): FakePresence {
 	const states = new Map< number, Record< string, unknown > >( [
 		[ clientID, { collaboratorInfo: { id: 7, name: 'Editor' } } ],
 	] );
+	const listeners = new Set< () => void >();
 	const presence: FakePresence = {
 		clientID,
 		localChanges: 0,
@@ -107,8 +108,15 @@ function makePresence( clientID: number ): FakePresence {
 
 			states.set( clientID, { ...current, [ field ]: value } );
 			presence.localChanges += 1;
+			listeners.forEach( ( listener ) => listener() );
 		},
-		emit: jest.fn(),
+		emit: () => listeners.forEach( ( listener ) => listener() ),
+		on: ( _name, listener ) => {
+			listeners.add( listener );
+		},
+		off: ( _name, listener ) => {
+			listeners.delete( listener );
+		},
 		destroy: () => {},
 	};
 
@@ -222,6 +230,8 @@ interface Tab {
 	presence: FakePresence;
 	/** The caret messages the tab sent, oldest first. */
 	sent: Array< object | null >;
+	/** The selections the provider wrote to the editor, oldest first. */
+	writtenSelections: unknown[];
 	blocks: () => EditorBlock[];
 	/** Sends a batch as core-data would, then lets the caret settle. */
 	edit: (
@@ -291,10 +301,15 @@ async function openTab(
 	options: IntentLogProviderOptions = {}
 ): Promise< Tab > {
 	let editorBlocks = blocks;
+	const writtenSelections: unknown[] = [];
 	const handlers: EntitySyncRecordHandlers = {
 		editRecord: ( edits: EntitySyncRecord ) => {
 			if ( Array.isArray( edits.blocks ) ) {
 				editorBlocks = edits.blocks;
+			}
+
+			if ( edits.selection ) {
+				writtenSelections.push( edits.selection );
 			}
 		},
 		getEditedRecord: async () => ( {} ),
@@ -339,6 +354,7 @@ async function openTab(
 		link,
 		presence,
 		sent: [],
+		writtenSelections,
 		blocks: () => editorBlocks,
 		edit,
 		select: ( selection ) => edit( [], selection, { undoIgnore: true } ),
@@ -746,15 +762,50 @@ describe( 'live carets: the five kinds of selection', () => {
 		} );
 	} );
 
-	it( 'takes the caret away when nothing is selected', async () => {
-		const { alice, bob } = await openAliceAndBob();
+	it( 'takes the caret away when the person leaves the blocks, and does not bring them back', async () => {
+		// The editor sends no batch for this (see editor-state.test.tsx).
+		let leaveBlocks = () => {};
+		const alice = await openTab(
+			[
+				paragraph( 'a-1', 'Hello world', 'p1' ),
+				paragraph( 'a-2', 'Two', 'p2' ),
+			],
+			{
+				watchDeselect: ( listener ) => {
+					leaveBlocks = listener;
+				},
+			}
+		);
+		const bob = await openTab( [
+			paragraph( 'b-1', 'Hello world', 'p1' ),
+			paragraph( 'b-2', 'Two', 'p2' ),
+		] );
 
+		connectTabs();
 		alice.select( caretAt( 'a-1', 5 ) );
 		expect( bob.caretOf( alice ) ).toBeDefined();
 
-		alice.select( {} );
+		// Alice clicks the title.
+		leaveBlocks();
+		jest.runOnlyPendingTimers();
 
+		expect( alice.sent.at( -1 ) ).toBeNull();
 		expect( bob.caretOf( alice ) ).toBeUndefined();
+
+		// Bob types in front of where her caret was. Her editor still has
+		// the old selection, and would put it back with the new blocks and
+		// take her out of the title. So the blocks come with an empty one.
+		bob.select( caretAt( 'b-1', 0 ) );
+		bob.type( 'b-1', 'Hello world', 'Oh, Hello world', 4 );
+		bob.sync();
+		alice.sync();
+
+		expect( alice.blocks()[ 0 ].attributes.content ).toBe(
+			'Oh, Hello world'
+		);
+		expect( alice.writtenSelections ).toEqual( [
+			{ selectionStart: {}, selectionEnd: {} },
+		] );
 	} );
 
 	it( 'sends the last position of a click, not the first one without an offset', async () => {
@@ -818,6 +869,155 @@ describe( 'live carets: what replaces storage', () => {
 		alice.type( 'a-1', 'Hello world', 'Helloworld', 5 );
 
 		expect( alice.presence.localChanges ).toBeGreaterThan( before );
+	} );
+
+	it( 'leaves the tab’s own state alone while the person is alone, and catches up when someone joins', async () => {
+		// Every change of that state makes Gutenberg draw the whole
+		// editor frame again.
+		const alice = await openTab( [
+			paragraph( 'a-1', 'Hello world', 'p1' ),
+			paragraph( 'a-2', 'Two', 'p2' ),
+		] );
+
+		alice.select( caretAt( 'a-1', 0 ) );
+		alice.type( 'a-1', 'Hello world', 'aHello world', 1 );
+		alice.sync();
+		alice.type( 'a-1', 'aHello world', 'abHello world', 2 );
+		alice.sync();
+
+		expect( alice.presence.localChanges ).toBe( 0 );
+
+		const bob = await openTab( [
+			paragraph( 'b-1', 'abHello world', 'p1' ),
+			paragraph( 'b-2', 'Two', 'p2' ),
+		] );
+
+		connectTabs();
+		jest.runOnlyPendingTimers();
+
+		expect( alice.presence.localChanges ).toBe( 1 );
+		expect( alice.locate( alice ).richTextOffset ).toBe( 2 );
+
+		bob.session.receiveCaret(
+			alice.session.clientId,
+			alice.session.getCaretToSend()
+		);
+		expect( bob.locate( alice ).richTextOffset ).toBe( 2 );
+	} );
+
+	it( 'changes the tab’s own state once for a key press, and not again for the answer', async () => {
+		const { alice, bob } = await openAliceAndBob();
+
+		bob.select( caretAt( 'b-2', 1 ) );
+		alice.select( caretAt( 'a-1', 0 ) );
+
+		const before = alice.presence.localChanges;
+		const bobsState = alice.caretOf( bob );
+
+		alice.type( 'a-1', 'Hello world', 'aHello world', 1 );
+		expect( alice.presence.localChanges ).toBe( before + 1 );
+
+		alice.sync();
+		expect( alice.presence.localChanges ).toBe( before + 1 );
+		// Bob's caret is in another paragraph and did not move.
+		expect( alice.caretOf( bob ) ).toBe( bobsState );
+	} );
+
+	it( 'measures the caret again when the answer arrives', async () => {
+		const { alice, bob } = await openAliceAndBob();
+
+		alice.select( caretAt( 'a-1', 0 ) );
+		alice.type( 'a-1', 'Hello world', 'abcHello world', 3 );
+		// Left arrow, into text only her tab has.
+		alice.select( caretAt( 'a-1', 2 ) );
+		alice.sync();
+		bob.sync();
+
+		expect( bob.locate( alice ).richTextOffset ).toBe( 2 );
+	} );
+
+	it.each( [
+		[ 'a caret', caretAt( 'a-1', 5 ), 5 ],
+		[
+			'a selected block',
+			{
+				selectionStart: { clientId: 'a-1' },
+				selectionEnd: { clientId: 'a-1' },
+			},
+			null,
+		],
+	] )(
+		'keeps %s when only this tab reads the room again',
+		async ( _name, selection, offset ) => {
+			const { alice, bob } = await openAliceAndBob();
+
+			alice.select( selection );
+
+			// Bob's tab missed a row. Alice's tab never hears of it.
+			bob.session.onRoomRestart();
+			bob.session.receiveUpdates( wire.rowsAfter( 0 ) );
+			jest.runOnlyPendingTimers();
+
+			expect( bob.locate( alice ) ).toMatchObject( {
+				localClientId: 'b-1',
+				richTextOffset: offset,
+			} );
+		}
+	);
+
+	it( 'takes the same message again after the server started the room over', async () => {
+		const { alice, bob } = await openAliceAndBob();
+
+		alice.select( caretAt( 'a-1', 5 ) );
+
+		const message = alice.session.getCaretToSend();
+
+		// Alice's caret moves with Bob's text, on Bob's side to 9.
+		bob.select( caretAt( 'b-1', 0 ) );
+		bob.type( 'b-1', 'Hello world', 'Oh, Hello world', 4 );
+		bob.sync();
+		expect( bob.locate( alice ).richTextOffset ).toBe( 9 );
+
+		// The new room has the text without it. Her message reads exactly
+		// as the first one did.
+		wire = createWireServer( [
+			roomParagraph( 'p1', 'Hello world' ),
+			roomParagraph( 'p2', 'Two' ),
+		] );
+		bob.session.onRoomRestart();
+		bob.session.receiveUpdates( wire.rowsAfter( 0 ) );
+		bob.session.receiveCaret( alice.session.clientId, message );
+		jest.runOnlyPendingTimers();
+
+		// Her caret is at 5 in the new room. Bob's tab sends his text
+		// again and still shows it, so on his screen she is behind it.
+		expect( bob.caretOf( alice )?.selection ).toMatchObject( {
+			cursorPosition: { offset: 5 },
+		} );
+		expect( bob.locate( alice ).richTextOffset ).toBe( 9 );
+	} );
+
+	it( 'keeps working when a peer sends a presence entry that is no object', async () => {
+		const { alice, bob } = await openAliceAndBob();
+
+		alice.select( caretAt( 'a-1', 5 ) );
+
+		const list = {
+			[ alice.session.clientId ]: { collaboratorInfo: { id: 7 } },
+			[ bob.session.clientId ]: { collaboratorInfo: { id: 7 } },
+		};
+
+		for ( const broken of [ 7, 'x', true ] ) {
+			expect( () =>
+				bob.session.applyRemoteAwareness( {
+					...list,
+					// What arrives is not what the type promises.
+					999: broken as never,
+				} )
+			).not.toThrow();
+		}
+
+		expect( bob.locate( alice ).richTextOffset ).toBe( 5 );
 	} );
 
 	it( 'gives a person who joins later the caret as it is now', async () => {

@@ -45,6 +45,7 @@
     // The conflict review UI's component tests render the (untyped, moved
     // as is) prototype components with Testing Library, which Jest resolves
     // from the subtree; they are not part of the typed program either.
-    "tests/js/review/**/*"
+    "tests/js/review/**/*",
+    "tests/js/**/*.test.jsx"
   ]
 }

@@ -12,8 +12,8 @@ import type { EditorBlock } from './gutenberg-contract';
 /*
  * What the provider reads from the editor page besides the edit batches
  * core-data hands it: one block by its clientId, whether the person is
- * typing in a block, and whether text is being composed with an input
- * method.
+ * typing in a block, whether text is being composed with an input method,
+ * and whether the person left the blocks.
  *
  * None of this reads the post's content to find an edit. Edits come from
  * the batches only.
@@ -65,6 +65,43 @@ export function readEditorBlock( clientId: string ): EditorBlock | undefined {
  */
 export function isTypingIn( clientId: string ): boolean {
 	return typingQuietIn( clientId, Date.now() ) > 0;
+}
+
+/**
+ * Watches for the moment nothing in the blocks is selected any more: the
+ * person clicked the title or the empty canvas, or opened the code editor.
+ *
+ * The block editor reports every other selection change to core-data, and
+ * the provider gets it as a batch. It does not report this one.
+ *
+ * An edit can clear the selection for a moment before it sets the next
+ * one, so the store is read again in a later task.
+ *
+ * @param listener Called each time the person left the blocks.
+ */
+export function watchDeselect( listener: () => void ): void {
+	const hasSelection = (): boolean =>
+		!! select( 'core/block-editor' )?.getSelectionStart?.()?.clientId;
+	let hadSelection = hasSelection();
+	let waiting = false;
+
+	const check = () => {
+		waiting = false;
+
+		if ( hadSelection && ! hasSelection() ) {
+			hadSelection = false;
+			listener();
+		}
+	};
+
+	subscribe( () => {
+		if ( hasSelection() ) {
+			hadSelection = true;
+		} else if ( hadSelection && ! waiting ) {
+			waiting = true;
+			setTimeout( check, 0 );
+		}
+	}, 'core/block-editor' );
 }
 
 let composing = false;

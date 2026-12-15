@@ -151,6 +151,12 @@ export interface IntentLogProviderOptions {
 	 */
 	readEditorBlock?: ( clientId: string ) => EditorBlock | undefined;
 
+	/**
+	 * Watches for the moment the person leaves the blocks, for example for
+	 * the title. No batch reports it.
+	 */
+	watchDeselect?: ( listener: () => void ) => void;
+
 	/** Looks up the taxonomies of a post type. Tests pass a stand-in. */
 	fetchTaxonomies?: ( postType: string ) => Promise< string[] >;
 
@@ -167,6 +173,12 @@ export interface IntentLogProviderOptions {
 	 */
 	liveCarets?: boolean;
 }
+
+/** The selection of a person who left the blocks. */
+const NOTHING_SELECTED: EditorSelection = {
+	selectionStart: {},
+	selectionEnd: {},
+};
 
 /** The document the editor shows, and where it sits in the room's history. */
 interface ShownDocument {
@@ -696,6 +708,11 @@ export function createIntentLogProvider(
 				if ( moved && moved !== state.selection ) {
 					edits.selection = moved;
 					state.selection = moved;
+				} else if ( NOTHING_SELECTED === state.selection ) {
+					// The editor keeps the last selection of the post and
+					// puts it back when the blocks change. That would take
+					// the person out of the title they are typing in.
+					edits.selection = NOTHING_SELECTED;
 				}
 			}
 		}
@@ -959,6 +976,7 @@ export function createIntentLogProvider(
 
 		// Core-data reports a caret move without an edit as a batch with
 		// no operations, so every move of the person's caret passes here.
+		// Only a cleared selection does not (see `watchDeselect`).
 		state.carets?.selectionChanged(
 			state.selection,
 			batch.operations.length > 0
@@ -1142,6 +1160,17 @@ export function createIntentLogProvider(
 
 			check();
 		} );
+
+	// The person left the blocks. Their old selection is over: nobody is
+	// shown a caret there, and the next push does not bring it back.
+	options.watchDeselect?.( () => {
+		for ( const state of records.values() ) {
+			if ( state.selection ) {
+				state.selection = NOTHING_SELECTED;
+				state.carets?.selectionChanged( NOTHING_SELECTED, false );
+			}
+		}
+	} );
 
 	return {
 		conflicts: conflicts.source,

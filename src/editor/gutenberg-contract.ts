@@ -113,8 +113,8 @@ export interface PostEditorPresenceObject extends PresenceObject {
 	 * Live carets. Gutenberg's overlay draws every person's caret from the
 	 * `editorState` field of their presence state. It asks this object
 	 * where a selection is, and never reads a Yjs document itself. The
-	 * plugin uses the three members below to show carets without one.
-	 * All three are checked for first (`canShowCarets`), so a Gutenberg
+	 * plugin uses the four members below to show carets without one.
+	 * All four are checked for first (`canShowCarets`), so a Gutenberg
 	 * without them shows no carets and does not break.
 	 * Used in: src/editor/carets.ts.
 	 *
@@ -125,7 +125,14 @@ export interface PostEditorPresenceObject extends PresenceObject {
 	 *    compares Yjs positions.
 	 * 3. `convertSelectionStateToAbsolute` is replaced. Gutenberg's turns
 	 *    a Yjs position into a block and an offset.
+	 * 4. `on( 'change', ... )` tells when someone joins.
 	 */
+
+	/** The other half of `emit`: listens for a change of any state. */
+	on?: ( name: 'change', listener: () => void ) => void;
+
+	/** Stops listening. */
+	off?: ( name: 'change', listener: () => void ) => void;
 
 	/**
 	 * Says where a selection is in this editor. The overlay takes a range
