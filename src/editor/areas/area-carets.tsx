@@ -34,8 +34,8 @@ import {
 } from '../../awareness/ui/canvas-styles';
 import { Badge } from '../../awareness/ui/presence-badges';
 import type { AreaCaret } from '../../engines/intent-log-carets';
+import { hasEditableText, rangeOfText } from '../text-offset';
 import { findAreaElement } from './registry';
-import { hasEditableText, rangeOfText } from './text-offset';
 
 /** A person in an area. */
 interface AreaPeer {

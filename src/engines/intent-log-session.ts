@@ -18,7 +18,6 @@ import type { PresenceObject } from '../editor/gutenberg-contract';
 import {
 	advanceCaret,
 	areCaretsEqual,
-	isAreaCaret,
 	presenceCaret,
 	readCaretState,
 	type SeqRow,
@@ -520,22 +519,6 @@ export function createIntentLogSession(
 	};
 
 	/**
-	 * Moves a caret through stored rows. No row says where the text of an
-	 * area outside the blocks changed, so a caret there stays as it is.
-	 *
-	 * @param caret The caret.
-	 * @param rows  The rows, in order.
-	 * @return The caret after them. The same object when it did not move.
-	 */
-	const moveThrough = ( caret: SharedCaret, rows: SeqRow[] ): SharedCaret => {
-		if ( isAreaCaret( caret ) ) {
-			return caret;
-		}
-
-		return advanceCaret( caret, rows );
-	};
-
-	/**
 	 * Keeps one tab's caret, moved through the rows this tab holds after
 	 * the caret's own position.
 	 *
@@ -568,7 +551,7 @@ export function createIntentLogSession(
 		// as it is.
 		const rows = session.getLogSince( session.getRetainedFloor() );
 
-		carets.set( id, moveThrough( caret, rows ) );
+		carets.set( id, advanceCaret( caret, rows ) );
 
 		return true;
 	};
@@ -595,7 +578,7 @@ export function createIntentLogSession(
 		let changed = false;
 
 		for ( const [ id, caret ] of carets ) {
-			const moved = moveThrough( caret, stored );
+			const moved = advanceCaret( caret, stored );
 
 			if ( moved !== caret ) {
 				carets.set( id, moved );
@@ -606,7 +589,7 @@ export function createIntentLogSession(
 		if ( ownCaret ) {
 			// What the other tabs work out for this tab's caret. The
 			// editor code sets it again when it knows better.
-			ownCaret = moveThrough( ownCaret, stored );
+			ownCaret = advanceCaret( ownCaret, stored );
 		}
 
 		if ( changed ) {

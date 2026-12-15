@@ -1,7 +1,13 @@
+/**
+ * WordPress dependencies
+ */
+import { create } from '@wordpress/rich-text';
+
 /*
  * Offsets in the text of an editable element: from the browser's own
- * selection to a count of letters, and back. The count is the same in two
- * tabs that show the same text, whatever elements the text is split into.
+ * selection to a count of letters, and back. The count is the editor's
+ * own: a line break is one letter, and two tabs that show the same text
+ * count the same, whatever elements the text is split into.
  */
 
 /** Where the person is in an element's text. */
@@ -14,7 +20,7 @@ export interface TextSelection {
 }
 
 /** An invisible character the rich text field puts into an empty text. */
-const PADDING = /\uFEFF/g;
+const PADDING = '\uFEFF';
 
 const EDITABLE = '[contenteditable]:not([contenteditable="false"])';
 
@@ -28,27 +34,6 @@ const EDITABLE = '[contenteditable]:not([contenteditable="false"])';
  */
 export function hasEditableText( element: HTMLElement ): boolean {
 	return null !== element.closest( EDITABLE );
-}
-
-/**
- * Counts the letters in front of a spot in an element.
- *
- * @param element The element.
- * @param node    The node the spot is in.
- * @param offset  The spot's offset in the node, as the browser counts it.
- * @return The count.
- */
-function countBefore(
-	element: HTMLElement,
-	node: Node,
-	offset: number
-): number {
-	const range = element.ownerDocument.createRange();
-
-	range.selectNodeContents( element );
-	range.setEnd( node, offset );
-
-	return range.toString().replace( PADDING, '' ).length;
 }
 
 /**
@@ -71,26 +56,28 @@ export function readTextSelection(
 		return null;
 	}
 
-	const anchor = countBefore(
+	const range = selection.getRangeAt( 0 );
+	const { start, end } = create( {
 		element,
-		selection.anchorNode,
-		selection.anchorOffset
-	);
-	const focus = countBefore(
-		element,
-		selection.focusNode,
-		selection.focusOffset
-	);
+		range,
+		__unstableIsEditableTree: true,
+	} );
 
-	if ( anchor === focus ) {
-		return { start: focus };
+	if ( undefined === start || undefined === end ) {
+		return null;
 	}
 
-	if ( focus < anchor ) {
-		return { start: focus, end: anchor, direction: 'b' };
+	if ( start === end ) {
+		return { start };
 	}
 
-	return { start: anchor, end: focus, direction: 'f' };
+	// The range runs forward. The caret is at its first end when the
+	// selection started from its last one.
+	const isForward =
+		range.startContainer === selection.anchorNode &&
+		range.startOffset === selection.anchorOffset;
+
+	return { start, end, direction: isForward ? 'f' : 'b' };
 }
 
 /**
@@ -107,18 +94,29 @@ function findSpot(
 ): { node: Node; offset: number } {
 	const walker = element.ownerDocument.createTreeWalker(
 		element,
-		NodeFilter.SHOW_TEXT
+		// eslint-disable-next-line no-bitwise
+		NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT
 	);
 	let spot: { node: Node; offset: number } = { node: element, offset: 0 };
 	let left = offset;
 	let node = walker.nextNode();
 
 	while ( node ) {
+		if ( 'BR' === node.nodeName && left > 0 ) {
+			// The spot behind a line break is in the text that follows it.
+			left -= 1;
+		}
+
+		if ( Node.TEXT_NODE !== node.nodeType ) {
+			node = walker.nextNode();
+			continue;
+		}
+
 		const text = node.textContent ?? '';
 		let index = 0;
 
 		while ( index < text.length && left > 0 ) {
-			if ( '\uFEFF' !== text[ index ] ) {
+			if ( PADDING !== text[ index ] ) {
 				left -= 1;
 			}
 

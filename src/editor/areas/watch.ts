@@ -1,11 +1,10 @@
 /**
  * Internal dependencies
  */
-import { getCanvasDocument } from '../../awareness/ui/canvas-styles';
 import type { AreaCaret } from '../../engines/intent-log-carets';
-import { watchEditorDocuments } from '../editor-state';
+import { getFocusedElement, watchEditorDocuments } from '../editor-state';
+import { hasEditableText, readTextSelection } from '../text-offset';
 import { getCaretAreas } from './registry';
-import { hasEditableText, readTextSelection } from './text-offset';
 
 /*
  * This tab's own place outside the blocks: which area the person is in,
@@ -18,29 +17,6 @@ import { hasEditableText, readTextSelection } from './text-offset';
 
 /** What can move a person into, out of, or within an area. */
 const EVENTS = [ 'focusin', 'focusout', 'selectionchange' ];
-
-/**
- * The element the person is in. In the editor canvas, which is a frame,
- * the page only knows that the frame has focus.
- *
- * It stays the same while another window is in front, so a caret does not
- * go away when its owner looks at something else.
- *
- * @return The element, or null.
- */
-function getFocusedElement(): Element | null {
-	// Both documents are the editor's, and no element of this code's own
-	// could tell which one the person is in.
-	// eslint-disable-next-line @wordpress/no-global-active-element
-	const focused = document.activeElement;
-	const canvas = getCanvasDocument();
-
-	if ( focused && focused === canvas.defaultView?.frameElement ) {
-		return canvas.activeElement;
-	}
-
-	return focused;
-}
 
 /**
  * Whether the person is in an element.

@@ -384,11 +384,21 @@ export function haveEndsMet( start: CaretEnd, end: CaretEnd ): boolean {
  * - The person's own row: the caret follows it. Typing puts the caret
  *   behind the new letter, and Enter puts it at the start of the new block.
  *
+ * No row says where the text of an area outside the blocks changed, so a
+ * caret there stays as it is.
+ *
  * @param caret The caret.
  * @param rows  The rows, in order.
  * @return The caret after the rows. The same object when no row was newer.
  */
-export function advanceCaret( caret: CaretState, rows: SeqRow[] ): CaretState {
+export function advanceCaret(
+	caret: SharedCaret,
+	rows: SeqRow[]
+): SharedCaret {
+	if ( isAreaCaret( caret ) ) {
+		return caret;
+	}
+
 	let moved = caret;
 
 	for ( const { seq, intent } of rows ) {

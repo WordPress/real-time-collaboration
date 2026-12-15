@@ -1,14 +1,10 @@
 /**
- * WordPress dependencies
- */
-import { create } from '@wordpress/rich-text';
-
-/**
  * Internal dependencies
  */
 import { getCanvasDocument } from '../awareness/ui/canvas-styles';
-import { watchEditorDocuments } from './editor-state';
+import { getFocusedElement, watchEditorDocuments } from './editor-state';
 import { RICH_TEXT_FIELD_ATTRIBUTE } from './gutenberg-contract';
+import { readTextSelection } from './text-offset';
 
 /*
  * The caret in a block, read from the page.
@@ -49,59 +45,21 @@ export interface BlockCaretSource {
  * Whether what the person types goes into a text: it has focus, or it is
  * in the editable element that has it.
  *
+ * A block selected from the list view or the toolbar is selected as a
+ * whole, even when an old caret is still in its text. The focus is outside
+ * the canvas then.
+ *
  * @param field The text's element.
  * @return Whether it does.
  */
 function isEditing( field: HTMLElement ): boolean {
-	const doc = field.ownerDocument;
-	const focused = doc.activeElement;
-	const frame = doc.defaultView?.frameElement;
-
-	// A block selected from the list view or the toolbar is selected as a
-	// whole, even when an old caret is still in its text.
-	if ( frame && frame !== frame.ownerDocument.activeElement ) {
-		return false;
-	}
+	const focused = getFocusedElement();
 
 	return (
 		'true' === field.getAttribute( 'contenteditable' ) &&
 		!! focused?.contains( field ) &&
 		'true' === focused.getAttribute( 'contenteditable' )
 	);
-}
-
-/**
- * The text field a node is in.
- *
- * @param node The node, which can be the field's element itself.
- * @return The field's element, or null.
- */
-function closestField( node: Node ): HTMLElement | null {
-	let current: Node | null = node;
-
-	while ( current ) {
-		if (
-			isElement( current ) &&
-			current.hasAttribute( RICH_TEXT_FIELD_ATTRIBUTE )
-		) {
-			return current;
-		}
-
-		current = current.parentNode;
-	}
-
-	return null;
-}
-
-/**
- * Whether a node is an element. `instanceof` does not work here: the
- * canvas is a frame, with classes of its own.
- *
- * @param node The node.
- * @return Whether it is.
- */
-function isElement( node: Node ): node is HTMLElement {
-	return Node.ELEMENT_NODE === node.nodeType;
 }
 
 /**
@@ -112,14 +70,13 @@ function isElement( node: Node ): node is HTMLElement {
  *         has text selected.
  */
 function readBlockCaret( clientId: string ): BlockCaret | null {
-	const selection = getCanvasDocument().defaultView?.getSelection();
-	const node = selection?.anchorNode;
-
-	if ( ! selection || ! node || ! selection.isCollapsed ) {
-		return null;
-	}
-
-	const field = closestField( node );
+	const doc = getCanvasDocument();
+	const node = doc.defaultView?.getSelection()?.anchorNode ?? null;
+	const field = Array.from(
+		doc.querySelectorAll< HTMLElement >(
+			`[${ RICH_TEXT_FIELD_ATTRIBUTE }]`
+		)
+	).find( ( element ) => element.contains( node ) );
 	const attributeKey = field?.getAttribute( RICH_TEXT_FIELD_ATTRIBUTE );
 	const block = field?.closest( '[data-block]' );
 
@@ -132,19 +89,13 @@ function readBlockCaret( clientId: string ): BlockCaret | null {
 		return null;
 	}
 
-	// The editor's own count, in which a line break or an image in the
-	// text is one letter.
-	const { start } = create( {
-		element: field,
-		range: selection.getRangeAt( 0 ),
-		__unstableIsEditableTree: true,
-	} );
+	const caret = readTextSelection( field );
 
-	if ( undefined === start ) {
+	if ( ! caret || undefined !== caret.end ) {
 		return null;
 	}
 
-	return { attributeKey, offset: start };
+	return { attributeKey, offset: caret.start };
 }
 
 /** The caret as the page has it. */

@@ -488,21 +488,16 @@ export function createRecordCarets(
 	const readScreen = (): CaretState | null => {
 		const block = blockWithoutOffset();
 		const caret = block && readBlockCaret?.( block );
+		let from = selection?.selectionStart;
+		let to = selection?.selectionEnd;
 
 		if ( block && caret ) {
-			const place = readScreenEnd( { clientId: block, ...caret } );
-
-			if ( place ) {
-				return {
-					seq: session.getSeq(),
-					author: session.authorTabId,
-					start: place,
-				};
-			}
+			from = { clientId: block, ...caret };
+			to = from;
 		}
 
-		const start = readScreenEnd( selection?.selectionStart );
-		const end = readScreenEnd( selection?.selectionEnd );
+		const start = readScreenEnd( from );
+		const end = readScreenEnd( to );
 
 		if ( ! start || ! end ) {
 			return null;

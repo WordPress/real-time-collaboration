@@ -130,6 +130,29 @@ export function watchEditorDocuments( found: ( doc: Document ) => void ): void {
 	subscribe( look );
 }
 
+/**
+ * The element the person is in. In the editor canvas, which is a frame,
+ * the page only knows that the frame has focus.
+ *
+ * It stays the same while another window is in front, so a caret does not
+ * go away when its owner looks at something else.
+ *
+ * @return The element, or null.
+ */
+export function getFocusedElement(): Element | null {
+	// Both documents are the editor's, and no element of this code's own
+	// could tell which one the person is in.
+	// eslint-disable-next-line @wordpress/no-global-active-element
+	const focused = document.activeElement;
+	const canvas = getCanvasDocument();
+
+	if ( focused && focused === canvas.defaultView?.frameElement ) {
+		return canvas.activeElement;
+	}
+
+	return focused;
+}
+
 let composing = false;
 
 /**

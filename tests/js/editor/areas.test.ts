@@ -7,11 +7,11 @@ import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
  * Internal dependencies
  */
 import { registerCaretArea } from '../../../src/editor/areas/registry';
+import { readAreaCaret } from '../../../src/editor/areas/watch';
 import {
 	rangeOfText,
 	readTextSelection,
-} from '../../../src/editor/areas/text-offset';
-import { readAreaCaret } from '../../../src/editor/areas/watch';
+} from '../../../src/editor/text-offset';
 
 /*
  * Where a person is outside the blocks, read from the page: the same
@@ -93,6 +93,27 @@ describe( 'offsets in an element’s text', () => {
 		const title = get( 'h1' );
 
 		expect( rangeOfText( title, 10, 99 ).toString() ).toBe( 'world' );
+	} );
+
+	it( 'counts a line break as one letter, both ways', () => {
+		const title = get( 'h1' );
+
+		title.innerHTML =
+			'One<br data-rich-text-line-break="true"><br data-rich-text-line-break="true">two';
+		select( [ title.childNodes[ 3 ], 2 ] );
+
+		expect( readTextSelection( title ) ).toEqual( { start: 7 } );
+
+		const { startContainer, startOffset } = rangeOfText( title, 7, 7 );
+
+		expect( [ startContainer, startOffset ] ).toEqual( [
+			title.childNodes[ 3 ],
+			2,
+		] );
+		// In front of the first line break, and not behind it.
+		expect( rangeOfText( title, 3, 3 ).startContainer ).toBe(
+			title.childNodes[ 0 ]
+		);
 	} );
 
 	it( 'does not count the character that holds an empty text open', () => {
