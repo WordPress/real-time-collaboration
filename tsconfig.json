@@ -15,6 +15,9 @@
       "@wordpress/plugins": [
         "./gutenberg/packages/plugins/build-types"
       ],
+      "@wordpress/rich-text": [
+        "./gutenberg/packages/rich-text/build-types"
+      ],
       "@wordpress/block-serialization-default-parser": [
         "./gutenberg/packages/block-serialization-default-parser"
       ],

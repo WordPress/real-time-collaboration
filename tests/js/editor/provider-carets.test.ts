@@ -1411,3 +1411,141 @@ describe( 'live carets: a post shown inside its template', () => {
 		).toBe( 'b-2' );
 	} );
 } );
+
+describe( 'live carets: outside the blocks', () => {
+	type AreaListener = Parameters<
+		NonNullable< IntentLogProviderOptions[ 'watchAreas' ] >
+	>[ 0 ];
+
+	/** Opens the post for both, with a way to put Alice into an area. */
+	async function openWithAreas() {
+		let report: AreaListener = () => {};
+		const alice = await openTab( postBlocks( 'a' ), {
+			watchAreas: ( listener ) => {
+				report = listener;
+			},
+		} );
+		const bob = await openTab( postBlocks( 'b' ) );
+
+		connectTabs();
+
+		return {
+			alice,
+			bob,
+			goTo: ( area: Parameters< AreaListener >[ 2 ], postId = '1' ) => {
+				report( 'postType/post', postId, area );
+				jest.runOnlyPendingTimers();
+			},
+		};
+	}
+
+	it( 'shares a caret in the title, and tells the overlay to draw none', async () => {
+		const { alice, bob, goTo } = await openWithAreas();
+		const area = { area: 'post-title', start: 3 };
+
+		goTo( area );
+
+		expect( alice.sent ).toEqual( [ area ] );
+		expect( bob.caretOf( alice ) ).toEqual( {
+			selection: { type: 'none' },
+			area,
+		} );
+	} );
+
+	it( 'puts the area before the selected block, and goes back to the block after it', async () => {
+		const { alice, bob, goTo } = await openWithAreas();
+
+		// The sidebar keeps the block selected while the person is in it.
+		alice.select( caretAt( 'a-1', 5 ) );
+		goTo( { area: 'sidebar' } );
+		expect( bob.caretOf( alice ) ).toEqual( {
+			selection: { type: 'none' },
+			area: { area: 'sidebar' },
+		} );
+
+		goTo( null );
+		expect( bob.caretOf( alice ) ).not.toHaveProperty( 'area' );
+		expect( bob.locate( alice ).richTextOffset ).toBe( 5 );
+	} );
+
+	it( 'keeps an area caret as it is when text in the blocks changes', async () => {
+		const { alice, bob, goTo } = await openWithAreas();
+
+		goTo( { area: 'post-title', start: 3 } );
+		bob.type( 'b-1', 'Hello world', 'XHello world', 1 );
+		bob.sync();
+		alice.sync();
+
+		expect( bob.caretOf( alice ) ).toMatchObject( {
+			area: { area: 'post-title', start: 3 },
+		} );
+		expect( alice.sent ).toHaveLength( 1 );
+	} );
+
+	it( 'ignores an area of a post it does not hold', async () => {
+		const { alice, goTo } = await openWithAreas();
+
+		goTo( { area: 'post-title', start: 3 }, '2' );
+
+		expect( alice.sent ).toEqual( [] );
+	} );
+} );
+
+describe( 'live carets: a click the editor reports without a letter', () => {
+	/** Alice's page, and where its caret is. */
+	async function openWithPage() {
+		let caret: { attributeKey: string; offset: number } | null = null;
+		let moved = () => {};
+		const alice = await openTab( postBlocks( 'a' ), {
+			blockCaret: {
+				read: ( clientId ) => ( 'a-1' === clientId ? caret : null ),
+				watch: ( listener ) => {
+					moved = listener;
+				},
+			},
+		} );
+		const bob = await openTab( postBlocks( 'b' ) );
+
+		connectTabs();
+
+		return {
+			alice,
+			bob,
+			movePageCaret: ( offset: number ) => {
+				caret = { attributeKey: 'content', offset };
+				moved();
+				jest.runOnlyPendingTimers();
+			},
+		};
+	}
+
+	const wholeBlock: EditorSelection = {
+		selectionStart: { clientId: 'a-1' },
+		selectionEnd: { clientId: 'a-1' },
+	};
+
+	it( 'takes the letter from the page, also when the page knows it later', async () => {
+		const { alice, bob, movePageCaret } = await openWithPage();
+
+		alice.select( wholeBlock );
+		expect( bob.locate( alice ).richTextOffset ).toBeNull();
+
+		movePageCaret( 4 );
+		expect( bob.locate( alice ) ).toEqual( {
+			localClientId: 'b-1',
+			richTextOffset: 4,
+			attributeKey: 'content',
+		} );
+	} );
+
+	it( 'believes the editor when it does name a letter', async () => {
+		const { alice, bob, movePageCaret } = await openWithPage();
+
+		movePageCaret( 4 );
+		alice.select( caretAt( 'a-1', 7 ) );
+		movePageCaret( 2 );
+
+		expect( bob.locate( alice ).richTextOffset ).toBe( 7 );
+		expect( alice.sent ).toHaveLength( 1 );
+	} );
+} );

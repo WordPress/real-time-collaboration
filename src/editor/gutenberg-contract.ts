@@ -145,6 +145,22 @@ export interface PostEditorPresenceObject extends PresenceObject {
 }
 
 /**
+ * The post title in the editor: the editable heading in the canvas, or the
+ * text field of the code editor. It is not a block, so nothing public
+ * says where it is. A Gutenberg that renames the class shows no carets in
+ * the title.
+ * Used in: src/editor/areas/index.ts.
+ */
+export const POST_TITLE_SELECTOR = '.editor-post-title__input';
+
+/**
+ * What the block editor puts on the element of a block's text: the name of
+ * the attribute that holds the text.
+ * Used in: src/editor/block-caret.ts.
+ */
+export const RICH_TEXT_FIELD_ATTRIBUTE = 'data-wp-block-attribute-key';
+
+/**
  * A block of the post's content as the overlay hands it over: only the
  * editor's ids, in tree order. A copy of Gutenberg's `EditorStoreBlock`.
  */

@@ -20,6 +20,7 @@
 /**
  * Internal dependencies
  */
+import type { AreaCaret } from '../../engines/intent-log-carets';
 import type { Channel, PeerIdentity, PeerRoster } from '../types';
 import type { PostEditorPresenceObject } from '../../editor/gutenberg-contract';
 
@@ -57,6 +58,8 @@ export interface AwarenessPeerState {
 		avatar_urls?: Record< string, string >;
 	};
 	wpRtcBlock?: string | null;
+	/** The peer's caret. `area` is set when it is outside the blocks. */
+	editorState?: { area?: AreaCaret };
 }
 
 /** The awareness field the block name travels in. */

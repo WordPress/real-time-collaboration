@@ -720,6 +720,26 @@ describe( 'reading a caret that arrived', () => {
 		expect( readCaretState( value ) ).toBeNull();
 	} );
 
+	it.each( [
+		[ 'an area with no text', { area: 'post-title' } ],
+		[ 'a caret in an area', { area: 'post-title', start: 5 } ],
+		[
+			'a range in an area',
+			{ area: 'post-title', start: 2, end: 5, direction: 'b' },
+		],
+	] )( 'reads %s', ( _name, value ) => {
+		expect( readCaretState( { ...value, extra: 1 } ) ).toEqual( value );
+	} );
+
+	it.each( [
+		[ 'no name', { area: '' } ],
+		[ 'a name that is too long', { area: 'x'.repeat( 201 ) } ],
+		[ 'a negative offset', { area: 'post-title', start: -1 } ],
+		[ 'a broken last end', { area: 'post-title', start: 1, end: 'x' } ],
+	] )( 'refuses an area caret with %s', ( _name, value ) => {
+		expect( readCaretState( value ) ).toBeNull();
+	} );
+
 	it( 'compares two carets with their stamps', () => {
 		const a = readCaretState( caret );
 		const b = readCaretState( caret );

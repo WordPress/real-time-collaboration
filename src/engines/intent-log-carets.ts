@@ -59,6 +59,40 @@ export interface CaretState {
 	direction?: CaretDirection;
 }
 
+/**
+ * Where a person is outside the post's blocks: in the title, or in any
+ * other part of the editor the plugin gave a name (src/editor/areas/).
+ *
+ * The engine keeps no such text letter by letter, so there are no rows to
+ * walk and no `seq`. The offsets are the ones on the sender's screen, and
+ * the sender's tab sends them again when they change.
+ */
+export interface AreaCaret {
+	/** The area's name, for example `post-title`. */
+	area: string;
+	/**
+	 * The caret, or the first end of a range. Left out when the person is
+	 * in the area but not in a text.
+	 */
+	start?: number;
+	/** The last end of a range. */
+	end?: number;
+	direction?: CaretDirection;
+}
+
+/** What a caret message says: a place in the blocks, or in an area. */
+export type SharedCaret = CaretState | AreaCaret;
+
+/**
+ * Whether a caret is in an area outside the blocks.
+ *
+ * @param caret The caret.
+ * @return Whether it is.
+ */
+export function isAreaCaret( caret: SharedCaret ): caret is AreaCaret {
+	return 'area' in caret;
+}
+
 /** A stored row with the log position the document has once it applied. */
 export interface SeqRow {
 	seq: number;
@@ -441,6 +475,30 @@ export function overlaySelection( caret: CaretState, onScreen = false ) {
 }
 
 /**
+ * A caret as the presence field `editorState` holds it. Gutenberg's overlay
+ * reads `selection`. It knows only blocks, so a caret in an area has none
+ * there, and the plugin draws it from `area` itself.
+ *
+ * @param caret    The caret, or null when nothing is selected.
+ * @param onScreen Whether it is this tab's own, measured on its screen.
+ * @return The field's value.
+ */
+export function presenceCaret(
+	caret: SharedCaret | null,
+	onScreen = false
+): { selection: object; area?: AreaCaret } {
+	if ( ! caret ) {
+		return { selection: { type: 'none' } };
+	}
+
+	if ( isAreaCaret( caret ) ) {
+		return { selection: { type: 'none' }, area: caret };
+	}
+
+	return { selection: overlaySelection( caret, onScreen ) };
+}
+
+/**
  * Whether two carets are the same, stamp included.
  *
  * @param a A caret, or none.
@@ -448,8 +506,8 @@ export function overlaySelection( caret: CaretState, onScreen = false ) {
  * @return Whether they are the same.
  */
 export function areCaretsEqual(
-	a: CaretState | null | undefined,
-	b: CaretState | null | undefined
+	a: SharedCaret | null | undefined,
+	b: SharedCaret | null | undefined
 ): boolean {
 	// Both are written by `readCaretState`, or built in the same key order.
 	return JSON.stringify( a ?? null ) === JSON.stringify( b ?? null );
@@ -610,6 +668,47 @@ function readEnd( value: unknown ): CaretEnd | null {
 }
 
 /**
+ * Reads a received caret that is in an area outside the blocks.
+ *
+ * @param value The message's `state`.
+ * @return The caret, or null when it is malformed.
+ */
+function readAreaCaret( value: Record< string, unknown > ): AreaCaret | null {
+	const area = readName( value.area );
+
+	if ( null === area ) {
+		return null;
+	}
+
+	if ( undefined === value.start ) {
+		return { area };
+	}
+
+	const start = readCount( value.start );
+
+	if ( null === start ) {
+		return null;
+	}
+
+	if ( undefined === value.end ) {
+		return { area, start };
+	}
+
+	const end = readCount( value.end );
+
+	if ( null === end ) {
+		return null;
+	}
+
+	return {
+		area,
+		start,
+		end,
+		direction: 'b' === value.direction ? 'b' : 'f',
+	};
+}
+
+/**
  * Reads a caret that arrived from another tab. Anything the plugin does
  * not know is left out, so the result is safe to store and to compare.
  * Never throws.
@@ -617,9 +716,13 @@ function readEnd( value: unknown ): CaretEnd | null {
  * @param value Any value.
  * @return The caret, or null when it is missing or malformed.
  */
-export function readCaretState( value: unknown ): CaretState | null {
+export function readCaretState( value: unknown ): SharedCaret | null {
 	if ( ! isRecord( value ) ) {
 		return null;
+	}
+
+	if ( undefined !== value.area ) {
+		return readAreaCaret( value );
 	}
 
 	const seq = readCount( value.seq );

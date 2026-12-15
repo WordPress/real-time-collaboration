@@ -6,6 +6,7 @@ import { select, subscribe } from '@wordpress/data';
 /**
  * Internal dependencies
  */
+import { getCanvasDocument } from '../awareness/ui/canvas-styles';
 import { typingQuietIn } from '../review/typing-hold';
 import type { EditorBlock } from './gutenberg-contract';
 
@@ -104,8 +105,32 @@ export function watchDeselect( listener: () => void ): void {
 	}, 'core/block-editor' );
 }
 
+/**
+ * Calls back once for every document the editor lives in: the page, and
+ * the editor canvas.
+ *
+ * The canvas is a frame with a document of its own, which can be replaced
+ * while the page lives. So every change in the editor's stores is taken as
+ * a moment to look for it again.
+ *
+ * @param found Called with each document, once.
+ */
+export function watchEditorDocuments( found: ( doc: Document ) => void ): void {
+	const known = new WeakSet< Document >();
+	const look = () => {
+		for ( const doc of [ document, getCanvasDocument() ] ) {
+			if ( ! known.has( doc ) ) {
+				known.add( doc );
+				found( doc );
+			}
+		}
+	};
+
+	look();
+	subscribe( look );
+}
+
 let composing = false;
-const watched = new WeakSet< Document >();
 
 /**
  * Listens for text composition in a document.
@@ -113,11 +138,6 @@ const watched = new WeakSet< Document >();
  * @param doc The page's document, or the document of the editor canvas.
  */
 function watchDocument( doc: Document ): void {
-	if ( watched.has( doc ) ) {
-		return;
-	}
-
-	watched.add( doc );
 	doc.addEventListener(
 		'compositionstart',
 		() => {
@@ -138,26 +158,9 @@ function watchDocument( doc: Document ): void {
  * Starts watching for text composition (typing with an input method, as
  * for Japanese or Chinese). The editor does not report composed text
  * until it is committed.
- *
- * The editor canvas is a frame with a document of its own, which can be
- * replaced while the page lives. So every change in the editor's stores
- * is taken as a moment to look for it again.
  */
 export function watchComposition(): void {
-	const look = () => {
-		watchDocument( document );
-
-		const canvas = document.querySelector< HTMLIFrameElement >(
-			'iframe[name="editor-canvas"]'
-		);
-
-		if ( canvas?.contentDocument ) {
-			watchDocument( canvas.contentDocument );
-		}
-	};
-
-	look();
-	subscribe( look );
+	watchEditorDocuments( watchDocument );
 }
 
 /**

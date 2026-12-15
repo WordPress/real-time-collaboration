@@ -24,6 +24,7 @@ import {
 	randomClientId,
 	type IntentLogSession,
 } from '../engines/intent-log-session';
+import type { AreaCaret } from '../engines/intent-log-carets';
 import { flushUpdatesNow } from '../transports/http-polling/polling-manager';
 import { getProviderCreators } from '../registry/transports';
 import type { ProviderCreatorResult } from '../registry/types';
@@ -31,6 +32,7 @@ import { createEntityConflictSource } from '../review/entity-source';
 import { TYPING_HOLD_MAX_MS } from '../review/typing-hold';
 import type { SyncConflictSource } from '../review/types';
 import { createAwarenessDoc } from '../awareness/awareness-sync';
+import type { BlockCaretSource } from './block-caret';
 import { canShowCarets, createRecordCarets, type RecordCarets } from './carets';
 import {
 	caretInFrontOfDelete,
@@ -156,6 +158,25 @@ export interface IntentLogProviderOptions {
 	 * the title. No batch reports it.
 	 */
 	watchDeselect?: ( listener: () => void ) => void;
+
+	/**
+	 * Reads the caret from the page when the editor names a block and no
+	 * letter in it.
+	 */
+	blockCaret?: BlockCaretSource;
+
+	/**
+	 * Reports where the person is outside the blocks of the post they
+	 * edit, in the title for example, each time it changes. The tests
+	 * leave it out.
+	 */
+	watchAreas?: (
+		listener: (
+			objectType: string,
+			objectId: string,
+			area: AreaCaret | null
+		) => void
+	) => void;
 
 	/** Looks up the taxonomies of a post type. Tests pass a stand-in. */
 	fetchTaxonomies?: ( postType: string ) => Promise< string[] >;
@@ -1172,6 +1193,18 @@ export function createIntentLogProvider(
 		}
 	} );
 
+	options.blockCaret?.watch( () => {
+		for ( const state of records.values() ) {
+			state.carets?.pageSelectionChanged();
+		}
+	} );
+
+	options.watchAreas?.( ( objectType, objectId, area ) => {
+		records
+			.get( `${ objectType }:${ objectId }` )
+			?.carets?.areaChanged( area );
+	} );
+
 	return {
 		conflicts: conflicts.source,
 
@@ -1316,6 +1349,7 @@ export function createIntentLogProvider(
 					ids,
 					awareness: caretAwareness,
 					getShown: () => state.shown?.doc ?? null,
+					readBlockCaret: options.blockCaret?.read,
 				} );
 				// An answer to this tab's own edit changes where its
 				// caret is in the confirmed document.

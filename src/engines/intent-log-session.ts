@@ -18,10 +18,11 @@ import type { PresenceObject } from '../editor/gutenberg-contract';
 import {
 	advanceCaret,
 	areCaretsEqual,
-	overlaySelection,
+	isAreaCaret,
+	presenceCaret,
 	readCaretState,
-	type CaretState,
 	type SeqRow,
+	type SharedCaret,
 } from './intent-log-carets';
 import type {
 	AwarenessState,
@@ -290,18 +291,19 @@ export interface IntentLogSession extends EngineSessionCodec {
 
 	/**
 	 * Sets this tab's caret, measured in the confirmed document (see
-	 * intent-log-carets.ts), or null when it has none to share. The
+	 * intent-log-carets.ts), or null when it has none to share. A caret
+	 * in an area outside the blocks is shared as it is. The
 	 * transport is told when the other tabs could not have worked the new
 	 * caret out themselves.
 	 */
-	setCaret: ( state: CaretState | null ) => void;
+	setCaret: ( state: SharedCaret | null ) => void;
 
 	/**
 	 * Transport hook: this tab's caret as it is now, or null. The session
 	 * keeps it moving with the rows that arrive, so it is right for a
 	 * person who joins later.
 	 */
-	getCaretToSend: () => CaretState | null;
+	getCaretToSend: () => SharedCaret | null;
 
 	/**
 	 * Transport hook: subscribes to "the caret changed and should be
@@ -476,10 +478,10 @@ export function createIntentLogSession(
 	>();
 	const sharesCarets = false !== options.carets;
 	/** Other tabs' carets by client id, each moved up to the rows held. */
-	const carets = new Map< number, CaretState >();
+	const carets = new Map< number, SharedCaret >();
 	/** The last caret each tab sent, as text, to tell a repeat. */
 	const receivedCarets = new Map< number, string >();
-	let ownCaret: CaretState | null = null;
+	let ownCaret: SharedCaret | null = null;
 	let caretListener: ( () => void ) | null = null;
 
 	/**
@@ -504,9 +506,7 @@ export function createIntentLogSession(
 			const caret = carets.get( Number( id ) );
 
 			if ( caret ) {
-				fields[ CARET_FIELD ] = {
-					selection: overlaySelection( caret ),
-				};
+				fields[ CARET_FIELD ] = presenceCaret( caret );
 			}
 
 			shown[ id ] = fields;
@@ -517,6 +517,22 @@ export function createIntentLogSession(
 			options.awareness,
 			INTENT_LOG_SESSION_ORIGIN
 		);
+	};
+
+	/**
+	 * Moves a caret through stored rows. No row says where the text of an
+	 * area outside the blocks changed, so a caret there stays as it is.
+	 *
+	 * @param caret The caret.
+	 * @param rows  The rows, in order.
+	 * @return The caret after them. The same object when it did not move.
+	 */
+	const moveThrough = ( caret: SharedCaret, rows: SeqRow[] ): SharedCaret => {
+		if ( isAreaCaret( caret ) ) {
+			return caret;
+		}
+
+		return advanceCaret( caret, rows );
 	};
 
 	/**
@@ -552,7 +568,7 @@ export function createIntentLogSession(
 		// as it is.
 		const rows = session.getLogSince( session.getRetainedFloor() );
 
-		carets.set( id, advanceCaret( caret, rows ) );
+		carets.set( id, moveThrough( caret, rows ) );
 
 		return true;
 	};
@@ -579,7 +595,7 @@ export function createIntentLogSession(
 		let changed = false;
 
 		for ( const [ id, caret ] of carets ) {
-			const moved = advanceCaret( caret, stored );
+			const moved = moveThrough( caret, stored );
 
 			if ( moved !== caret ) {
 				carets.set( id, moved );
@@ -590,7 +606,7 @@ export function createIntentLogSession(
 		if ( ownCaret ) {
 			// What the other tabs work out for this tab's caret. The
 			// editor code sets it again when it knows better.
-			ownCaret = advanceCaret( ownCaret, stored );
+			ownCaret = moveThrough( ownCaret, stored );
 		}
 
 		if ( changed ) {

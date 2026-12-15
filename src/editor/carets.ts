@@ -8,9 +8,10 @@ import type { IntentLogSession } from '../engines/intent-log-session';
 import {
 	haveEndsMet,
 	moveEnd,
-	overlaySelection,
+	presenceCaret,
 	placeInConfirmed,
 	placeOnScreen,
+	type AreaCaret,
 	type CaretDirection,
 	type CaretEnd,
 	type CaretState,
@@ -24,6 +25,7 @@ import type {
 	ResolvedCaret,
 	SelectionEnd,
 } from './gutenberg-contract';
+import type { BlockCaretSource } from './block-caret';
 import type { BlockIdentityTable } from './identity';
 
 /*
@@ -39,6 +41,10 @@ import type { BlockIdentityTable } from './identity';
  * object where a selection is. This module answers that question from the
  * engine's document. The session puts the other tabs' carets into the
  * presence states.
+ *
+ * A caret outside the blocks, in the title for example, is an "area" caret
+ * (src/editor/areas/). It goes out the same way and takes the place of the
+ * caret in the blocks. The overlay cannot draw it, so the plugin does.
  *
  * Nothing here is stored or sent to the server. See docs/protocol.md.
  */
@@ -117,6 +123,9 @@ export interface RecordCaretsOptions {
 
 	/** The document the editor shows, or null before the first one. */
 	getShown: () => EngineDocument | null;
+
+	/** Reads the letter the editor did not report (src/editor/block-caret.ts). */
+	readBlockCaret?: BlockCaretSource[ 'read' ];
 }
 
 /** Live carets for one record. */
@@ -139,6 +148,17 @@ export interface RecordCarets {
 	 * @param selection The editor's selection after it.
 	 */
 	shownChanged: ( selection: EditorSelection | undefined ) => void;
+
+	/**
+	 * The person went into an area outside the blocks, moved in it, or
+	 * left it.
+	 *
+	 * @param area Where they are in it, or null when they are in none.
+	 */
+	areaChanged: ( area: AreaCaret | null ) => void;
+
+	/** The browser's own selection moved. */
+	pageSelectionChanged: () => void;
 
 	/** Rows were stored. The caret is measured again in the new document. */
 	rowsStored: () => void;
@@ -276,8 +296,13 @@ function clientIdAt( blocks: PresenceBlock[], path: number[] ): string | null {
 export function createRecordCarets(
 	options: RecordCaretsOptions
 ): RecordCarets {
-	const { session, ids, awareness, getShown } = options;
+	const { session, ids, awareness, getShown, readBlockCaret } = options;
 	let selection: EditorSelection | undefined;
+	/**
+	 * Where the person is outside the blocks. It goes before the selection:
+	 * the block editor keeps that while the person is in the sidebar.
+	 */
+	let area: AreaCaret | null = null;
 	/** The selection before the changes that wait to be worked out. */
 	let before: EditorSelection | undefined;
 	let hasBefore = false;
@@ -436,12 +461,46 @@ export function createRecordCarets(
 	};
 
 	/**
+	 * The one selected block, when the editor named no letter in it.
+	 *
+	 * @return The block's editor id, or null.
+	 */
+	const blockWithoutOffset = (): string | null => {
+		const start = selection?.selectionStart;
+
+		if (
+			! start?.clientId ||
+			undefined !== start.offset ||
+			! isSameEnd( start, selection?.selectionEnd )
+		) {
+			return null;
+		}
+
+		return start.clientId;
+	};
+
+	/**
 	 * The editor's selection, measured on this tab's screen.
 	 *
 	 * @return The selection, or null when nothing the table knows is
 	 *         selected.
 	 */
 	const readScreen = (): CaretState | null => {
+		const block = blockWithoutOffset();
+		const caret = block && readBlockCaret?.( block );
+
+		if ( block && caret ) {
+			const place = readScreenEnd( { clientId: block, ...caret } );
+
+			if ( place ) {
+				return {
+					seq: session.getSeq(),
+					author: session.authorTabId,
+					start: place,
+				};
+			}
+		}
+
 		const start = readScreenEnd( selection?.selectionStart );
 		const end = readScreenEnd( selection?.selectionEnd );
 
@@ -501,9 +560,9 @@ export function createRecordCarets(
 		before = undefined;
 		hasBefore = false;
 
-		const screen = readScreen();
+		const screen = area ? null : readScreen();
 
-		session.setCaret( screen && toConfirmed( screen ) );
+		session.setCaret( area ?? ( screen && toConfirmed( screen ) ) );
 
 		// Every change of the tab's own state makes Gutenberg draw the
 		// whole editor frame again, which costs more than the key press
@@ -522,9 +581,7 @@ export function createRecordCarets(
 		 * count changes whenever what the editor shows did.
 		 */
 		awareness.setLocalStateField( CARET_FIELD, {
-			selection: screen
-				? overlaySelection( screen, true )
-				: { type: 'none' },
+			...presenceCaret( area ?? screen, true ),
 			shown: shownCount,
 		} );
 	};
@@ -574,6 +631,17 @@ export function createRecordCarets(
 			selection = next;
 			shownCount += 1;
 			schedule();
+		},
+
+		areaChanged: ( next ) => {
+			area = next;
+			schedule();
+		},
+
+		pageSelectionChanged: () => {
+			if ( blockWithoutOffset() ) {
+				schedule();
+			}
 		},
 
 		rowsStored: schedule,
