@@ -321,6 +321,26 @@ export function moveEnd(
 }
 
 /**
+ * Whether the two ends of a range came together: the text between them is
+ * gone, because someone deleted or replaced it. Text put in at that spot
+ * would push the first end past the last one. The selection is a plain
+ * caret from then on, at its last end.
+ *
+ * @param start The first end.
+ * @param end   The last end.
+ * @return Whether nothing is between them.
+ */
+export function haveEndsMet( start: CaretEnd, end: CaretEnd ): boolean {
+	return (
+		start.syncId === end.syncId &&
+		start.field === end.field &&
+		undefined !== start.offset &&
+		undefined !== end.offset &&
+		start.offset >= end.offset
+	);
+}
+
+/**
  * Moves a caret forward through stored rows. A row at or below the caret's
  * own `seq` is part of the document it was measured in, and is skipped.
  *
@@ -335,42 +355,41 @@ export function moveEnd(
  * @return The caret after the rows. The same object when no row was newer.
  */
 export function advanceCaret( caret: CaretState, rows: SeqRow[] ): CaretState {
-	const newer = rows.filter( ( row ) => row.seq > caret.seq );
+	let moved = caret;
 
-	if ( 0 === newer.length ) {
-		return caret;
+	for ( const { seq, intent } of rows ) {
+		if ( seq <= caret.seq ) {
+			continue;
+		}
+
+		const isOwn = intent.authorTabId === caret.author;
+		const move = ( end: CaretEnd, stayBefore: boolean ) =>
+			moveEnd( end, ( place ) =>
+				movePlaceThroughRow( place, intent, stayBefore, isOwn )
+			);
+		const start = move( moved.start, ! isOwn && ! moved.end );
+
+		if ( ! moved.end ) {
+			moved = { ...moved, seq, start };
+			continue;
+		}
+
+		const end = move( moved.end, ! isOwn );
+
+		if ( haveEndsMet( start, end ) ) {
+			moved = { seq, author: caret.author, start: end };
+		} else {
+			moved = { ...moved, seq, start, end };
+		}
 	}
 
-	const walk = ( end: CaretEnd, isRangeStart: boolean ): CaretEnd =>
-		moveEnd( end, ( place ) =>
-			newer.reduce( ( moved, { intent } ) => {
-				const isOwn = intent.authorTabId === caret.author;
-
-				return movePlaceThroughRow(
-					moved,
-					intent,
-					! isOwn && ! isRangeStart,
-					isOwn
-				);
-			}, place )
-		);
-	const advanced: CaretState = {
-		...caret,
-		seq: newer[ newer.length - 1 ].seq,
-		start: walk( caret.start, undefined !== caret.end ),
-	};
-
-	if ( caret.end ) {
-		advanced.end = walk( caret.end, false );
-	}
-
-	return advanced;
+	return moved;
 }
 
 /** One end of a caret as the overlay hands it back to the plugin. */
 export interface OverlayEnd extends CaretEnd {
-	/** The first end of a range. */
-	rangeStart?: boolean;
+	/** On the first end of a range: the last end. */
+	rangeEnd?: CaretEnd;
 	/** The end is measured on this tab's own screen already. */
 	onScreen?: boolean;
 }
@@ -378,17 +397,17 @@ export interface OverlayEnd extends CaretEnd {
 /**
  * A caret in the shape Gutenberg's overlay reads: one of its four kinds of
  * selection. The overlay takes a range apart and asks about each end alone,
- * so each end says which one it is.
+ * so the first end carries the last one along.
  *
  * @param caret    The caret.
  * @param onScreen Whether it is this tab's own, measured on its screen.
  * @return The selection.
  */
 export function overlaySelection( caret: CaretState, onScreen = false ) {
-	const endpoint = ( end: CaretEnd, rangeStart: boolean ) => {
-		const position: OverlayEnd = { ...end, rangeStart, onScreen };
+	const endpoint = ( place: CaretEnd, rangeEnd?: CaretEnd ) => {
+		const position: OverlayEnd = { ...place, rangeEnd, onScreen };
 
-		if ( undefined === end.offset ) {
+		if ( undefined === place.offset ) {
 			return { type: 'whole-block', blockPosition: position };
 		}
 
@@ -397,7 +416,7 @@ export function overlaySelection( caret: CaretState, onScreen = false ) {
 	const { start, end, direction: selectionDirection } = caret;
 
 	if ( ! end ) {
-		return endpoint( start, false );
+		return endpoint( start );
 	}
 
 	if (
@@ -407,16 +426,16 @@ export function overlaySelection( caret: CaretState, onScreen = false ) {
 	) {
 		return {
 			type: 'selection-in-one-block',
-			cursorStartPosition: endpoint( start, true ).cursorPosition,
-			cursorEndPosition: endpoint( end, false ).cursorPosition,
+			cursorStartPosition: endpoint( start, end ).cursorPosition,
+			cursorEndPosition: endpoint( end ).cursorPosition,
 			selectionDirection,
 		};
 	}
 
 	return {
 		type: 'selection-in-multiple-blocks',
-		startEndpoint: endpoint( start, true ),
-		endEndpoint: endpoint( end, false ),
+		startEndpoint: endpoint( start, end ),
+		endEndpoint: endpoint( end ),
 		selectionDirection,
 	};
 }
@@ -485,21 +504,31 @@ export function placeInConfirmed(
  * what the receiver's editor has not shown. The session has moved the
  * caret through the stored rows already.
  *
- * @param place      The place.
- * @param walk       The rows around it.
- * @param rangeStart Whether the place is the first end of a range.
+ * @param place    The place.
+ * @param walk     The rows around it.
+ * @param rangeEnd When the place is the first end of a range: the last end.
  * @return The place in the document the receiver's editor shows.
  */
 export function placeOnScreen(
 	place: TextPlace,
 	walk: SenderWalk,
-	rangeStart = false
+	rangeEnd?: CaretEnd
 ): TextPlace {
+	let confirmed = place;
+	let last = rangeEnd;
+
 	// The receiver's own edits are someone else's to this caret.
-	const confirmed = walk.unanswered.reduce(
-		( moved, row ) => movePlaceThroughRow( moved, row, ! rangeStart ),
-		place
-	);
+	for ( const row of walk.unanswered ) {
+		confirmed = movePlaceThroughRow( confirmed, row, ! last );
+		last =
+			last &&
+			moveEnd( last, ( end ) => movePlaceThroughRow( end, row, true ) );
+
+		if ( last?.offset !== undefined && haveEndsMet( confirmed, last ) ) {
+			confirmed = { ...confirmed, offset: last.offset };
+			last = undefined;
+		}
+	}
 
 	return walk.unshown.reduceRight(
 		( moved, row ) => unmovePlaceThroughRow( moved, row ),

@@ -1,12 +1,12 @@
 /**
  * Internal dependencies
  */
+import { CARET_FIELD } from '../awareness/channels/sync-channel';
 import { getBlock, locateBlock } from '../engines/intent-log/document.js';
-import type {
-	EngineDocument,
-	IntentEnvelope,
-} from '../engines/intent-log/engine-types';
+import type { EngineDocument } from '../engines/intent-log/engine-types';
+import type { IntentLogSession } from '../engines/intent-log-session';
 import {
+	haveEndsMet,
 	moveEnd,
 	overlaySelection,
 	placeInConfirmed,
@@ -95,18 +95,15 @@ export function canShowCarets(
 		'function' === typeof awareness.on &&
 		'function' === typeof awareness.off &&
 		!! awareness.equalityFieldChecks &&
-		'editorState' in awareness.equalityFieldChecks
+		CARET_FIELD in awareness.equalityFieldChecks
 	);
 }
 
 /** The part of the session this module reads and writes. */
-export interface CaretSession {
-	authorTabId: string;
-	getSeq: () => number;
-	getUnshown: () => IntentEnvelope[];
-	getUnansweredEdits: () => IntentEnvelope[];
-	setCaret: ( state: CaretState | null ) => void;
-}
+export type CaretSession = Pick<
+	IntentLogSession,
+	'authorTabId' | 'getSeq' | 'getUnshown' | 'getUnansweredEdits' | 'setCaret'
+>;
 
 /** What live carets need for one record. */
 export interface RecordCaretsOptions {
@@ -288,7 +285,6 @@ export function createRecordCarets(
 	let timer: ReturnType< typeof setTimeout > | null = null;
 	/** Counts the times what the editor shows changed. */
 	let shownCount = 0;
-	let redraw = false;
 	let stopped = false;
 	/** Whether the tab's own state holds the caret as it is now. */
 	let ownStateIsCurrent = false;
@@ -396,7 +392,7 @@ export function createRecordCarets(
 		}
 
 		return resolvePlace(
-			placeOnScreen( place, walk(), end.rangeStart ),
+			placeOnScreen( place, walk(), end.rangeEnd ),
 			blocks
 		);
 	};
@@ -409,7 +405,9 @@ export function createRecordCarets(
 
 	/**
 	 * One end of the editor's selection, as this tab shows it: a text
-	 * position, or the whole block when the end is in no text.
+	 * position, or the whole block when the end is in no text the engine
+	 * knows. A table keeps its cells in an attribute, so a caret in a cell
+	 * shows as the selected table.
 	 *
 	 * @param end The end the editor reported.
 	 * @return The end, or null when the table does not know the block.
@@ -423,7 +421,14 @@ export function createRecordCarets(
 			return null;
 		}
 
-		if ( undefined === end.attributeKey || undefined === end.offset ) {
+		const doc = getShown();
+		const block = doc && getBlock( doc, syncId );
+
+		if (
+			undefined === end.attributeKey ||
+			undefined === end.offset ||
+			( block && ! block.fields[ end.attributeKey ] )
+		) {
 			return { syncId };
 		}
 
@@ -468,13 +473,19 @@ export function createRecordCarets(
 			),
 		};
 
-		if ( caret.end ) {
-			sent.end = moveEnd( caret.end, ( place ) =>
-				placeInConfirmed( place, rows )
-			);
+		if ( ! caret.end ) {
+			return sent;
 		}
 
-		return sent;
+		const end = moveEnd( caret.end, ( place ) =>
+			placeInConfirmed( place, rows )
+		);
+
+		if ( haveEndsMet( sent.start, end ) ) {
+			return { seq: caret.seq, author: caret.author, start: end };
+		}
+
+		return { ...sent, end };
 	};
 
 	const isAlone = (): boolean => awareness.getStates().size < 2;
@@ -482,10 +493,6 @@ export function createRecordCarets(
 	/** Works the caret out, hands it to the session, and keeps a copy. */
 	const publish = (): void => {
 		timer = null;
-
-		if ( stopped ) {
-			return;
-		}
 
 		if ( hasBefore ) {
 			direction = directionOf( before, selection, direction );
@@ -508,18 +515,13 @@ export function createRecordCarets(
 
 		ownStateIsCurrent = true;
 
-		if ( redraw ) {
-			redraw = false;
-			shownCount += 1;
-		}
-
 		/*
 		 * The tab's own state is what makes the overlay draw again. No
 		 * other state changes when this tab types in front of someone
 		 * else's caret, and that caret has to move on this screen. The
 		 * count changes whenever what the editor shows did.
 		 */
-		awareness.setLocalStateField( 'editorState', {
+		awareness.setLocalStateField( CARET_FIELD, {
 			selection: screen
 				? overlaySelection( screen, true )
 				: { type: 'none' },
@@ -537,7 +539,7 @@ export function createRecordCarets(
 
 	// Gutenberg's own check compares Yjs positions, which these states do
 	// not have. Every member of a state is plain data.
-	awareness.equalityFieldChecks.editorState = ( a, b ) =>
+	awareness.equalityFieldChecks[ CARET_FIELD ] = ( a, b ) =>
 		JSON.stringify( a ?? null ) === JSON.stringify( b ?? null );
 	awareness.convertSelectionStateToAbsolute = resolve;
 
@@ -560,13 +562,17 @@ export function createRecordCarets(
 			}
 
 			selection = next;
-			redraw = redraw || textChanged;
+
+			if ( textChanged ) {
+				shownCount += 1;
+			}
+
 			schedule();
 		},
 
 		shownChanged: ( next ) => {
 			selection = next;
-			redraw = true;
+			shownCount += 1;
 			schedule();
 		},
 

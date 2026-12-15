@@ -402,16 +402,19 @@ async function openTab(
 	return tab;
 }
 
+/**
+ * The post's two paragraphs, with one person's own editor ids.
+ * @param prefix What the person's editor ids start with.
+ */
+const postBlocks = ( prefix: string ): EditorBlock[] => [
+	paragraph( `${ prefix }-1`, 'Hello world', 'p1' ),
+	paragraph( `${ prefix }-2`, 'Two', 'p2' ),
+];
+
 /** Opens the post for Alice and Bob, each with their own editor ids. */
 async function openAliceAndBob(): Promise< { alice: Tab; bob: Tab } > {
-	const alice = await openTab( [
-		paragraph( 'a-1', 'Hello world', 'p1' ),
-		paragraph( 'a-2', 'Two', 'p2' ),
-	] );
-	const bob = await openTab( [
-		paragraph( 'b-1', 'Hello world', 'p1' ),
-		paragraph( 'b-2', 'Two', 'p2' ),
-	] );
+	const alice = await openTab( postBlocks( 'a' ) );
+	const bob = await openTab( postBlocks( 'b' ) );
 
 	connectTabs();
 
@@ -654,7 +657,7 @@ describe( 'live carets: the five kinds of selection', () => {
 
 		expect( caret?.selection ).toMatchObject( {
 			type: 'selection-in-one-block',
-			cursorStartPosition: { syncId: 'p1', offset: 5, rangeStart: true },
+			cursorStartPosition: { syncId: 'p1', offset: 5 },
 			cursorEndPosition: { syncId: 'p1', offset: 7 },
 			selectionDirection: 'b',
 		} );
@@ -700,6 +703,102 @@ describe( 'live carets: the five kinds of selection', () => {
 			cursorStartPosition: { offset: 9 },
 			cursorEndPosition: { offset: 11 },
 			selectionDirection: 'b',
+		} );
+	} );
+
+	it( 'shares a range as a caret once the other person replaced its text, on both screens', async () => {
+		const { alice, bob } = await openAliceAndBob();
+
+		alice.select( rangeIn( 'a-1', 6, 11 ) );
+		bob.select( rangeIn( 'b-1', 6, 11 ) );
+		bob.type( 'b-1', 'Hello world', 'Hello t', 7 );
+		bob.type( 'b-1', 'Hello t', 'Hello there', 11 );
+
+		// Before the server answers, Bob's screen must not color "here".
+		const ends = bob.caretOf( alice )?.selection;
+		const resolve = bob.presence.convertSelectionStateToAbsolute;
+
+		for ( const cursorPosition of [
+			ends?.cursorStartPosition,
+			ends?.cursorEndPosition,
+		] ) {
+			expect(
+				resolve?.( { type: 'cursor', cursorPosition }, [] )
+					.richTextOffset
+			).toBe( 7 );
+		}
+
+		bob.sync();
+		alice.sync();
+		bob.sync();
+
+		expect( bob.caretOf( alice )?.selection.type ).toBe( 'cursor' );
+		expect( bob.locate( alice ).richTextOffset ).toBe( 7 );
+		// Her own editor gets a caret there too, not a reversed range.
+		expect( alice.writtenSelections.at( -1 ) ).toEqual(
+			caretAt( 'a-1', 7 )
+		);
+	} );
+
+	it( 'sends a caret when the selected text was replaced but the editor does not show it yet', async () => {
+		let isComposing = false;
+		const alice = await openTab(
+			[ paragraph( 'a-1', 'Hello world', 'p1' ) ],
+			{ isComposing: () => isComposing }
+		);
+		const bob = await openTab( [
+			paragraph( 'b-1', 'Hello world', 'p1' ),
+		] );
+
+		connectTabs();
+		isComposing = true;
+		bob.type( 'b-1', 'Hello world', 'Hello t', 7 );
+		bob.type( 'b-1', 'Hello t', 'Hello there', 11 );
+		bob.sync();
+		alice.sync();
+
+		// Alice still sees, and selects, the word Bob replaced.
+		expect( alice.blocks()[ 0 ].attributes.content ).toBe( 'Hello world' );
+		alice.select( rangeIn( 'a-1', 6, 11 ) );
+
+		const sent = alice.session.getCaretToSend();
+
+		expect( sent ).toMatchObject( {
+			start: { syncId: 'p1', field: 'content', offset: 7 },
+		} );
+		expect( sent ).not.toHaveProperty( 'end' );
+	} );
+
+	it( 'shares a caret in a text the engine does not know as the whole block', async () => {
+		const { alice, bob } = await openAliceAndBob();
+		const cell = {
+			clientId: 'a-2',
+			attributeKey: 'body.0.cells.0.content',
+			offset: 2,
+		};
+
+		alice.select( { selectionStart: cell, selectionEnd: cell } );
+
+		expect( bob.caretOf( alice )?.selection.type ).toBe( 'whole-block' );
+		expect( bob.locate( alice ).localClientId ).toBe( 'b-2' );
+
+		// A range from a paragraph into the table keeps its first end.
+		alice.select( {
+			selectionStart: {
+				clientId: 'a-1',
+				attributeKey: 'content',
+				offset: 6,
+			},
+			selectionEnd: cell,
+		} );
+
+		expect( bob.caretOf( alice )?.selection ).toMatchObject( {
+			type: 'selection-in-multiple-blocks',
+			startEndpoint: { type: 'cursor', cursorPosition: { offset: 6 } },
+			endEndpoint: {
+				type: 'whole-block',
+				blockPosition: { syncId: 'p2' },
+			},
 		} );
 	} );
 
@@ -1020,6 +1119,43 @@ describe( 'live carets: what replaces storage', () => {
 		expect( bob.locate( alice ).richTextOffset ).toBe( 5 );
 	} );
 
+	it( 'corrects a caret from a slow tab when it is sent again', async () => {
+		const { alice, bob } = await openAliceAndBob();
+		const carol = await openTab( [
+			paragraph( 'c-1', 'Hello world', 'p1' ),
+			paragraph( 'c-2', 'Two', 'p2' ),
+		] );
+
+		connectTabs();
+		bob.select( caretAt( 'b-1', 0 ) );
+
+		for ( const [ before, after ] of [
+			[ 'Hello world', 'aHello world' ],
+			[ 'aHello world', 'abHello world' ],
+			[ 'abHello world', 'abcHello world' ],
+		] ) {
+			bob.type( 'b-1', before, after, after.indexOf( 'H' ) );
+			bob.sync();
+			carol.sync();
+		}
+
+		// Alice has none of Bob's text yet. Carol only reads, so her tab
+		// no longer holds the rows behind Alice's caret.
+		alice.select( caretAt( 'a-1', 5 ) );
+		alice.sync();
+		carol.sync();
+
+		expect( alice.locate( alice ).richTextOffset ).toBe( 8 );
+
+		// What the socket does every ten seconds.
+		carol.session.receiveCaret(
+			alice.session.clientId,
+			alice.session.getCaretToSend()
+		);
+
+		expect( carol.locate( alice ).richTextOffset ).toBe( 8 );
+	} );
+
 	it( 'gives a person who joins later the caret as it is now', async () => {
 		const { alice, bob } = await openAliceAndBob();
 
@@ -1072,6 +1208,26 @@ describe( 'live carets: what replaces storage', () => {
 		expect( bob.caretOf( alice ) ).toBeUndefined();
 	} );
 
+	it( 'draws the same caret again when its owner leaves and comes back', async () => {
+		const { alice, bob } = await openAliceAndBob();
+		const person = { collaboratorInfo: { id: 7, name: 'Editor' } };
+
+		alice.select( caretAt( 'a-1', 5 ) );
+		bob.session.applyRemoteAwareness( {
+			[ bob.session.clientId ]: person,
+		} );
+		bob.session.applyRemoteAwareness( {
+			[ alice.session.clientId ]: person,
+			[ bob.session.clientId ]: person,
+		} );
+		bob.session.receiveCaret(
+			alice.session.clientId,
+			alice.session.getCaretToSend()
+		);
+
+		expect( bob.locate( alice ).richTextOffset ).toBe( 5 );
+	} );
+
 	it( 'keeps a caret when the server sends its list again', async () => {
 		const { alice, bob } = await openAliceAndBob();
 
@@ -1108,18 +1264,28 @@ describe( 'live carets: what replaces storage', () => {
 } );
 
 describe( 'live carets: when a tab shares none', () => {
+	it( 'sends nothing more once the post is closed', async () => {
+		const { alice } = await openAliceAndBob();
+
+		// The caret moved a moment ago, and waits to be worked out.
+		alice.provider.applyEditBatch( 'postType', 'post', 1, {
+			operations: [],
+			options: { isCached: false, undoIgnore: true },
+			selection: caretAt( 'a-1', 5 ),
+		} );
+		alice.provider.unloadAll();
+
+		const before = alice.presence.localChanges;
+
+		jest.runOnlyPendingTimers();
+
+		expect( alice.sent ).toEqual( [] );
+		expect( alice.presence.localChanges ).toBe( before );
+	} );
+
 	it( 'neither sends nor shows a caret in block presence mode', async () => {
-		const alice = await openTab(
-			[
-				paragraph( 'a-1', 'Hello world', 'p1' ),
-				paragraph( 'a-2', 'Two', 'p2' ),
-			],
-			{ liveCarets: false }
-		);
-		const bob = await openTab( [
-			paragraph( 'b-1', 'Hello world', 'p1' ),
-			paragraph( 'b-2', 'Two', 'p2' ),
-		] );
+		const alice = await openTab( postBlocks( 'a' ), { liveCarets: false } );
+		const bob = await openTab( postBlocks( 'b' ) );
 
 		connectTabs();
 		alice.select( caretAt( 'a-1', 5 ) );
@@ -1138,17 +1304,11 @@ describe( 'live carets: when a tab shares none', () => {
 	it( 'shows no carets, and does not break, with a presence object that cannot show them', async () => {
 		presenceShowsCarets = false;
 
-		const alice = await openTab( [
-			paragraph( 'a-1', 'Hello world', 'p1' ),
-			paragraph( 'a-2', 'Two', 'p2' ),
-		] );
+		const alice = await openTab( postBlocks( 'a' ) );
 
 		presenceShowsCarets = true;
 
-		const bob = await openTab( [
-			paragraph( 'b-1', 'Hello world', 'p1' ),
-			paragraph( 'b-2', 'Two', 'p2' ),
-		] );
+		const bob = await openTab( postBlocks( 'b' ) );
 
 		connectTabs();
 		bob.select( caretAt( 'b-1', 3 ) );
@@ -1157,14 +1317,74 @@ describe( 'live carets: when a tab shares none', () => {
 		alice.sync();
 		bob.sync();
 
+		// Polling says "no caret" in the entry itself.
+		alice.session.applyRemoteAwareness( {
+			[ alice.session.clientId ]: { collaboratorInfo: { id: 7 } },
+			[ bob.session.clientId ]: {
+				collaboratorInfo: { id: 7 },
+				editorState: null,
+			},
+		} );
+
 		// An unknown field in a state would make that Gutenberg throw.
-		expect( alice.caretOf( bob ) ).toBeUndefined();
+		expect(
+			alice.presence.getStates().get( bob.session.clientId )
+		).toEqual( { collaboratorInfo: { id: 7 } } );
 		expect( alice.sent ).toEqual( [] );
 		expect( bob.blocks()[ 0 ].attributes.content ).toBe( 'Hello, world' );
 	} );
 } );
 
 describe( 'live carets: a post shown inside its template', () => {
+	it( 'finds a block inside another block', async () => {
+		const group = ( id: string ): EditorBlock => ( {
+			clientId: `${ id }-g`,
+			name: 'core/group',
+			attributes: { metadata: { syncId: 'g1' } },
+			innerBlocks: [
+				paragraph( `${ id }-c1`, 'One', 'c1' ),
+				paragraph( `${ id }-c2`, 'Two', 'c2' ),
+			],
+		} );
+
+		wire = createWireServer( [
+			roomParagraph( 'p1', 'Top' ),
+			{
+				syncId: 'g1',
+				blockType: 'core/group',
+				children: [
+					roomParagraph( 'c1', 'One' ),
+					roomParagraph( 'c2', 'Two' ),
+				],
+			},
+		] );
+
+		const alice = await openTab( [
+			paragraph( 'a-1', 'Top', 'p1' ),
+			group( 'a' ),
+		] );
+		const bob = await openTab( [
+			paragraph( 'b-1', 'Top', 'p1' ),
+			group( 'b' ),
+		] );
+
+		connectTabs();
+		alice.select( caretAt( 'a-c2', 1 ) );
+
+		expect(
+			bob.locate( alice, [
+				{ clientId: 'copy-1', innerBlocks: [] },
+				{
+					clientId: 'copy-g',
+					innerBlocks: [
+						{ clientId: 'copy-c1', innerBlocks: [] },
+						{ clientId: 'copy-c2', innerBlocks: [] },
+					],
+				},
+			] ).localClientId
+		).toBe( 'copy-c2' );
+	} );
+
 	it( 'finds the block by where it sits when the editor’s ids differ', async () => {
 		const { alice, bob } = await openAliceAndBob();
 

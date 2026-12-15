@@ -254,6 +254,26 @@ describe( 'moving a place backward through a row', () => {
 	} );
 } );
 
+describe( 'a row with several parts', () => {
+	// One edit that changes two blocks. The place is in the second.
+	const parts: IntentEnvelope = {
+		...textRow( BOB, 'p1', 0, 0, 'ignored' ),
+		payloadParts: [
+			textRow( BOB, 'p1', 0, 0, 'ab' ).payload,
+			textRow( BOB, 'p2', 0, 0, 'xyz' ).payload,
+		],
+	};
+
+	it( 'moves a place through the part for its own block, both ways', () => {
+		expect( movePlaceThroughRow( place( 'p2', 5 ), parts, true ) ).toEqual(
+			place( 'p2', 8 )
+		);
+		expect( unmovePlaceThroughRow( place( 'p2', 8 ), parts ) ).toEqual(
+			place( 'p2', 5 )
+		);
+	} );
+} );
+
 describe( 'a caret moved through stored rows', () => {
 	it( 'follows the plan example: three typed letters move the caret from 5 to 8', () => {
 		const rows = numbered( 340, [
@@ -353,6 +373,22 @@ describe( 'a caret moved through stored rows', () => {
 		).toBe( caret );
 	} );
 
+	it( 'turns a range into a caret when someone replaces its text, and keeps it in front of what they type next', () => {
+		// "Hello [world]": Bob selects the same word and types "there".
+		const rows = numbered( 340, [
+			textRow( BOB, 'p1', 6, 5, 't' ),
+			textRow( BOB, 'p1', 7, 0, 'h' ),
+			textRow( BOB, 'p1', 8, 0, 'ere' ),
+		] );
+
+		expect(
+			advanceCaret(
+				rangeOf( place( 'p1', 6 ), place( 'p1', 11 ), 340 ),
+				rows
+			)
+		).toEqual( caretAt( 'p1', 7, 343 ) );
+	} );
+
 	it( 'moves the last end of a range into the new block when a row splits it', () => {
 		const rows = numbered( 340, [
 			row( BOB, 'split_block', {
@@ -414,7 +450,6 @@ describe( 'the shape Gutenberg’s overlay reads', () => {
 			type: 'cursor',
 			cursorPosition: {
 				...place( 'p1', 5 ),
-				rangeStart: false,
 				onScreen: false,
 			},
 		} );
@@ -427,7 +462,6 @@ describe( 'the shape Gutenberg’s overlay reads', () => {
 			type: 'whole-block',
 			blockPosition: {
 				syncId: 'i1',
-				rangeStart: false,
 				onScreen: true,
 			},
 		} );
@@ -439,12 +473,11 @@ describe( 'the shape Gutenberg’s overlay reads', () => {
 				type: 'selection-in-one-block',
 				cursorStartPosition: {
 					...first,
-					rangeStart: true,
+					rangeEnd: last,
 					onScreen: false,
 				},
 				cursorEndPosition: {
 					...last,
-					rangeStart: false,
 					onScreen: false,
 				},
 				selectionDirection: 'b',
@@ -519,6 +552,21 @@ describe( 'from the sender’s screen to the confirmed document', () => {
 		).toEqual( place( 'p1', 9 ) );
 	} );
 
+	it( 'moves the first end of a range past text the editor does not show yet', () => {
+		const unshown = [
+			textRow( BOB, 'p1', 5, 0, 'abc' ),
+			textRow( BOB, 'p1', 0, 0, 'Oh, ' ),
+		];
+		const walk = { unshown, unanswered: [] };
+
+		expect( placeInConfirmed( place( 'p1', 5 ), walk, true ) ).toEqual(
+			place( 'p1', 12 )
+		);
+		expect( placeInConfirmed( place( 'p1', 5 ), walk ) ).toEqual(
+			place( 'p1', 9 )
+		);
+	} );
+
 	it( 'sends a caret behind unanswered Enter and typing as the cut of the first block', () => {
 		const unanswered = [
 			row( ALICE, 'split_block', {
@@ -556,6 +604,34 @@ describe( 'from the confirmed document to the receiver’s screen', () => {
 				unanswered: [ textRow( BOB, 'p1', 0, 0, 'Oh, ' ) ],
 			} )
 		).toEqual( place( 'p1', 9 ) );
+	} );
+
+	it( 'keeps both ends of a range together when the receiver types over it', () => {
+		const start = place( 'p1', 6 );
+		const end = place( 'p1', 11 );
+		const walk = {
+			unshown: [],
+			unanswered: [
+				textRow( BOB, 'p1', 6, 5, 't' ),
+				textRow( BOB, 'p1', 7, 0, 'here' ),
+			],
+		};
+
+		expect( placeOnScreen( start, walk, end ) ).toEqual( place( 'p1', 7 ) );
+		expect( placeOnScreen( end, walk ) ).toEqual( place( 'p1', 7 ) );
+	} );
+
+	it( 'does not let a range grow around text the receiver types at its first end', () => {
+		expect(
+			placeOnScreen(
+				place( 'p1', 6 ),
+				{
+					unshown: [],
+					unanswered: [ textRow( BOB, 'p1', 6, 0, 'big ' ) ],
+				},
+				place( 'p1', 11 )
+			)
+		).toEqual( place( 'p1', 10 ) );
 	} );
 
 	it( 'keeps the caret in front of text the receiver types exactly at it', () => {

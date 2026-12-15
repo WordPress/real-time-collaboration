@@ -67,6 +67,24 @@ jest.mock( '@wordpress/blocks', () => ( {
 	serialize: () => '',
 	serializeRawBlock: () => '',
 } ) );
+// The real provider, with a note of the options the script gives it.
+const mockProviderOptions: Array< { liveCarets?: boolean } > = [];
+jest.mock( '../../../src/editor/provider', () => {
+	const actual = jest.requireActual<
+		typeof import('../../../src/editor/provider')
+	>( '../../../src/editor/provider' );
+
+	return {
+		...actual,
+		createIntentLogProvider: (
+			...args: Parameters< typeof actual.createIntentLogProvider >
+		) => {
+			mockProviderOptions.push( args[ 1 ] ?? {} );
+
+			return actual.createIntentLogProvider( ...args );
+		},
+	};
+} );
 // Each transport gives a function that connects one room.
 jest.mock(
 	'../../../src/transports/http-polling/http-polling-provider',
@@ -94,6 +112,7 @@ jest.mock( '../../../src/review/typing-hold', () => ( {
 type CollaborationWindow = {
 	__experimentalEnableRealTimeCollaboration?: boolean;
 	_wpCollaborationSync?: Record< string, unknown >;
+	_wpRtcSettings?: { awarenessIntervalMs: number };
 };
 
 const page = window as CollaborationWindow;
@@ -148,6 +167,8 @@ afterEach( () => {
 	created?.unloadAll();
 	delete page.__experimentalEnableRealTimeCollaboration;
 	delete page._wpCollaborationSync;
+	delete page._wpRtcSettings;
+	mockProviderOptions.length = 0;
 	jest.clearAllMocks();
 } );
 
@@ -174,6 +195,21 @@ describe( 'the plugin’s startup', () => {
 		// The review screens show what this engine set aside.
 		expect( review.registerConflictSource ).toHaveBeenCalledTimes( 1 );
 		expect( awareness.bootstrapSlowAwareness ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it.each( [
+		[ 'on when the site has no awareness interval', undefined, true ],
+		[ 'on when the interval is 0', 0, true ],
+		[ 'off when the site shows block presence instead', 2000, false ],
+	] )( 'turns live carets %s', ( _name, intervalMs, expected ) => {
+		if ( undefined !== intervalMs ) {
+			page._wpRtcSettings = { awarenessIntervalMs: intervalMs };
+		}
+
+		start();
+
+		expect( mockProviderOptions ).toHaveLength( 1 );
+		expect( mockProviderOptions[ 0 ].liveCarets ).toBe( expected );
 	} );
 
 	it( 'registers both transports', () => {

@@ -792,6 +792,17 @@ export function moveSelection(
 		return selection;
 	}
 
+	// Someone replaced the selected text. What they typed next would push
+	// the first end past the last one. The selection becomes a caret.
+	if (
+		isRange &&
+		selectionStart?.clientId === selectionEnd?.clientId &&
+		selectionStart?.attributeKey === selectionEnd?.attributeKey &&
+		( selectionStart?.offset ?? 0 ) > ( selectionEnd?.offset ?? 0 )
+	) {
+		return { ...selection, selectionStart: selectionEnd, selectionEnd };
+	}
+
 	return { ...selection, selectionStart, selectionEnd };
 }
 
