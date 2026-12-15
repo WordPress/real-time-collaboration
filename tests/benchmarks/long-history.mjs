@@ -27,7 +27,7 @@ for ( const token of process.argv.slice( 2 ) ) {
 }
 
 const ENV_CONFIG = process.env.BENCH_WPENV_CONFIG ?? '.wp-env.tests.json';
-const ENV_CWD = `wp-content/plugins/${ path.basename( process.cwd() ) }`;
+const ENV_CWD = 'real-time-collaboration';
 
 function wp( wpArgs ) {
 	return spawnSync(

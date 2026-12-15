@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
 import { select } from '@wordpress/data';
 import { store as blockEditorStore } from '@wordpress/block-editor';
-import { ReviewSurface } from '../../../src/review/components/review-surface';
+import { ReviewSurface } from '../../../plugins/real-time-collaboration/src/review/components/review-surface';
 
 // The hold answers whatever it is asked to consider, and records which
 // block it was asked about.
@@ -10,29 +10,36 @@ const mockAskedToHold = jest.fn();
 
 // Blocks named `rest-*` are the rest of a span whose card is on block
 // `first`; `rest-follows` continues a record that follows the typing.
-jest.mock( '../../../src/review/components/review-data', () => ( {
-	__esModule: true,
-	useConflictContinuation: ( clientId ) =>
-		clientId.startsWith( 'rest-' )
-			? {
-					conflict: {
-						...jest.requireActual( './fixtures' ).SECTION_CONFLICT,
-						followsTyping: 'rest-follows' === clientId,
-					},
-					firstClientId: 'first',
-			  }
-			: null,
-} ) );
-jest.mock( '../../../src/review/typing-hold', () => ( {
-	__esModule: true,
-	useTypingHold: ( clientId, canHold ) => {
-		mockAskedToHold( clientId, canHold );
-		return canHold;
-	},
-} ) );
+jest.mock(
+	'../../../plugins/real-time-collaboration/src/review/components/review-data',
+	() => ( {
+		__esModule: true,
+		useConflictContinuation: ( clientId ) =>
+			clientId.startsWith( 'rest-' )
+				? {
+						conflict: {
+							...jest.requireActual( './fixtures' )
+								.SECTION_CONFLICT,
+							followsTyping: 'rest-follows' === clientId,
+						},
+						firstClientId: 'first',
+				  }
+				: null,
+	} )
+);
+jest.mock(
+	'../../../plugins/real-time-collaboration/src/review/typing-hold',
+	() => ( {
+		__esModule: true,
+		useTypingHold: ( clientId, canHold ) => {
+			mockAskedToHold( clientId, canHold );
+			return canHold;
+		},
+	} )
+);
 
 // eslint-disable-next-line import/first -- After the mocks.
-import { withSpanBlocksFolded } from '../../../src/review/hooks/span-blocks';
+import { withSpanBlocksFolded } from '../../../plugins/real-time-collaboration/src/review/hooks/span-blocks';
 
 // The plugin's wrapper alone: the block editor package registers its own
 // block-list filters, which need a real block.

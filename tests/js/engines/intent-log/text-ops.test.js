@@ -34,7 +34,7 @@ import {
 	reverse,
 	shift,
 	splitAt,
-} from '../../../../src/engines/intent-log/text-ops.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/text-ops.js';
 import { formatOps, textOps } from './simulator.js';
 
 // A field with this text and the given format ranges.

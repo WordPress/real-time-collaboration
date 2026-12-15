@@ -1,7 +1,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MergeDialogBody } from '../../../src/review/components/merge-dialog';
+import { MergeDialogBody } from '../../../plugins/real-time-collaboration/src/review/components/merge-dialog';
 import { PARAGRAPH_CONFLICT, SECTION_CONFLICT, paragraph } from './fixtures';
 
 // The panes and the merged result render real blocks, so the block types

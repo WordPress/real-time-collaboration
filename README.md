@@ -86,7 +86,7 @@ tables and every session; deleting it drops them. See
 
 The plugin owns the whole server side: the engine and transport
 contracts and registries, room names and permissions, the REST routes,
-and the settings printed for the browser (`includes/server/`). Its
+and the settings printed for the browser (`plugins/real-time-collaboration/includes/server/`). Its
 engine and transports register through the `wp_rtc_engines` and
 `wp_rtc_transports` PHP filters, so other code can add its own.
 

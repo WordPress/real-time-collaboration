@@ -10,19 +10,22 @@ import {
 	createReplica,
 	INTENT_LOG_UPDATE_TYPES,
 	type Replica,
-} from '../../../src/replica/replica';
-import { createClient } from '../../../src/engines/intent-log/client.js';
-import { canonicalJson } from '../../../src/engines/intent-log/document.js';
+} from '../../../plugins/real-time-collaboration/src/replica/replica';
+import { createClient } from '../../../plugins/real-time-collaboration/src/engines/intent-log/client.js';
+import { canonicalJson } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../src/engines/intent-log/rebase.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import type {
 	IntentVerdict,
 	IntentEnvelope,
-} from '../../../src/engines/intent-log/engine-types';
-import type { EngineVerdict, EngineUpdate } from '../../../src/registry/types';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
+import type {
+	EngineVerdict,
+	EngineUpdate,
+} from '../../../plugins/real-time-collaboration/src/registry/types';
 import {
 	authorRandomIntent,
 	makeGenesisDoc,

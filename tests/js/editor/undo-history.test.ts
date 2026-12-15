@@ -6,10 +6,10 @@ import { describe, expect, it, jest } from '@jest/globals';
 /**
  * Internal dependencies
  */
-import { createIntentLogSession } from '../../../src/engines/intent-log-session';
-import { getBlock } from '../../../src/engines/intent-log/document.js';
-import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
-import { createUndoHistory } from '../../../src/editor/undo-history';
+import { createIntentLogSession } from '../../../plugins/real-time-collaboration/src/engines/intent-log-session';
+import { getBlock } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { changeOps } from '../../../plugins/real-time-collaboration/src/engines/intent-log/text-ops.js';
+import { createUndoHistory } from '../../../plugins/real-time-collaboration/src/editor/undo-history';
 import { connectToWire, createWireServer, type WireServer } from './wire';
 
 const BLOCKS = [

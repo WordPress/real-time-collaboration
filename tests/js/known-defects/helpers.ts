@@ -6,16 +6,16 @@ import {
 	deriveIntents,
 	type BridgeBlock,
 	type DerivedIntents,
-} from '../../../src/engines/intent-log-bridge';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log-bridge';
 import {
 	createDocument,
 	getBlock,
-} from '../../../src/engines/intent-log/document.js';
-import { createIntent } from '../../../src/engines/intent-log/intents.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { createIntent } from '../../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
 import type {
 	EngineDocument,
 	IntentEnvelope,
-} from '../../../src/engines/intent-log/engine-types';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
 
 /*
  * Shared helpers for the known-defect tests. Each test in this folder

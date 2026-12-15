@@ -37,7 +37,7 @@ For a paragraph reading “Doors open Friday at noon.”, send the following par
 
 To see a concurrent edit, have another user open the page and insert “now ” after “Doors ” between the two calls. Once their edit has synced, send the second call. The open editor should show “Doors now open Saturday at noon.”
 
-WordPress validates and merges the edits. Check `verdicts` for the result of each edit, in the order you sent them. Each result is `applied`, `held`, `discarded`, or `unknown` and may include a reason. To retry, resend the original IDs and payloads. Omitting `intents` or sending an empty array reads the current working copy. [Native intent types and payloads](../../src/engines/intent-log/intents.js)
+WordPress validates and merges the edits. Check `verdicts` for the result of each edit, in the order you sent them. Each result is `applied`, `held`, `discarded`, or `unknown` and may include a reason. To retry, resend the original IDs and payloads. Omitting `intents` or sending an empty array reads the current working copy. [Native intent types and payloads](../../plugins/real-time-collaboration/src/engines/intent-log/intents.js)
 
 ## Saving
 

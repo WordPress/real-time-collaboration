@@ -4,8 +4,8 @@ import userEvent from '@testing-library/user-event';
 import {
 	SequesteredBlockBody,
 	sequestrationOf,
-} from '../../../src/review/components/sequestered-block';
-import { canApproveUnfilteredHtml } from '../../../src/review/components/review-data';
+} from '../../../plugins/real-time-collaboration/src/review/components/sequestered-block';
+import { canApproveUnfilteredHtml } from '../../../plugins/real-time-collaboration/src/review/components/review-data';
 import { KSES_NEW } from './fixtures';
 
 describe( 'SequesteredBlockBody', () => {

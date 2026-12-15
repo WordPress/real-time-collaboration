@@ -28,16 +28,16 @@ import assert from 'node:assert/strict';
 import {
 	createDocument,
 	getBlock,
-} from '../../../../src/engines/intent-log/document.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 import {
 	IntentTypes,
 	createIntent,
-} from '../../../../src/engines/intent-log/intents.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
 import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../../src/engines/intent-log/rebase.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import {
 	authorIntent,
 	authorShown,
@@ -49,7 +49,7 @@ import {
 	setShown,
 	takeAnswers,
 	takeToSend,
-} from '../../../../src/engines/intent-log/client.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/client.js';
 import { textOps } from './simulator.js';
 
 // "quick" is at 4..9, "brown" at 10..15, "fox" at 16..19.

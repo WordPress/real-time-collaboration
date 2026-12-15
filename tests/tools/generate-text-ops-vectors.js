@@ -33,7 +33,7 @@ import {
 	overlaps,
 	shift,
 	splitAt,
-} from '../../src/engines/intent-log/text-ops.js';
+} from '../../plugins/real-time-collaboration/src/engines/intent-log/text-ops.js';
 import { mulberry32 } from '../js/engines/intent-log/simulator.js';
 
 // BMP text of one, two and three UTF-8 bytes, and emoji (surrogate pairs).

@@ -41,12 +41,12 @@ jobs:
           persist-credentials: false
           ref: ${{ matrix.pr.headBranchName }}
       - run: bash bin/sync-versions.sh
-      - name: Add new contributors to readme.txt
+      - name: Add new contributors to the plugin readme
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ matrix.pr.number }}
-        run: node .github/scripts/sync-contributors.js readme.txt
+        run: node .github/scripts/sync-contributors.js plugins/real-time-collaboration/readme.txt
       # Pushed with RELEASE_PLEASE_TOKEN, since a push under GITHUB_TOKEN starts no CI and the release PR's required checks would never report.
       - name: Commit synced versions back to the release PR
         env:

@@ -354,7 +354,7 @@ class Tests_Collaboration_WpWebSocketDaemonHosting extends WP_UnitTestCase {
 	}
 
 	public function test_the_daemon_never_calls_the_flush_that_empties_a_shared_cache() {
-		$source = file_get_contents( dirname( __DIR__, 2 ) . '/includes/transports/websocket/class-wp-websocket-sync-server.php' );
+		$source = file_get_contents( WP_RTC_PATH . 'includes/transports/websocket/class-wp-websocket-sync-server.php' );
 		$code   = implode(
 			'',
 			array_map(

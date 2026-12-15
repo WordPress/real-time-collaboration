@@ -1,31 +1,40 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
 import { applyFilters } from '@wordpress/hooks';
-import { ReviewSurface } from '../../../src/review/components/review-surface';
+import { ReviewSurface } from '../../../plugins/real-time-collaboration/src/review/components/review-surface';
 import { PARAGRAPH_CONFLICT } from './fixtures';
 
 // Every block reads as conflicted and as held, so the filters' only way
 // out is the review surface.
-jest.mock( '../../../src/review/components/conflict-block', () => ( {
-	__esModule: true,
-	default: () => <p>conflict card</p>,
-} ) );
-jest.mock( '../../../src/review/components/sequestered-block', () => ( {
-	__esModule: true,
-	default: () => <p>held card</p>,
-} ) );
+jest.mock(
+	'../../../plugins/real-time-collaboration/src/review/components/conflict-block',
+	() => ( {
+		__esModule: true,
+		default: () => <p>conflict card</p>,
+	} )
+);
+jest.mock(
+	'../../../plugins/real-time-collaboration/src/review/components/sequestered-block',
+	() => ( {
+		__esModule: true,
+		default: () => <p>held card</p>,
+	} )
+);
 // Only the hook the filter reads; the real module would load the
 // editor packages and their own BlockEdit filters.
-jest.mock( '../../../src/review/components/review-data', () => ( {
-	__esModule: true,
-	useBlockConflictsOfKind: ( clientId, kind ) =>
-		'merge' === kind
-			? [ jest.requireActual( './fixtures' ).PARAGRAPH_CONFLICT ]
-			: [],
-} ) );
+jest.mock(
+	'../../../plugins/real-time-collaboration/src/review/components/review-data',
+	() => ( {
+		__esModule: true,
+		useBlockConflictsOfKind: ( clientId, kind ) =>
+			'merge' === kind
+				? [ jest.requireActual( './fixtures' ).PARAGRAPH_CONFLICT ]
+				: [],
+	} )
+);
 
 // eslint-disable-next-line import/first -- After the mocks.
-import '../../../src/review/hooks/review-cards';
+import '../../../plugins/real-time-collaboration/src/review/hooks/review-cards';
 
 const BlockEdit = () => <p>block content</p>;
 

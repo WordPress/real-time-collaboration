@@ -13,8 +13,8 @@ import {
 	type SyncPayload,
 	type SyncResponse,
 	type SyncUpdate,
-} from '../../../../src/transports/http-polling/types';
-import { createIntentLogSession } from '../../../../src/engines/intent-log-session';
+} from '../../../../plugins/real-time-collaboration/src/transports/http-polling/types';
+import { createIntentLogSession } from '../../../../plugins/real-time-collaboration/src/engines/intent-log-session';
 
 // Mock all external dependencies before imports.
 jest.mock( '@wordpress/hooks', () => ( {
@@ -24,28 +24,34 @@ jest.mock( '@wordpress/hooks', () => ( {
 	),
 } ) );
 
-jest.mock( '../../../../src/transports/http-polling/config', () => ( {
-	...( jest.requireActual(
-		'../../../../src/transports/http-polling/config'
-	) as object ),
-	MAX_UPDATE_SIZE_IN_BYTES: 2048,
-	// Shrink the per-request room cap so rotation tests don't need 50+
-	// registered rooms. Existing tests register at most 2 rooms and
-	// stay well under this cap.
-	MAX_ROOMS_PER_REQUEST: 10,
-	MAX_SYNC_REQUEST_BODY_SIZE_IN_BYTES: 1000,
-	// Keep the dynamic-shrink floor below MAX so the halving logic in the
-	// 413 retry path has room to actually halve.
-	MIN_SYNC_REQUEST_BODY_SIZE_IN_BYTES: 100,
-} ) );
+jest.mock(
+	'../../../../plugins/real-time-collaboration/src/transports/http-polling/config',
+	() => ( {
+		...( jest.requireActual(
+			'../../../../plugins/real-time-collaboration/src/transports/http-polling/config'
+		) as object ),
+		MAX_UPDATE_SIZE_IN_BYTES: 2048,
+		// Shrink the per-request room cap so rotation tests don't need 50+
+		// registered rooms. Existing tests register at most 2 rooms and
+		// stay well under this cap.
+		MAX_ROOMS_PER_REQUEST: 10,
+		MAX_SYNC_REQUEST_BODY_SIZE_IN_BYTES: 1000,
+		// Keep the dynamic-shrink floor below MAX so the halving logic in the
+		// 413 retry path has room to actually halve.
+		MIN_SYNC_REQUEST_BODY_SIZE_IN_BYTES: 100,
+	} )
+);
 
-jest.mock( '../../../../src/transports/http-polling/utils', () => ( {
-	...( jest.requireActual(
-		'../../../../src/transports/http-polling/utils'
-	) as object ),
-	postSyncUpdate: jest.fn(),
-	postSyncUpdateNonBlocking: jest.fn(),
-} ) );
+jest.mock(
+	'../../../../plugins/real-time-collaboration/src/transports/http-polling/utils',
+	() => ( {
+		...( jest.requireActual(
+			'../../../../plugins/real-time-collaboration/src/transports/http-polling/utils'
+		) as object ),
+		postSyncUpdate: jest.fn(),
+		postSyncUpdateNonBlocking: jest.fn(),
+	} )
+);
 
 interface PollingManager {
 	registerRoom: ( options: {
@@ -197,13 +203,13 @@ function getServerAwareness(
 describe( 'polling-manager', () => {
 	let pollingManager: PollingManager;
 	let mockPostSyncUpdate: jest.Mock<
-		typeof import('../../../../src/transports/http-polling/utils').postSyncUpdate
+		typeof import('../../../../plugins/real-time-collaboration/src/transports/http-polling/utils').postSyncUpdate
 	>;
 	let mockPostSyncUpdateNonBlocking: jest.Mock<
-		typeof import('../../../../src/transports/http-polling/utils').postSyncUpdateNonBlocking
+		typeof import('../../../../plugins/real-time-collaboration/src/transports/http-polling/utils').postSyncUpdateNonBlocking
 	>;
 	let mockApplyFilters: jest.Mock;
-	let inspector: typeof import('../../../../src/transports/http-polling/../../../src/debug/inspector').syncDebugApi;
+	let inspector: typeof import('../../../../plugins/real-time-collaboration/src/transports/http-polling/../../../src/debug/inspector').syncDebugApi;
 
 	beforeEach( () => {
 		jest.useFakeTimers();
@@ -211,17 +217,17 @@ describe( 'polling-manager', () => {
 		// Use isolateModules so each test gets fresh module-level state
 		// (isPolling, pollingTimeoutId, roomStates, etc.).
 		jest.isolateModules( () => {
-			const managerModule = require( '../../../../src/transports/http-polling/polling-manager' );
+			const managerModule = require( '../../../../plugins/real-time-collaboration/src/transports/http-polling/polling-manager' );
 			pollingManager = managerModule.pollingManager;
 			mockPostSyncUpdate =
-				require( '../../../../src/transports/http-polling/utils' ).postSyncUpdate;
+				require( '../../../../plugins/real-time-collaboration/src/transports/http-polling/utils' ).postSyncUpdate;
 			mockPostSyncUpdateNonBlocking =
-				require( '../../../../src/transports/http-polling/utils' ).postSyncUpdateNonBlocking;
+				require( '../../../../plugins/real-time-collaboration/src/transports/http-polling/utils' ).postSyncUpdateNonBlocking;
 			mockApplyFilters = require( '@wordpress/hooks' ).applyFilters;
 			// Same isolated registry as the polling manager: the inspector
 			// buffer must be the instance the tap writes to.
 			inspector =
-				require( '../../../../src/debug/inspector' ).syncDebugApi;
+				require( '../../../../plugins/real-time-collaboration/src/debug/inspector' ).syncDebugApi;
 		} );
 	} );
 

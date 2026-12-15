@@ -5,7 +5,7 @@ import {
 	gridToTableAttributes,
 	mergedGridFromModel,
 	mergeTableGrids,
-} from '../../../src/review/components/merge-table-grids';
+} from '../../../plugins/real-time-collaboration/src/review/components/merge-table-grids';
 import { TABLE_GRIDS } from './fixtures';
 
 const { base, yours, current } = TABLE_GRIDS;

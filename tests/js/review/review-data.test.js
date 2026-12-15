@@ -3,7 +3,7 @@ import {
 	canApproveUnfilteredHtml,
 	conflictContinuingOnBlock,
 	conflictsTargetingBlock,
-} from '../../../src/review/components/review-data';
+} from '../../../plugins/real-time-collaboration/src/review/components/review-data';
 
 /*
  * A two-level document: a paragraph, then a group holding two paragraphs.

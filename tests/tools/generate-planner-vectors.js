@@ -23,12 +23,12 @@
  * machine yields identical output.
  */
 
-import { canonicalJson } from '../../src/engines/intent-log/document.js';
+import { canonicalJson } from '../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../src/engines/intent-log/rebase.js';
+} from '../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import {
 	makeGenesisDoc,
 	runSimulation,
@@ -38,7 +38,7 @@ import {
 import {
 	createIntent,
 	IntentTypes,
-} from '../../src/engines/intent-log/intents.js';
+} from '../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
 import { genesisSyncId } from '../js/engines/intent-log/genesis-sync-id.js';
 
 const CASES = [];

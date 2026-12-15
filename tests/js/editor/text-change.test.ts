@@ -9,7 +9,7 @@ import { describe, expect, it } from '@jest/globals';
 import {
 	applyTextChange,
 	findTextChange,
-} from '../../../src/editor/text-change';
+} from '../../../plugins/real-time-collaboration/src/editor/text-change';
 
 const GRIN = '\u{1F600}';
 const BEAM = '\u{1F601}';

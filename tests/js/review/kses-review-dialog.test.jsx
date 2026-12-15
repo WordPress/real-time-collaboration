@@ -1,7 +1,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { KsesReviewDialogBody } from '../../../src/review/components/kses-review-dialog';
+import { KsesReviewDialogBody } from '../../../plugins/real-time-collaboration/src/review/components/kses-review-dialog';
 import { KSES_NEW, KSES_UPDATE } from './fixtures';
 
 const noop = () => {};

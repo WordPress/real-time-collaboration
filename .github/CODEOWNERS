@@ -1,2 +1,6 @@
 # These people will be requested for review when someone opens a pull request.
 * @chriszarate @alecgeatches @josephfusco
+
+# WordPress VIP specific.
+/examples/wpvip/ @chriszarate @alecgeatches
+/docs/wpvip.md @chriszarate @alecgeatches

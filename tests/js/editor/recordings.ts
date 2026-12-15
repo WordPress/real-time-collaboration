@@ -10,29 +10,29 @@ import { join } from 'path';
 import {
 	blockToEngineSpec,
 	type BridgeBlock,
-} from '../../../src/engines/intent-log-bridge';
-import { createDocument } from '../../../src/engines/intent-log/document.js';
-import { htmlToField } from '../../../src/engines/intent-log/rich-text.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log-bridge';
+import { createDocument } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { htmlToField } from '../../../plugins/real-time-collaboration/src/engines/intent-log/rich-text.js';
 import type {
 	EngineBlock,
 	EngineDocument,
 	EngineField,
-} from '../../../src/engines/intent-log/engine-types';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
 import {
 	captureBlockOperations,
 	type CaptureCounters,
 	type CapturedIntent,
-} from '../../../src/editor/capture';
+} from '../../../plugins/real-time-collaboration/src/editor/capture';
 import type {
 	BlockOperation,
 	EditBatch,
 	EditorBlock,
 	EditorSelection,
-} from '../../../src/editor/gutenberg-contract';
+} from '../../../plugins/real-time-collaboration/src/editor/gutenberg-contract';
 import {
 	createBlockIdentityTable,
 	type BlockIdentityTable,
-} from '../../../src/editor/identity';
+} from '../../../plugins/real-time-collaboration/src/editor/identity';
 
 /*
  * Helpers that replay the recorded edit batches in

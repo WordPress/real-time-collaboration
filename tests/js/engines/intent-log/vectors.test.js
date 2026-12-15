@@ -13,12 +13,12 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { canonicalJson } from '../../../../src/engines/intent-log/document.js';
+import { canonicalJson } from '../../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../../src/engines/intent-log/rebase.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import { makeGenesisDoc } from './simulator.js';
 
 const vectors = JSON.parse(

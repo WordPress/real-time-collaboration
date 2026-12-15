@@ -10,21 +10,21 @@ import {
 	createIntentLogSession,
 	INTENT_LOG_UPDATE_TYPES,
 	type IntentLogSession,
-} from '../../../src/engines/intent-log-session';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log-session';
 import {
 	createDocument,
 	getBlock,
-} from '../../../src/engines/intent-log/document.js';
-import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { changeOps } from '../../../plugins/real-time-collaboration/src/engines/intent-log/text-ops.js';
 import type {
 	IntentEnvelope,
 	TextOp,
-} from '../../../src/engines/intent-log/engine-types';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
 import {
 	deriveInverse,
 	deriveInverses,
-} from '../../../src/engines/intent-log-undo';
-import { createUndoHistory } from '../../../src/editor/undo-history';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log-undo';
+import { createUndoHistory } from '../../../plugins/real-time-collaboration/src/editor/undo-history';
 import {
 	connectToWire,
 	createWireServer,

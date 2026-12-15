@@ -1,9 +1,9 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import * as revisionsDiff from '../../../src/review/revisions-diff';
-import { MergeDialogBody } from '../../../src/review/components/merge-dialog';
-import { KsesReviewDialogBody } from '../../../src/review/components/kses-review-dialog';
+import * as revisionsDiff from '../../../plugins/real-time-collaboration/src/review/revisions-diff';
+import { MergeDialogBody } from '../../../plugins/real-time-collaboration/src/review/components/merge-dialog';
+import { KsesReviewDialogBody } from '../../../plugins/real-time-collaboration/src/review/components/kses-review-dialog';
 import {
 	KSES_NEW,
 	KSES_UPDATE,

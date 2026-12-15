@@ -32,7 +32,7 @@
     "checkJs": true,
     "types": [ "@wordpress/element" ]
   },
-  "include": [ "src/**/*", "tests/js/**/*" ],
+  "include": [ "plugins/real-time-collaboration/src/**/*", "tests/js/**/*" ],
   "exclude": [
     "node_modules",
     "build",

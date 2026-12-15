@@ -11,7 +11,7 @@ import {
 	encodeFormat,
 	fieldToHtml,
 	htmlToField,
-} from '../../../../src/engines/intent-log/rich-text.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/rich-text.js';
 
 const OBJ = '￼';
 

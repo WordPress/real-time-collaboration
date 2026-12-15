@@ -3,13 +3,13 @@ import { formatOps, textOps, verifyEffect } from './simulator.js';
 import {
 	createDocument,
 	getBlock,
-} from '../../../../src/engines/intent-log/document.js';
-import { createIntent } from '../../../../src/engines/intent-log/intents.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { createIntent } from '../../../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
 import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../../src/engines/intent-log/rebase.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 
 let nextId;
 beforeEach( () => {

@@ -1,4 +1,9 @@
 /**
+ * External dependencies
+ */
+const path = require( 'path' );
+
+/**
  * WordPress dependencies
  */
 const defaultConfig = require( '@wordpress/scripts/config/webpack.config' );
@@ -15,6 +20,13 @@ const defaultConfig = require( '@wordpress/scripts/config/webpack.config' );
 module.exports = {
 	...defaultConfig,
 	entry: {
-		'wp-rtc': './src/index.ts',
+		'wp-rtc': path.resolve(
+			__dirname,
+			'plugins/real-time-collaboration/src/index.ts'
+		),
+	},
+	output: {
+		...defaultConfig.output,
+		path: path.resolve( __dirname, 'plugins/real-time-collaboration/build' ),
 	},
 };

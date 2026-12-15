@@ -4,8 +4,8 @@ import userEvent from '@testing-library/user-event';
 import {
 	ConflictBlockBody,
 	plainText,
-} from '../../../src/review/components/conflict-block';
-import '../../../src/review/register-views';
+} from '../../../plugins/real-time-collaboration/src/review/components/conflict-block';
+import '../../../plugins/real-time-collaboration/src/review/register-views';
 import {
 	PARAGRAPH_CONFLICT,
 	SECTION_CONFLICT,

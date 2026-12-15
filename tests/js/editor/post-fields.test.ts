@@ -6,8 +6,8 @@ import { describe, expect, it } from '@jest/globals';
 /**
  * Internal dependencies
  */
-import { createDocument } from '../../../src/engines/intent-log/document.js';
-import type { EngineDocument } from '../../../src/engines/intent-log/engine-types';
+import { createDocument } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import type { EngineDocument } from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
 import {
 	addPostFieldTaxonomies,
 	capturePostFields,
@@ -16,7 +16,7 @@ import {
 	forgetSeenPostFields,
 	postFieldEditsToPush,
 	serverChangedFields,
-} from '../../../src/editor/post-fields';
+} from '../../../plugins/real-time-collaboration/src/editor/post-fields';
 
 /**
  * A document that holds only properties.

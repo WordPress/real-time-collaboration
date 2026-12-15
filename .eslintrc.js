@@ -10,7 +10,7 @@ module.exports = {
 	root: true,
 	extends: [ 'plugin:@wordpress/eslint-plugin/recommended' ],
 	// The pinned Gutenberg subtree and generated output are never linted here.
-	ignorePatterns: [ 'gutenberg/**', 'build/**', 'vendor/**' ],
+	ignorePatterns: [ 'gutenberg/**', 'plugins/real-time-collaboration/build/**', 'vendor/**' ],
 	settings: {
 		'import/resolver': {
 			node: {
@@ -26,7 +26,7 @@ module.exports = {
 		{
 			// The engine and the room state know nothing about the editor
 			// or WordPress, so they can run in Node and in tests alone.
-			files: [ 'src/engines/**', 'src/replica/**' ],
+			files: [ 'plugins/real-time-collaboration/src/engines/**', 'plugins/real-time-collaboration/src/replica/**' ],
 			rules: {
 				'no-restricted-imports': [
 					'error',
@@ -35,7 +35,7 @@ module.exports = {
 							{
 								group: [ '@wordpress/*' ],
 								message:
-									'The engine and the room state must not import WordPress packages. Code that talks to the editor belongs in src/editor/.',
+									'The engine and the room state must not import WordPress packages. Code that talks to the editor belongs in plugins/real-time-collaboration/src/editor/.',
 							},
 						],
 					},
@@ -45,7 +45,7 @@ module.exports = {
 		{
 			// A transport only sends and receives. It may make requests
 			// and read the public filters, and nothing else.
-			files: [ 'src/transports/**', 'src/registry/**' ],
+			files: [ 'plugins/real-time-collaboration/src/transports/**', 'plugins/real-time-collaboration/src/registry/**' ],
 			rules: {
 				'no-restricted-imports': [
 					'error',
@@ -58,7 +58,7 @@ module.exports = {
 									'!@wordpress/hooks',
 								],
 								message:
-									'Transports and the registries may import only @wordpress/api-fetch and @wordpress/hooks. Code that talks to the editor belongs in src/editor/.',
+									'Transports and the registries may import only @wordpress/api-fetch and @wordpress/hooks. Code that talks to the editor belongs in plugins/real-time-collaboration/src/editor/.',
 							},
 						],
 					},
@@ -67,12 +67,12 @@ module.exports = {
 		},
 		{
 			// Everything the plugin takes from Gutenberg that is not
-			// public goes through src/editor/gutenberg-contract.ts.
+			// public goes through plugins/real-time-collaboration/src/editor/gutenberg-contract.ts.
 			files: [
-				'src/awareness/**',
-				'src/review/**',
-				'src/debug/**',
-				'src/index.ts',
+				'plugins/real-time-collaboration/src/awareness/**',
+				'plugins/real-time-collaboration/src/review/**',
+				'plugins/real-time-collaboration/src/debug/**',
+				'plugins/real-time-collaboration/src/index.ts',
 			],
 			rules: {
 				'no-restricted-imports': [
@@ -82,7 +82,7 @@ module.exports = {
 							{
 								name: '@wordpress/private-apis',
 								message:
-									'Read private Gutenberg APIs through src/editor/ only.',
+									'Read private Gutenberg APIs through plugins/real-time-collaboration/src/editor/ only.',
 							},
 						],
 					},
@@ -116,7 +116,7 @@ module.exports = {
 			// (its harness lives in tests/js/engines/intent-log/, its vector
 			// generators in tests/tools/), so give it the Node and modern-ES
 			// globals rather than this plugin's browser env.
-			files: [ 'src/engines/intent-log/**/*.js' ],
+			files: [ 'plugins/real-time-collaboration/src/engines/intent-log/**/*.js' ],
 			env: {
 				browser: true,
 				es2021: true,

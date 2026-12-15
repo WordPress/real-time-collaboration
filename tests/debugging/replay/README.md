@@ -103,7 +103,7 @@ list. Environment: `WP_BASE_URL` (default
 ## Gating and the server-side metrics
 
 Capture and the per-request benchmark log live in
-`includes/diagnostics/` and load only on local/development sites or under
+`plugins/real-time-collaboration/includes/diagnostics/` and load only on local/development sites or under
 the `WP_RTC_DIAGNOSTICS` constant — never in the
 production path. Replayed requests carry the community harness's tags
 (`X-RTC-Test`, `X-RTC-Scenario`), so the request log records dispatch

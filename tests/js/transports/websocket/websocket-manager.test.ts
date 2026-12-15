@@ -15,21 +15,24 @@ import { addFilter, removeFilter } from '@wordpress/hooks';
 import {
 	websocketManager,
 	resetWebSocketManagerForTesting,
-} from '../../../../src/transports/websocket/websocket-manager';
-import type { EngineSessionCodec } from '../../../../src/registry/types';
+} from '../../../../plugins/real-time-collaboration/src/transports/websocket/websocket-manager';
+import type { EngineSessionCodec } from '../../../../plugins/real-time-collaboration/src/registry/types';
 
 jest.mock( '@wordpress/api-fetch' );
 
-jest.mock( '../../../../src/transports/http-polling/polling-manager', () => ( {
-	pollingManager: {
-		registerRoom: jest.fn(),
-		releaseRoom: jest.fn( async () => ( { cursor: 0 } ) ),
-		unregisterRoom: jest.fn(),
-	},
-} ) );
+jest.mock(
+	'../../../../plugins/real-time-collaboration/src/transports/http-polling/polling-manager',
+	() => ( {
+		pollingManager: {
+			registerRoom: jest.fn(),
+			releaseRoom: jest.fn( async () => ( { cursor: 0 } ) ),
+			unregisterRoom: jest.fn(),
+		},
+	} )
+);
 // The mocked module (jest.mock is hoisted above the imports).
 const mockPolling = (
-	require( '../../../../src/transports/http-polling/polling-manager' ) as {
+	require( '../../../../plugins/real-time-collaboration/src/transports/http-polling/polling-manager' ) as {
 		pollingManager: {
 			registerRoom: jest.Mock;
 			releaseRoom: jest.Mock;

@@ -4,12 +4,12 @@ import {
 	canonicalJson,
 	createDocument,
 	getBlock,
-} from '../../../../src/engines/intent-log/document.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 import {
 	IntentTypes,
 	createIntent,
-} from '../../../../src/engines/intent-log/intents.js';
-import { applyIntent } from '../../../../src/engines/intent-log/reducer.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
+import { applyIntent } from '../../../../plugins/real-time-collaboration/src/engines/intent-log/reducer.js';
 import {
 	HOLD_REASONS,
 	HELD_BY_TAB_REASONS,
@@ -25,7 +25,7 @@ import {
 	planBatch,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../../src/engines/intent-log/rebase.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import { formatOps, textOps } from './simulator.js';
 
 const baseDoc = () =>

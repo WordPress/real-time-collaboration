@@ -12,7 +12,7 @@ import {
 	richTextFields,
 	saveMarkup,
 	withAttributeDefaults,
-} from '../../../src/editor/block-types';
+} from '../../../plugins/real-time-collaboration/src/editor/block-types';
 
 /*
  * A stand-in for the editor's block registry. Block registration is the

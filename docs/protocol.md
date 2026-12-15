@@ -6,7 +6,7 @@ and any updates to store. The server answers with the newer rows, a
 verdict on each update, and who is present. The transport moves
 `{ type, data }` updates without reading them; the active engine gives
 them meaning. The intent-log vocabulary itself is in
-[`src/engines/intent-log/SPEC.md`](../src/engines/intent-log/SPEC.md).
+[`plugins/real-time-collaboration/src/engines/intent-log/SPEC.md`](../plugins/real-time-collaboration/src/engines/intent-log/SPEC.md).
 
 ## Routes
 
@@ -28,7 +28,7 @@ to upgrade to a WebSocket. With `--metrics-port` it answers
 
 One request carries up to 50 rooms in at most 16 MB (the client packs
 to 15 MB and shrinks to a 2 MB floor on "too large"); one encoded update
-is at most 1 MB. Shapes: `src/transports/http-polling/types.ts`.
+is at most 1 MB. Shapes: `plugins/real-time-collaboration/src/transports/http-polling/types.ts`.
 
 ```json
 { "rooms": [ { "room": "postType/post:123", "client_id": 12345, "afterRowId": 987654,
@@ -225,7 +225,7 @@ reach the open editors. PHP on the same site passes
 **Send edits.** The writer uses `POST /wp-rtc/v1/updates` exactly as a
 tab does: it reads the room from `"afterRowId": 0`, keeps its own copy of
 the document, and sends `intent` updates. Nothing is saved to the post.
-The plugin's core (`src/engines/intent-log/`) is plain JavaScript that
+The plugin's core (`plugins/real-time-collaboration/src/engines/intent-log/`) is plain JavaScript that
 runs under Node, so a Node writer can use it for the copy and for the
 one-group-at-a-time rule.
 
@@ -275,15 +275,15 @@ override a room through `wp_rtc_engine_for_room`; the protocol and room-lineage
 checks still apply. An extension engine has two pieces:
 
 - A PHP class implementing `WP_RTC_Engine`
-  (`includes/server/interface-wp-rtc-engine.php`):
+  (`plugins/real-time-collaboration/includes/server/interface-wp-rtc-engine.php`):
   `get_slug`, `get_protocol_version`, `get_update_types`,
   `handle_updates`, `get_updates_since`. Register it on the
   `wp_rtc_engines` filter.
-- A JavaScript engine registration (`src/registry/engines.ts`): a
+- A JavaScript engine registration (`plugins/real-time-collaboration/src/registry/engines.ts`): a
   slug, a protocol version, and `createProvider`, which returns the
   object core-data calls for loads, edits, saves and undo (its shape is
-  in `src/editor/gutenberg-contract.ts`). Register it with
-  `registerSyncEngine`, as `src/index.ts` does, or through the
+  in `plugins/real-time-collaboration/src/editor/gutenberg-contract.ts`). Register it with
+  `registerSyncEngine`, as `plugins/real-time-collaboration/src/index.ts` does, or through the
   `sync.engines` filter.
 - Give a new room its starting field values from
   `WP_RTC_Post_Genesis_Props`, and register a benchmark profile on
@@ -293,8 +293,8 @@ A transport is a `WP_RTC_Transport` (`get_slug`,
 `get_protocol_version`, `register_routes`) on the `wp_rtc_transports`
 filter, plus a provider factory registered with
 `registerSyncTransport`. The websocket transport
-(`includes/transports/websocket/class-wp-websocket-sync-transport.php`
-and `src/transports/websocket/websocket-provider.ts`) is the model.
+(`plugins/real-time-collaboration/includes/transports/websocket/class-wp-websocket-sync-transport.php`
+and `plugins/real-time-collaboration/src/transports/websocket/websocket-provider.ts`) is the model.
 Every filter and action the plugin offers:
 `grep -rn "apply_filters\|do_action" includes`.
 
