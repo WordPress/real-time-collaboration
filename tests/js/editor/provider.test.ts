@@ -1054,6 +1054,81 @@ describe( 'provider: undo', () => {
 		);
 	} );
 
+	it( 'puts the caret in front of the whole word an undone forward-Delete burst brings back', async () => {
+		const tab = await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
+
+		placeCaret( tab, 0 ); // the caret sat in front of the whole word
+
+		// Forward-delete "One" from offset 0 in a burst: the first key starts
+		// the step, the rest join it (isCached), all with the caret in front.
+		const remaining = [ 'ne', 'e', '' ];
+		remaining.forEach( ( value, index ) => {
+			tab.edit(
+				[
+					{
+						type: 'set-attribute',
+						clientId: 'c-1',
+						attribute: 'content',
+						previousValue:
+							index === 0 ? 'One' : remaining[ index - 1 ],
+						value,
+					},
+				],
+				{ isCached: index > 0 },
+				caretAt( 'c-1', 0 )
+			);
+		} );
+		tab.sync();
+		placeCaret( tab, 2 ); // move it away so the undo's placement shows
+
+		tab.provider.undoHistory?.undo( 'postType', 'post', 1 );
+		tab.sync();
+		expect( tab.blocks()[ 0 ].attributes.content ).toBe( 'One' );
+		// In front of the whole restored word, at offset 0 — not mid-word.
+		expect( tab.pushes.at( -1 )?.selection ).toMatchObject(
+			caretAt( 'c-1', 0 )
+		);
+	} );
+
+	it( 'restores a Backspaced word in order, caret behind it', async () => {
+		const tab = await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
+
+		placeCaret( tab, 3 ); // the caret sat after the whole word
+
+		// Backspace "One" from the end in a burst: deletes run right-to-left,
+		// the opposite of a forward-Delete burst. The undo must still bring
+		// the text back in order, not mirrored.
+		const remaining: Array< [ string, string, number ] > = [
+			[ 'One', 'On', 2 ],
+			[ 'On', 'O', 1 ],
+			[ 'O', '', 0 ],
+		];
+		remaining.forEach( ( [ previousValue, value, caret ], index ) => {
+			tab.edit(
+				[
+					{
+						type: 'set-attribute',
+						clientId: 'c-1',
+						attribute: 'content',
+						previousValue,
+						value,
+					},
+				],
+				{ isCached: index > 0 },
+				caretAt( 'c-1', caret )
+			);
+		} );
+		tab.sync();
+
+		tab.provider.undoHistory?.undo( 'postType', 'post', 1 );
+		tab.sync();
+		expect( tab.blocks()[ 0 ].attributes.content ).toBe( 'One' );
+		// Behind the restored word, where a Backspace's undo leaves it.
+		expect( tab.pushes.at( -1 )?.selection ).toMatchObject(
+			caretAt( 'c-1', 3 )
+		);
+	} );
+
 	it( 'still puts the caret behind the text an undone Backspace brings back', async () => {
 		const tab = await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
 

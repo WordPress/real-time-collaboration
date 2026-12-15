@@ -403,7 +403,7 @@ export interface Replica {
 	 */
 	authorShown: (
 		intents: AuthoredEdit[],
-		options?: { txnId?: string }
+		options?: { txnId?: string; undoIgnore?: boolean }
 	) => IntentEnvelope[];
 
 	/**
@@ -412,7 +412,11 @@ export interface Replica {
 	 */
 	authorAt: (
 		intents: AuthoredEdit[],
-		options: { seq: number; txnId?: string }
+		options: {
+			seq: number;
+			txnId?: string;
+			reverseOf?: ReadonlySet< string >;
+		}
 	) => IntentEnvelope[];
 
 	/**
@@ -1634,6 +1638,17 @@ export function createReplica(
 				)
 			);
 
+			if ( options.undoIgnore ) {
+				// The editor marked these as not to be undone (reconciliation
+				// and whole-content-save writes). They are never on an undo
+				// stack, so an undo inverse moved past them must still be
+				// rebased over them, not treated as already-undone (see
+				// authorAt).
+				for ( const envelope of authored ) {
+					current.ownNonUndoableIntentIds.add( envelope.intentId );
+				}
+			}
+
 			together( () => {
 				authored.forEach( addEdit );
 				afterCore();
@@ -1670,7 +1685,8 @@ export function createReplica(
 						txnId: options.txnId,
 					} )
 				),
-				seq
+				seq,
+				options.reverseOf ? new Set( options.reverseOf ) : undefined
 			);
 
 			together( () => {

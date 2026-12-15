@@ -92,6 +92,22 @@ function harness( userId = 1, clientId = 11, options: WireLinkOptions = {} ) {
 
 		return envelopes;
 	};
+	/**
+	 * Makes a local edit that joins the current undo step, the way the
+	 * provider does for a change still in progress (a later key of a run).
+	 *
+	 * @param intents The edits.
+	 * @return The edits as the session sent them.
+	 */
+	const editMore = (
+		intents: Array< { type: string; payload: Record< string, unknown > } >
+	) => {
+		const envelopes = session.authorFromEditor( intents );
+
+		history.record( session, envelopes, false );
+
+		return envelopes;
+	};
 	const undo = {
 		undo: () => history.undo( session ),
 		redo: () => history.redo( session ),
@@ -100,7 +116,7 @@ function harness( userId = 1, clientId = 11, options: WireLinkOptions = {} ) {
 	const serverText = ( syncId: string, field = 'content' ) =>
 		getBlock( wire.doc(), syncId )?.fields[ field ]?.text;
 
-	return { wire, session, link, undo, edit, serverText };
+	return { wire, session, link, undo, edit, editMore, serverText };
 }
 
 describe( 'undo: the reverse of one text edit', () => {
@@ -362,6 +378,143 @@ describe( 'undo: the reverse edits', () => {
 		expect( session.getDocument() ).toEqual( wire.doc() );
 	} );
 
+	it( 'undo of a burst of same-spot forward Deletes restores the text in order', () => {
+		// A burst of forward Deletes at one spot coalesces into one undo
+		// step. Reversing them must put the letters back in their original
+		// order, not mirrored (issue #206).
+		const { link, undo, edit, editMore, serverText } = harness();
+
+		// Caret before "Hello"; Delete five times to remove the word. Each
+		// keystroke is its own batch, all in one step.
+		edit( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 0, 1, '' ),
+				},
+			},
+		] );
+		link.settle();
+		for ( let i = 0; i < 4; i++ ) {
+			editMore( [
+				{
+					type: 'edit_text',
+					payload: {
+						syncId: 'p1',
+						field: 'content',
+						ops: changeOps( 0, 1, '' ),
+					},
+				},
+			] );
+			link.settle();
+		}
+		expect( serverText( 'p1' ) ).toBe( ' world' );
+
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
+	} );
+
+	it( 'undo of a burst of Backspaces restores the text in order', () => {
+		// Backspace removes right-to-left, the opposite of the forward-Delete
+		// burst above. Reversing the run must still put the letters back in
+		// their original order, not mirrored (the pair guards both gestures).
+		const { link, undo, edit, editMore, serverText } = harness();
+
+		// Caret after "Hello world"; Backspace five times to remove "world".
+		// Each keystroke removes the character before the caret.
+		edit( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 10, 1, '' ),
+				},
+			},
+		] );
+		link.settle();
+		for ( let offset = 9; offset >= 6; offset-- ) {
+			editMore( [
+				{
+					type: 'edit_text',
+					payload: {
+						syncId: 'p1',
+						field: 'content',
+						ops: changeOps( offset, 1, '' ),
+					},
+				},
+			] );
+			link.settle();
+		}
+		expect( serverText( 'p1' ) ).toBe( 'Hello ' );
+
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
+	} );
+
+	it( 'a second undo after undoing a forward-Delete burst takes back the whole typed run', () => {
+		// The person types a run, forward-Deletes part of it as a burst,
+		// then undoes twice. The first undo brings the deleted text back;
+		// the second must take back the WHOLE typed run and restore what was
+		// there before it — never strand the text that sat ahead of the
+		// deleted spot (issue #207). Redo is the exact inverse.
+		const { link, undo, edit, editMore, serverText } = harness();
+		const base = 'Hello world'.length; // 11
+		const op = ( offset: number, del: number, ins: string ) => ( {
+			type: 'edit_text',
+			payload: {
+				syncId: 'p1',
+				field: 'content',
+				ops: changeOps( offset, del, ins ),
+			},
+		} );
+
+		// Type " 12345" at the end of the paragraph, one key per batch, all
+		// in one undo step.
+		const typed = ' 12345';
+		edit( [ op( base, 0, typed[ 0 ] ) ] );
+		link.settle();
+		for ( let i = 1; i < typed.length; i++ ) {
+			editMore( [ op( base + i, 0, typed[ i ] ) ] );
+			link.settle();
+		}
+		expect( serverText( 'p1' ) ).toBe( 'Hello world 12345' );
+
+		// Caret before the first digit (offset 12); forward-Delete the five
+		// digits in a burst, all in one undo step.
+		edit( [ op( base + 1, 1, '' ) ] );
+		link.settle();
+		for ( let i = 0; i < 4; i++ ) {
+			editMore( [ op( base + 1, 1, '' ) ] );
+			link.settle();
+		}
+		expect( serverText( 'p1' ) ).toBe( 'Hello world ' );
+
+		// First undo: the digits come back, in order.
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world 12345' );
+
+		// Second undo: the whole typed run is taken back, leaving the text
+		// that was there before it — not the leading text stripped away.
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
+
+		// Redo retraces the two undos exactly.
+		undo.redo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world 12345' );
+
+		undo.redo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world ' );
+	} );
+
 	it( 'a settled text edit undoes and redoes, converging on the server', () => {
 		const { link, undo, edit, serverText } = harness();
 
@@ -521,6 +674,64 @@ describe( 'undo: the reverse edits', () => {
 		alice.link.settle();
 		// Alice's words came out; Bob's survived the rebase.
 		expect( alice.serverText( 'p1' ) ).toBe( 'BOB Hello world' );
+	} );
+
+	it( 'undo of a step a peer row split reverses both own edits, not just the later one (#209)', () => {
+		// One Alice step holds two edits, with a Bob row between them, so the
+		// step is reversed edit by edit rather than as a run. The inverse of
+		// the earlier edit must rebase over Alice's own later edit of the same
+		// step (not yet undone), or it strands the earlier one.
+		const alice = harness( 1, 11 );
+		const bobSession = createIntentLogSession( {
+			userId: 2,
+			clientId: 22,
+		} );
+		const bobLink = connect( alice.wire, bobSession );
+		bobLink.poll();
+
+		// Alice inserts "X" before "world" (offset 6): starts the step.
+		alice.edit( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 6, 0, 'X' ),
+				},
+			},
+		] );
+		alice.link.settle();
+		expect( alice.serverText( 'p1' ) ).toBe( 'Hello Xworld' );
+
+		// Bob appends "!" at the end — this row lands between Alice's edits.
+		bobLink.poll();
+		bobSession.author( 'edit_text', {
+			syncId: 'p1',
+			field: 'content',
+			ops: [ { retain: 12 }, { insert: '!' } ],
+		} );
+		bobLink.poll();
+		alice.link.settle();
+		expect( alice.serverText( 'p1' ) ).toBe( 'Hello Xworld!' );
+
+		// Alice inserts "Z" at the start, joining the same undo step.
+		alice.editMore( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 0, 0, 'Z' ),
+				},
+			},
+		] );
+		alice.link.settle();
+		expect( alice.serverText( 'p1' ) ).toBe( 'ZHello Xworld!' );
+
+		// One undo: both of Alice's letters come out, Bob's "!" survives.
+		alice.undo.undo();
+		alice.link.settle();
+		expect( alice.serverText( 'p1' ) ).toBe( 'Hello world!' );
 	} );
 
 	describe( 'after someone else typed earlier in the same paragraph', () => {
@@ -849,5 +1060,66 @@ describe( 'undo: the reverse edits', () => {
 		// The first unit is still derivable and undoable…
 		expect( session.getDocumentAt( 0 ) ).not.toBeNull();
 		void first;
+	} );
+} );
+
+describe( "undo: a step that mixes a text edit with the block's removal (#208)", () => {
+	it( 'as two steps, the first undo restores the edited block, the second the text', () => {
+		const { link, undo, edit, serverText } = harness();
+
+		// Step 1: append " A" to "Hello world".
+		edit( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 'Hello world'.length, 0, ' A' ),
+				},
+			},
+		] );
+		link.settle();
+
+		// Step 2 (a SEPARATE step): remove the block.
+		edit( [ { type: 'remove_block', payload: { syncId: 'p1' } } ] );
+		link.settle();
+		expect( serverText( 'p1' ) ).toBeUndefined();
+
+		// First undo pops step 2 → the block returns as "Hello world A".
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world A' );
+
+		// Second undo pops step 1 → "Hello world".
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
+	} );
+
+	it( 'as ONE step, a single undo reverses both without stranding the text', () => {
+		const { link, undo, edit, editMore, serverText } = harness();
+
+		// One undo step with two non-run edits, the way a block transform or
+		// a merge bundles a text edit with the block's removal.
+		edit( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 'Hello world'.length, 0, ' A' ),
+				},
+			},
+		] );
+		link.settle();
+		editMore( [ { type: 'remove_block', payload: { syncId: 'p1' } } ] );
+		link.settle();
+		expect( serverText( 'p1' ) ).toBeUndefined();
+
+		// Reversing the step oldest-first stranded the " A" (#208); the units
+		// reverse newest-first, so one undo returns "Hello world".
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
 	} );
 } );

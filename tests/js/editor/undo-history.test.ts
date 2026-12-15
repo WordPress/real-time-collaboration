@@ -293,10 +293,10 @@ describe( 'undo history', () => {
 		// Nothing can be reversed yet.
 		expect( link.queued() ).toBe( 1 );
 
-		// The answer arrives, and both reverse edits go out together:
-		// they belong to one step.
+		// The answer arrives and the step's reverse goes out: the two keys
+		// of one typing run are reversed as a single composed edit.
 		link.poll();
-		expect( link.queued() ).toBe( 2 );
+		expect( link.queued() ).toBe( 1 );
 		link.settle();
 		expect( serverText() ).toBe( 'Hello world' );
 
