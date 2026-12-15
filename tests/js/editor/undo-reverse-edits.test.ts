@@ -945,3 +945,64 @@ describe( 'undo: the reverse edits', () => {
 		void first;
 	} );
 } );
+
+describe( "undo: a step that mixes a text edit with the block's removal (#208)", () => {
+	it( 'as two steps, the first undo restores the edited block, the second the text', () => {
+		const { link, undo, edit, serverText } = harness();
+
+		// Step 1: append " A" to "Hello world".
+		edit( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 'Hello world'.length, 0, ' A' ),
+				},
+			},
+		] );
+		link.settle();
+
+		// Step 2 (a SEPARATE step): remove the block.
+		edit( [ { type: 'remove_block', payload: { syncId: 'p1' } } ] );
+		link.settle();
+		expect( serverText( 'p1' ) ).toBeUndefined();
+
+		// First undo pops step 2 → the block returns as "Hello world A".
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world A' );
+
+		// Second undo pops step 1 → "Hello world".
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
+	} );
+
+	it( 'as ONE step, a single undo reverses both without stranding the text', () => {
+		const { link, undo, edit, editMore, serverText } = harness();
+
+		// One undo step with two non-run edits, the way a block transform or
+		// a merge bundles a text edit with the block's removal.
+		edit( [
+			{
+				type: 'edit_text',
+				payload: {
+					syncId: 'p1',
+					field: 'content',
+					ops: changeOps( 'Hello world'.length, 0, ' A' ),
+				},
+			},
+		] );
+		link.settle();
+		editMore( [ { type: 'remove_block', payload: { syncId: 'p1' } } ] );
+		link.settle();
+		expect( serverText( 'p1' ) ).toBeUndefined();
+
+		// Reversing the step oldest-first stranded the " A" (#208); the units
+		// reverse newest-first, so one undo returns "Hello world".
+		undo.undo();
+		link.settle();
+		expect( serverText( 'p1' ) ).toBe( 'Hello world' );
+	} );
+} );

@@ -325,6 +325,20 @@ export function createUndoHistory(): UndoHistory {
 			a.payload.syncId === b.payload.syncId &&
 			a.payload.field === b.payload.field;
 
+		// Group the accepted edits into units: a run of adjacent same-field
+		// text edits is one unit (reversed as a whole, see above), every other
+		// edit is its own unit. Grouping needs ascending order to find
+		// adjacency, but the units are then authored newest-first — each
+		// inverse after the edits that followed it in the step — the way
+		// reversing the step one edit at a time once did. Only a run's own
+		// composition runs oldest-first; the walk over units does not, so a
+		// non-run step (a text edit and then the block's removal, say)
+		// reverses in the right order rather than stranding the earlier edit.
+		type ReverseUnit =
+			| { run: true; members: { entry: IntentEnvelope; seq: number }[] }
+			| { run: false; entry: IntentEnvelope; seq: number };
+
+		const units: ReverseUnit[] = [];
 		let index = 0;
 
 		while ( index < accepted.length ) {
@@ -346,35 +360,53 @@ export function createUndoHistory(): UndoHistory {
 			}
 
 			if ( run > 1 ) {
-				const members = accepted.slice( index, index + run );
+				units.push( {
+					run: true,
+					members: accepted.slice( index, index + run ),
+				} );
+				index += run;
+			} else {
+				units.push( {
+					run: false,
+					entry: accepted[ index ].entry,
+					seq: accepted[ index ].seq,
+				} );
+				index++;
+			}
+		}
+
+		// Author the units' inverses newest-first.
+		for ( let unitIndex = units.length - 1; unitIndex >= 0; unitIndex-- ) {
+			const unit = units[ unitIndex ];
+
+			if ( unit.run ) {
+				const { members } = unit;
 				const docBefore = session.getDocumentAt( members[ 0 ].seq );
 
-				if ( docBefore ) {
-					const inverse = deriveTextRunInverse(
-						members.map( ( member ) => member.entry ),
-						docBefore
-					);
-
-					if ( inverse ) {
-						// Authored after the whole run: it already undoes the
-						// run itself, and the session moves it past what other
-						// people did since.
-						envelopes.push(
-							...session.authorAt( [ inverse ], {
-								seq: members[ run - 1 ].seq + 1,
-							} )
-						);
-					}
+				if ( ! docBefore ) {
+					continue;
 				}
 
-				index += run;
+				const inverse = deriveTextRunInverse(
+					members.map( ( member ) => member.entry ),
+					docBefore
+				);
+
+				if ( inverse ) {
+					// Authored after the whole run: it already undoes the
+					// run itself, and the session moves it past what other
+					// people did since.
+					envelopes.push(
+						...session.authorAt( [ inverse ], {
+							seq: members[ members.length - 1 ].seq + 1,
+						} )
+					);
+				}
 
 				continue;
 			}
 
-			const { entry, seq } = accepted[ index ];
-			index++;
-
+			const { entry, seq } = unit;
 			const docBefore = session.getDocumentAt( seq );
 
 			if ( ! docBefore ) {
