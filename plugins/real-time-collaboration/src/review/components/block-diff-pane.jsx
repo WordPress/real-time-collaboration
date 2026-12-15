@@ -15,17 +15,10 @@ const PANE_EDITOR_SETTINGS = {
 };
 
 /**
- * The document-level resources the panes' diff highlighting depends on:
- * the diff CSS, the SVG filter the removed styles reference by id, and the
- * visually hidden descriptions the diff marks point at via
- * `aria-describedby`. The revisions canvas injects the same resources into
- * its iframe. A dialog renders this component once instead, since the
- * admin stylesheet does not carry them.
+ * The editor's diff resources, rendered once per dialog, or nothing when the
+ * editor has no revision comparison and the panes show text instead.
  *
- * Renders nothing when the editor does not export its revision comparison:
- * the panes then show a text comparison that needs none of this.
- *
- * @return {?JSX.Element} The style tag, filter, and descriptions.
+ * @return {?JSX.Element} The resources.
  */
 export function BlockDiffResources() {
 	if ( ! hasBlockDiff ) {
