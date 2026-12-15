@@ -3,12 +3,17 @@ import type { ComponentType, Context, ReactNode } from 'react';
 import { privateApis as blockEditorPrivateApis } from '@wordpress/block-editor';
 import { store as blocksStore } from '@wordpress/blocks';
 import { useSelect } from '@wordpress/data';
-import { useContext } from '@wordpress/element';
+import { useContext, useEffect, useMemo, useState } from '@wordpress/element';
 import { addFilter } from '@wordpress/hooks';
 import { sprintf, __ } from '@wordpress/i18n';
 import { VisuallyHidden } from '@wordpress/ui';
 import { unlock } from '../../lock-unlock';
-import { DIFF_DESCRIPTION_IDS } from './diff-format-types';
+import {
+	DIFF_DESCRIPTION_IDS,
+	registerDiffFormatTypes,
+	unregisterDiffFormatTypes,
+} from './diff-format-types';
+import { diffRevisionContent } from './block-diff';
 
 /**
  * The visual layer for rendering blocks produced by `diffRevisionContent`:
@@ -267,5 +272,69 @@ export function DiffDescriptions() {
 				{ __( 'Format changed' ) }
 			</span>
 		</VisuallyHidden>
+	);
+}
+
+// How many mounted components need the diff formats, which live in the global rich-text registry.
+let diffFormatTypeUsers = 0;
+
+/**
+ * Registers the diff formats while the calling component is mounted.
+ *
+ * @return Whether the formats are registered yet.
+ */
+export function useDiffFormatTypes() {
+	const [ isReady, setIsReady ] = useState( false );
+
+	useEffect( () => {
+		if ( diffFormatTypeUsers === 0 ) {
+			registerDiffFormatTypes();
+		}
+		diffFormatTypeUsers++;
+		setIsReady( true );
+
+		return () => {
+			diffFormatTypeUsers--;
+			if ( diffFormatTypeUsers === 0 ) {
+				unregisterDiffFormatTypes();
+			}
+		};
+	}, [] );
+
+	return isReady;
+}
+
+/**
+ * Diffs two serialized block lists into blocks marked for rendering.
+ *
+ * @param content     Serialized blocks of the version to show.
+ * @param baseContent Serialized blocks to compare it with.
+ * @return The diffed blocks, empty until the diff formats are registered.
+ */
+export function useRevisionDiffBlocks( content: string, baseContent: string ) {
+	const isReady = useDiffFormatTypes();
+
+	return useMemo(
+		() => ( isReady ? diffRevisionContent( content, baseContent ) : [] ),
+		[ isReady, content, baseContent ]
+	);
+}
+
+/**
+ * The styles, removed-block filter and descriptions that diffed blocks need,
+ * rendered once in the same document as the blocks.
+ */
+export function RevisionDiffResources() {
+	return (
+		<>
+			<style>{ REVISION_DIFF_STYLES }</style>
+			<div
+				aria-hidden="true"
+				dangerouslySetInnerHTML={ {
+					__html: REVISION_REMOVED_FILTER_SVG,
+				} }
+			/>
+			<DiffDescriptions />
+		</>
 	);
 }

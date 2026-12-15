@@ -3,10 +3,15 @@
   "branch": "try/sync-engines-intent",
   "commit": "45a70490a10bb851d3175113272a243973a1f465",
   "trunk": "86264c189101f8468036d2452aa092e91306f604",
-  "tree": "155bdc6a8bd88397fab4084129271e22b09a586f",
+  "tree": "9e664b7d79f503716ecce6f6bad6ca616e033360",
   "source": {
     "repository": "https://github.com/WordPress/gutenberg-sync-engines",
     "commit": "9f5267b8914db5c8a72eff19aa9c75c7b8d63bf5"
   },
-  "local_changes": []
+  "local_changes": [
+    "packages/editor/src/private-apis.js",
+    "packages/editor/src/components/post-revisions-preview/block-diff-view.tsx",
+    "packages/editor/src/components/post-revisions-preview/revisions-canvas.jsx",
+    "packages/editor/src/components/post-revisions-preview/test/block-diff-view.jsdom.test.tsx"
+  ]
 }
