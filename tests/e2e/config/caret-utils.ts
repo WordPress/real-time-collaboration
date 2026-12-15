@@ -43,6 +43,8 @@ const CARET = '.collaborators-overlay-user-cursor';
 const RANGE = '.collaborators-overlay-selection-rect';
 const PARAGRAPH = '[data-type="core/paragraph"]';
 const CONTENT = '[data-type="core/post-content"]';
+export const LIST_ITEM = '[data-type="core/list-item"]';
+export const TITLE = '.editor-post-title__input';
 
 /**
  * A paragraph block's markup.
@@ -183,9 +185,13 @@ export async function shownCaret(
  * one per paragraph, in order. Empty when it colors none.
  *
  * @param editor The editor to look at.
+ * @param blocks Which blocks count as a paragraph.
  * @return The ranges.
  */
-export async function shownRanges( editor: Editor ): Promise< ShownRange[] > {
+export async function shownRanges(
+	editor: Editor,
+	blocks = PARAGRAPH
+): Promise< ShownRange[] > {
 	return editor.canvas.locator( 'body' ).evaluate(
 		( body, selectors ) => {
 			const doc = body.ownerDocument;
@@ -250,8 +256,67 @@ export async function shownRanges( editor: Editor ): Promise< ShownRange[] > {
 
 			return ranges;
 		},
-		{ RANGE, PARAGRAPH, CONTENT }
+		{ RANGE, PARAGRAPH: blocks, CONTENT }
 	);
+}
+
+/** Where the editor draws the other person in the title. */
+export interface ShownInTitle {
+	/** The text in front of the caret. Null when no caret is drawn. */
+	before: string | null;
+	/** The text colored as selected. */
+	selected: string;
+}
+
+/**
+ * What the editor draws of the other person in the title, in letters.
+ *
+ * @param editor The editor to look at.
+ * @return The caret and the selected text.
+ */
+export async function shownInTitle( editor: Editor ): Promise< ShownInTitle > {
+	return editor.canvas.locator( TITLE ).evaluate( ( title ) => {
+		const doc = title.ownerDocument;
+		const caret = doc.querySelector( '.wp-rtc-area-caret' );
+		const texts = Array.from( doc.querySelectorAll( '.wp-rtc-area-text' ) );
+		const node = title.firstChild;
+		const text = node?.textContent ?? '';
+		// The middle of each letter, left to right. The title is one line.
+		const middles = Array.from( text ).map( ( _letter, index ) => {
+			const range = doc.createRange();
+
+			range.setStart( node as Node, index );
+			range.setEnd( node as Node, index + 1 );
+
+			const box = range.getBoundingClientRect();
+
+			return box.left + box.width / 2;
+		} );
+		const lettersWhere = ( test: ( middle: number ) => boolean ) =>
+			middles
+				.map( ( middle, index ) =>
+					test( middle ) ? text[ index ] : ''
+				)
+				.join( '' );
+		let before: string | null = null;
+
+		if ( caret ) {
+			const { left } = caret.getBoundingClientRect();
+
+			before = lettersWhere( ( middle ) => middle < left );
+		}
+
+		return {
+			before,
+			selected: lettersWhere( ( middle ) =>
+				texts.some( ( element ) => {
+					const box = element.getBoundingClientRect();
+
+					return middle > box.left && middle < box.right;
+				} )
+			),
+		};
+	} );
 }
 
 /**

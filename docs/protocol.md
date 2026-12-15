@@ -136,6 +136,22 @@ A range from one paragraph into the next:
   "end": { "syncId": "b8", "field": "content", "offset": 2 } }
 ```
 
+A caret outside the blocks names an area instead, such as the title
+(`post-title`):
+
+```json
+{ "area": "post-title", "start": 5, "end": 9, "direction": "f" }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `area` | The area's name. A tab that does not know it draws nothing. |
+| `start` | The caret, or the first end of a range: how many UTF-16 units are in front of it on the sender's screen. Left out when the person is in the area but not in a text. |
+| `end`, `direction` | As above. |
+
+It has no `seq` and no `author`, because no receiver moves it. An older
+tab cannot read it and shows no caret for that person.
+
 A range does not grow around text another tab puts in exactly at one of
 its ends. A tab with nothing selected sends `"state": null`. A tab
 ignores a caret it cannot read (`readCaretState` in

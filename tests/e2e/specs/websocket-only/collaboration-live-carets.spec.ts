@@ -4,17 +4,31 @@
 import { test, expect } from '../../config/collaboration-fixtures';
 import {
 	caretCount,
+	LIST_ITEM,
 	openSharedDraft,
 	ownCaretOffset,
 	paragraphBlock,
 	paragraphTexts,
 	placeCaret,
 	shownCaret,
+	shownInTitle,
 	shownRanges,
+	TITLE,
 } from '../../config/caret-utils';
 
 const IMAGE =
 	'<!-- wp:image -->\n<figure class="wp-block-image"><img alt=""/></figure>\n<!-- /wp:image -->';
+
+const LIST = `<!-- wp:list -->\n<ul class="wp-block-list">${ [
+	'First bullet',
+	'Second bullet',
+	'Third bullet',
+]
+	.map(
+		( text ) =>
+			`<!-- wp:list-item -->\n<li>${ text }</li>\n<!-- /wp:list-item -->`
+	)
+	.join( '\n' ) }</ul>\n<!-- /wp:list -->`;
 
 const OUTLINED = /is-collaborator-selected/;
 
@@ -200,6 +214,121 @@ test.describe( 'Collaboration - live carets @engine-intent-log', () => {
 				{ paragraph: 0, start: 6, end: 11 },
 				{ paragraph: 1, start: 0, end },
 			] );
+	} );
+
+	test( 'colors only the selected text of list items, and not the whole list', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+	} ) => {
+		await openSharedDraft(
+			requestUtils,
+			collaborationUtils,
+			'Live ranges in a list',
+			LIST
+		);
+
+		const { editor2, page2 } = collaborationUtils;
+		const items = editor2.canvas.locator( LIST_ITEM );
+		const selectTo = async ( item: number ) => {
+			await items.nth( 0 ).click();
+			await page2.keyboard.press( 'Home' );
+			for ( let step = 0; step < 6; step++ ) {
+				await page2.keyboard.press( 'ArrowRight' );
+			}
+			for ( let step = 0; step < item; step++ ) {
+				await page2.keyboard.press( 'Shift+ArrowDown' );
+			}
+			await expect
+				.poll( () =>
+					page2.evaluate(
+						() =>
+							( window as any ).wp.data
+								.select( 'core/block-editor' )
+								.getMultiSelectedBlockClientIds().length
+					)
+				)
+				.toBe( item + 1 );
+
+			return page2.evaluate(
+				() =>
+					( window as any ).wp.data
+						.select( 'core/block-editor' )
+						.getSelectionEnd().offset as number
+			);
+		};
+
+		// B selects from the first item into the second.
+		let end = await selectTo( 1 );
+		await expect
+			.poll( () => shownRanges( editor, LIST_ITEM ), { timeout: 10000 } )
+			.toEqual( [
+				{ paragraph: 0, start: 6, end: 12 },
+				{ paragraph: 1, start: 0, end },
+			] );
+
+		// And into the third: the one between is colored as a whole.
+		end = await selectTo( 2 );
+		await expect
+			.poll( () => shownRanges( editor, LIST_ITEM ), { timeout: 10000 } )
+			.toEqual( [
+				{ paragraph: 0, start: 6, end: 12 },
+				{ paragraph: 1, start: 0, end: 13 },
+				{ paragraph: 2, start: 0, end },
+			] );
+	} );
+
+	test( 'draws the other person’s caret and selected text in the title', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+		page,
+	} ) => {
+		await openSharedDraft( requestUtils, collaborationUtils, 'Our title' );
+
+		const { editor2, page2 } = collaborationUtils;
+
+		await editor2.canvas.locator( TITLE ).click();
+		await page2.keyboard.press( 'Home' );
+		for ( let step = 0; step < 3; step++ ) {
+			await page2.keyboard.press( 'ArrowRight' );
+		}
+		await expect
+			.poll( () => shownInTitle( editor ), { timeout: 10000 } )
+			.toEqual( { before: 'Our', selected: '' } );
+
+		// The caret follows what its owner types.
+		await page2.keyboard.type( ' new', { delay: 30 } );
+		await expect( editor.canvas.locator( TITLE ) ).toHaveText(
+			'Our new title'
+		);
+		await expect
+			.poll( () => shownInTitle( editor ) )
+			.toEqual( { before: 'Our new', selected: '' } );
+
+		// Selected backward, so the caret is at the first end.
+		for ( let step = 0; step < 3; step++ ) {
+			await page2.keyboard.press( 'Shift+ArrowLeft' );
+		}
+		await expect
+			.poll( () => shownInTitle( editor ) )
+			.toEqual( { before: 'Our ', selected: 'new' } );
+
+		// Nothing that was drawn got into the post.
+		expect( await paragraphTexts( page ) ).toEqual( [
+			'Hello world',
+			'Second paragraph',
+		] );
+
+		// B goes into the text: the caret moves there from the title.
+		await placeCaret( page2, editor2, 0, 5 );
+		await expect
+			.poll( () => shownCaret( editor ) )
+			.toEqual( { paragraph: 0, offset: 5 } );
+		expect( await shownInTitle( editor ) ).toEqual( {
+			before: null,
+			selected: '',
+		} );
 	} );
 
 	test( 'outlines a block the other person has selected as a whole', async ( {

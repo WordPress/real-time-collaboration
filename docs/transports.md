@@ -109,8 +109,10 @@ is live carets, any other value is block presence.
 
 ### Live carets
 
-Each person sees the others' carets and selected text in the editor,
-drawn by Gutenberg's own overlay. A caret is sent when it moves, at most
+Each person sees the others' carets and selected text in the editor.
+Gutenberg's own overlay draws the ones in the blocks, and the plugin
+draws the ones in the title
+([Carets outside the blocks](#carets-outside-the-blocks)). A caret is sent when it moves, at most
 once every <!-- const:CARET_SEND_INTERVAL_MS -->250<!-- /const --> ms,
 and the last position is always sent.
 
@@ -156,6 +158,9 @@ editor's Preferences. The block a caret is in then has an outline too.
 
 What live carets do not do:
 
+- The title shows no caret while the post is shown inside its template,
+  because the title is another block there. Its avatar is not a target
+  for the "jump to" click in the list of people either.
 - A caret in a block the receiver does not hold yet shows nothing until
   the block arrives.
 - A caret in a table cell shows as an outline around the whole table. The
@@ -167,6 +172,30 @@ What live carets do not do:
 - A Gutenberg whose presence object cannot draw carets for this engine
   shows none (`canShowCarets` in `src/editor/carets.ts`). Names and
   avatars still work.
+
+#### Carets outside the blocks
+
+The title is not a block, so a caret there is an *area* caret: the area's
+name and an offset. The browser's own selection says where the person is.
+The sender's tab sends the caret again when it moves, and no receiver
+moves it. While a person is in an area, no caret of theirs is drawn in
+the blocks.
+
+An area is a name and a way to find its element. The title is registered
+in `src/editor/areas/index.ts`. A field in the sidebar would be one more
+call there:
+
+```ts
+registerCaretArea( {
+	name: 'excerpt',
+	find: () => document.querySelector( '.my-excerpt-field' ),
+} );
+```
+
+An element that is edited as rich text shows the caret and the selected
+text. Any other one, such as a plain text field or a panel, shows an
+outline and the person's avatar. A tab that does not know an area, or
+does not show it, draws nothing.
 
 ### Block presence, for a slow connection
 

@@ -297,6 +297,11 @@ before a big change. A durable lesson from an issue goes here.
   for it (`watchDeselect` in `src/editor/editor-state.ts`) and writes an
   empty selection together with the blocks. Without that, text typed
   into the title goes into a paragraph.
+- **The plugin reads a caret from the page when the editor names a block
+  but no letter** (`src/editor/block-caret.ts`). After the first click
+  into a list item, Firefox gives the focus to the item and not to its
+  text, and Gutenberg then keeps no offset until the next key or click.
+  The browser tests run in Chromium only, so they do not catch this.
 - **A caret is merged into a person's presence entry only on a
   presence object that can compare it** (`canShowCarets` in
   `src/editor/carets.ts`). Gutenberg throws on a presence field it has
