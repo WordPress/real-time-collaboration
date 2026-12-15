@@ -1,0 +1,296 @@
+/**
+ * Helpers for the live caret specs: where the editor draws another
+ * person's caret, read from the page the way a person sees it.
+ *
+ * Gutenberg's overlay draws a caret as a thin bar placed in pixels. A
+ * spec wants a letter, so these helpers find the place in the text whose
+ * own caret position is nearest to the bar.
+ */
+
+/**
+ * External dependencies
+ */
+import type { Page } from '@playwright/test';
+import type { Editor } from '@wordpress/e2e-test-utils-playwright';
+
+/** A place in the text of the post, as a person would name it. */
+export interface ShownCaret {
+	/** The paragraph, counted from 0. */
+	paragraph: number;
+	/** How many letters are in front of the caret. */
+	offset: number;
+}
+
+/** The part of the text another person's range covers. */
+export interface ShownRange {
+	/** The paragraph the range starts in, counted from 0. */
+	paragraph: number;
+	/** The offset of its first letter. */
+	start: number;
+	/** The offset behind its last letter in that paragraph. */
+	end: number;
+}
+
+const CARET = '.collaborators-overlay-user-cursor';
+const RANGE = '.collaborators-overlay-selection-rect';
+const PARAGRAPH = '[data-type="core/paragraph"]';
+const CONTENT = '[data-type="core/post-content"]';
+
+/**
+ * A paragraph block's markup.
+ *
+ * @param content The text.
+ * @return The markup.
+ */
+export function paragraphBlock( content: string ): string {
+	return `<!-- wp:paragraph -->\n<p>${ content }</p>\n<!-- /wp:paragraph -->`;
+}
+
+/**
+ * Where the editor draws the other person's caret. Null when it draws
+ * none. With several other people, the first caret drawn.
+ *
+ * @param editor The editor to look at.
+ * @return The place, or null.
+ */
+export async function shownCaret(
+	editor: Editor
+): Promise< ShownCaret | null > {
+	return editor.canvas.locator( 'body' ).evaluate(
+		( body, selectors ) => {
+			const doc = body.ownerDocument;
+			const bar = doc.querySelector( selectors.CARET );
+
+			if ( ! bar ) {
+				return null;
+			}
+
+			// A post shown inside its template: only the post's own
+			// paragraphs count.
+			const content = doc.querySelector( selectors.CONTENT ) ?? doc;
+			const paragraphs = content.querySelectorAll( selectors.PARAGRAPH );
+			const barBox = bar.getBoundingClientRect();
+			const middle = barBox.top + barBox.height / 2;
+			let best: {
+				paragraph: number;
+				offset: number;
+				distance: number;
+			} | null = null;
+
+			paragraphs.forEach( ( block, paragraph ) => {
+				const box = block.getBoundingClientRect();
+
+				if ( middle < box.top || middle > box.bottom ) {
+					return;
+				}
+
+				const walker = doc.createTreeWalker(
+					block,
+					NodeFilter.SHOW_TEXT
+				);
+				let before = 0;
+				let node = walker.nextNode();
+
+				while ( node ) {
+					const length = node.textContent?.length ?? 0;
+
+					for ( let index = 0; index <= length; index++ ) {
+						const range = doc.createRange();
+
+						range.setStart( node, index );
+						range.setEnd( node, index );
+
+						const place = range.getBoundingClientRect();
+
+						// A line of its own counts only when the bar
+						// is on it.
+						if ( middle < place.top || middle > place.bottom ) {
+							continue;
+						}
+
+						const distance = Math.abs( place.left - barBox.left );
+
+						if ( ! best || distance < best.distance ) {
+							best = {
+								paragraph,
+								offset: before + index,
+								distance,
+							};
+						}
+					}
+
+					before += length;
+					node = walker.nextNode();
+				}
+
+				// A paragraph with no text has one place.
+				if ( ! best ) {
+					best = { paragraph, offset: 0, distance: 0 };
+				}
+			} );
+
+			if ( ! best ) {
+				return null;
+			}
+
+			const found: { paragraph: number; offset: number } = best;
+
+			return { paragraph: found.paragraph, offset: found.offset };
+		},
+		{ CARET, PARAGRAPH, CONTENT }
+	);
+}
+
+/**
+ * The parts of the text the editor colors as the other person's range,
+ * one per paragraph, in order. Empty when it colors none.
+ *
+ * @param editor The editor to look at.
+ * @return The ranges.
+ */
+export async function shownRanges( editor: Editor ): Promise< ShownRange[] > {
+	return editor.canvas.locator( 'body' ).evaluate(
+		( body, selectors ) => {
+			const doc = body.ownerDocument;
+			const rects = Array.from(
+				doc.querySelectorAll( selectors.RANGE )
+			).map( ( rect ) => rect.getBoundingClientRect() );
+			const ranges: Array< {
+				paragraph: number;
+				start: number;
+				end: number;
+			} > = [];
+			const content = doc.querySelector( selectors.CONTENT ) ?? doc;
+			const paragraphs = content.querySelectorAll( selectors.PARAGRAPH );
+
+			paragraphs.forEach( ( block, paragraph ) => {
+				const walker = doc.createTreeWalker(
+					block,
+					NodeFilter.SHOW_TEXT
+				);
+				let before = 0;
+				let start = -1;
+				let end = -1;
+				let node = walker.nextNode();
+
+				while ( node ) {
+					const length = node.textContent?.length ?? 0;
+
+					for ( let index = 0; index < length; index++ ) {
+						const range = doc.createRange();
+
+						range.setStart( node, index );
+						range.setEnd( node, index + 1 );
+
+						const letter = range.getBoundingClientRect();
+						const x = letter.left + letter.width / 2;
+						const y = letter.top + letter.height / 2;
+						const isCovered = rects.some(
+							( rect ) =>
+								x >= rect.left &&
+								x <= rect.right &&
+								y >= rect.top &&
+								y <= rect.bottom
+						);
+
+						if ( isCovered ) {
+							if ( start < 0 ) {
+								start = before + index;
+							}
+
+							end = before + index + 1;
+						}
+					}
+
+					before += length;
+					node = walker.nextNode();
+				}
+
+				if ( start >= 0 ) {
+					ranges.push( { paragraph, start, end } );
+				}
+			} );
+
+			return ranges;
+		},
+		{ RANGE, PARAGRAPH, CONTENT }
+	);
+}
+
+/**
+ * Puts the caret into a paragraph at an offset, as a person does with
+ * a click and the arrow keys.
+ *
+ * @param page      The page.
+ * @param editor    Its editor.
+ * @param paragraph The paragraph, counted from 0.
+ * @param offset    How many letters are in front of the caret.
+ */
+export async function placeCaret(
+	page: Page,
+	editor: Editor,
+	paragraph: number,
+	offset: number
+): Promise< void > {
+	await editor.canvas.locator( PARAGRAPH ).nth( paragraph ).click();
+	await page.keyboard.press( 'Home' );
+
+	for ( let step = 0; step < offset; step++ ) {
+		await page.keyboard.press( 'ArrowRight' );
+	}
+}
+
+/**
+ * The text of each paragraph the editor holds.
+ *
+ * @param page The page.
+ * @return The texts, in order.
+ */
+export async function paragraphTexts( page: Page ): Promise< string[] > {
+	return page.evaluate( () =>
+		( window as any ).wp.data
+			.select( 'core/block-editor' )
+			.getBlocks()
+			.map( ( block: { attributes: { content?: unknown } } ) =>
+				String( block.attributes.content ?? '' )
+			)
+	);
+}
+
+/**
+ * How many carets of other people the editor draws.
+ *
+ * Gutenberg mounts its overlay twice in the canvas (the editor's own, and
+ * one for the presence list in the header), and each draws every caret.
+ * One overlay is counted.
+ *
+ * @param editor The editor to look at.
+ * @return The count.
+ */
+export async function caretCount( editor: Editor ): Promise< number > {
+	return editor.canvas
+		.locator( '.collaborators-overlay-full' )
+		.first()
+		.locator( CARET )
+		.count();
+}
+
+/**
+ * The tab's own caret, as the block editor holds it.
+ *
+ * @param page The page.
+ * @return The offset in the selected block's text, or null.
+ */
+export async function ownCaretOffset( page: Page ): Promise< number | null > {
+	return page.evaluate( () => {
+		const start = ( window as any ).wp.data
+			.select( 'core/block-editor' )
+			.getSelectionStart();
+
+		if ( 'number' === typeof start?.offset ) {
+			return start.offset as number;
+		}
+
+		return null;
+	} );
+}

@@ -15,9 +15,9 @@ import { test, expect } from '../config/collaboration-fixtures';
  * interval, and peers draw the block outline and an avatar badge on that
  * block instead of live cursors. This runs the sync-transport channel over
  * plain short polling (the advisory channel off), the connection shape the
- * mode exists for. The default engine (intent-log) has no block awareness
- * at all without this mode, so the spec certifies presence where the
- * framework draws nothing.
+ * mode exists for. Without this mode the engine shows live carets (see
+ * specs/websocket-only/collaboration-live-carets.spec.ts). With it, a tab
+ * neither sends nor shows carets.
  */
 
 const TWO_PARAGRAPHS =
