@@ -35,12 +35,12 @@
     "checkJs": true,
     "types": [ "@wordpress/element" ]
   },
-  "include": [ "src/**/*", "tests/js/**/*" ],
+  "include": [ "plugins/real-time-collaboration/src/**/*", "tests/js/**/*" ],
   "exclude": [
     "node_modules",
     "build",
     // The Jest specs drive the intent-log core with loose fixtures on
-    // purpose. The core itself (src/engines/intent-log/*.js) and the
+    // purpose. The core itself (plugins/real-time-collaboration/src/engines/intent-log/*.js) and the
     // Node-only harness modules beside the specs (simulator,
     // genesis-sync-id) ARE checked, via checkJs and their JSDoc.
     "tests/js/**/*.test.js",

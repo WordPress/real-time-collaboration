@@ -6,8 +6,8 @@ import { expect, it, jest } from '@jest/globals';
 /**
  * Internal dependencies
  */
-import { applyServerAwarenessStates } from '../../../src/awareness/awareness-sync';
-import type { PresenceObject } from '../../../src/editor/gutenberg-contract';
+import { applyServerAwarenessStates } from '../../../plugins/real-time-collaboration/src/awareness/awareness-sync';
+import type { PresenceObject } from '../../../plugins/real-time-collaboration/src/editor/gutenberg-contract';
 
 it( 'keeps local presence when a roster arrives before the first poll', () => {
 	const local = { collaboratorInfo: { id: 1, name: 'Editor' } };

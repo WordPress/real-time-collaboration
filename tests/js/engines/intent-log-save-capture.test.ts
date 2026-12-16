@@ -15,10 +15,10 @@ import {
 	type BridgeBlock,
 	type RichTextFieldsResolver,
 	type SaveMarkupAdapter,
-} from '../../../src/engines/intent-log-bridge';
-import { createDocument } from '../../../src/engines/intent-log/document.js';
-import { fieldToHtml } from '../../../src/engines/intent-log/rich-text.js';
-import type { EngineDocument } from '../../../src/engines/intent-log/engine-types';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log-bridge';
+import { createDocument } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { fieldToHtml } from '../../../plugins/real-time-collaboration/src/engines/intent-log/rich-text.js';
+import type { EngineDocument } from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
 
 /**
  * Framework-shaped resolver: paragraphs carry content; images do not.

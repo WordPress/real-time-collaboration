@@ -30,7 +30,7 @@ module.exports = {
 	// Discover ONLY this plugin's own tests. The bundled Gutenberg in
 	// `gutenberg/` carries thousands of test files of its own. Without this
 	// restriction Jest would go into it and run (and fail) them.
-	roots: [ '<rootDir>/src', '<rootDir>/tests' ],
+	roots: [ '<rootDir>/plugins/real-time-collaboration/src', '<rootDir>/tests' ],
 	// The frozen cross-language vector replay locates its fixture through
 	// `import.meta.url`. Jest runs CommonJS, so a plugin transforms it away.
 	// Overriding `transform` (rather than adding a project babel config)

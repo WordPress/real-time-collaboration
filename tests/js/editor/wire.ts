@@ -4,19 +4,22 @@
 import {
 	INTENT_LOG_UPDATE_TYPES,
 	type IntentLogSession,
-} from '../../../src/engines/intent-log-session';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log-session';
 import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../src/engines/intent-log/rebase.js';
-import type { BlockSpec } from '../../../src/engines/intent-log/document.js';
-import { createDocument } from '../../../src/engines/intent-log/document.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
+import type { BlockSpec } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { createDocument } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 import type {
 	EngineDocument,
 	IntentEnvelope,
-} from '../../../src/engines/intent-log/engine-types';
-import type { EngineVerdict, EngineUpdate } from '../../../src/registry/types';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
+import type {
+	EngineVerdict,
+	EngineUpdate,
+} from '../../../plugins/real-time-collaboration/src/registry/types';
 import { readSentUpdates } from '../sent-updates';
 
 /*

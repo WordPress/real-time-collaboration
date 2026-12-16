@@ -10,21 +10,21 @@ import {
 	createIntentLogSession,
 	INTENT_LOG_UPDATE_TYPES,
 	type IntentLogSession,
-} from '../../../src/engines/intent-log-session';
-import type { EngineUpdate } from '../../../src/registry/types';
-import type { EngineDocument } from '../../../src/engines/intent-log/engine-types';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log-session';
+import type { EngineUpdate } from '../../../plugins/real-time-collaboration/src/registry/types';
+import type { EngineDocument } from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
 // The engine core is the same code the deterministic simulator validates;
 // its in-memory server is the vector-pinned twin of WP_Intent_Log_Engine.
 import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../src/engines/intent-log/rebase.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import {
 	canonicalJson,
 	createDocument,
-} from '../../../src/engines/intent-log/document.js';
-import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { changeOps } from '../../../plugins/real-time-collaboration/src/engines/intent-log/text-ops.js';
 import { readSentUpdates } from '../sent-updates';
 
 const GENESIS_BLOCKS = [

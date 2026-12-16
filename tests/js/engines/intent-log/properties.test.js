@@ -10,22 +10,22 @@ import assert from 'node:assert/strict';
 import {
 	canonicalJson,
 	createDocument,
-} from '../../../../src/engines/intent-log/document.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 import {
 	createIntent,
 	IntentTypes,
-} from '../../../../src/engines/intent-log/intents.js';
-import { applyIntent } from '../../../../src/engines/intent-log/reducer.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
+import { applyIntent } from '../../../../plugins/real-time-collaboration/src/engines/intent-log/reducer.js';
 import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../../src/engines/intent-log/rebase.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import {
 	authorIntent,
 	createClient,
 	flushClient,
-} from '../../../../src/engines/intent-log/client.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/client.js';
 import { textOps } from './simulator.js';
 
 const envelope = ( authorTabId, baseSeq, extra = {} ) => ( {

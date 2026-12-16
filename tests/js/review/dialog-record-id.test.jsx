@@ -10,42 +10,48 @@ import { describe, expect, it, jest } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRegistry, RegistryProvider } from '@wordpress/data';
-import CollaborationMergeDialog from '../../../src/review/components/merge-dialog';
-import KsesReviewDialog from '../../../src/review/components/kses-review-dialog';
+import CollaborationMergeDialog from '../../../plugins/real-time-collaboration/src/review/components/merge-dialog';
+import KsesReviewDialog from '../../../plugins/real-time-collaboration/src/review/components/kses-review-dialog';
 import { KSES_UPDATE, PARAGRAPH_CONFLICT, paragraph } from './fixtures';
 
-jest.mock( '../../../src/review/components/merged-result-editor', () => ( {
-	__esModule: true,
-	default: ( { blocks, onChange } ) => {
-		const { createBlock: create, serialize: write } =
-			jest.requireActual( '@wordpress/blocks' );
+jest.mock(
+	'../../../plugins/real-time-collaboration/src/review/components/merged-result-editor',
+	() => ( {
+		__esModule: true,
+		default: ( { blocks, onChange } ) => {
+			const { createBlock: create, serialize: write } =
+				jest.requireActual( '@wordpress/blocks' );
 
-		return (
-			<div>
-				<pre data-testid="merged">{ write( blocks ) }</pre>
-				<button
-					onClick={ () =>
-						onChange( [
-							create( 'core/paragraph', {
-								content: 'Edited by hand',
-							} ),
-						] )
-					}
-				>
-					Edit by hand
-				</button>
-			</div>
-		);
-	},
-} ) );
+			return (
+				<div>
+					<pre data-testid="merged">{ write( blocks ) }</pre>
+					<button
+						onClick={ () =>
+							onChange( [
+								create( 'core/paragraph', {
+									content: 'Edited by hand',
+								} ),
+							] )
+						}
+					>
+						Edit by hand
+					</button>
+				</div>
+			);
+		},
+	} )
+);
 
 // The diff panes draw with the block editor, which the child registry
 // below does not carry. The merged result is what this test reads.
-jest.mock( '../../../src/review/components/block-diff-pane', () => ( {
-	__esModule: true,
-	default: ( { content } ) => <pre data-testid="pane">{ content }</pre>,
-	BlockDiffResources: () => null,
-} ) );
+jest.mock(
+	'../../../plugins/real-time-collaboration/src/review/components/block-diff-pane',
+	() => ( {
+		__esModule: true,
+		default: ( { content } ) => <pre data-testid="pane">{ content }</pre>,
+		BlockDiffResources: () => null,
+	} )
+);
 
 import { withCoreBlocks } from './core-blocks';
 

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import {
 	TableMergeDialogBody,
 	tableGridsOf,
-} from '../../../src/review/components/table-merge-dialog';
+} from '../../../plugins/real-time-collaboration/src/review/components/table-merge-dialog';
 import { TABLE_CONFLICT, TABLE_GRIDS } from './fixtures';
 
 const props = TABLE_GRIDS;

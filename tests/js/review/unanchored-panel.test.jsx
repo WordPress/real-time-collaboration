@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import {
 	isAnchored,
 	UnanchoredConflictsBody,
-} from '../../../src/review/components/unanchored-panel';
+} from '../../../plugins/real-time-collaboration/src/review/components/unanchored-panel';
 
 const TITLE_CONFLICT = {
 	id: 'c-title',

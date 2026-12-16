@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 /**
  * Internal dependencies
  */
-import { blockCaret } from '../../../src/editor/block-caret';
+import { blockCaret } from '../../../plugins/real-time-collaboration/src/editor/block-caret';
 
 /*
  * The caret in a block, read from a page as the block editor builds it: a

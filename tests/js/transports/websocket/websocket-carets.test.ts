@@ -16,10 +16,10 @@ import {
 import {
 	websocketManager,
 	resetWebSocketManagerForTesting,
-} from '../../../../src/transports/websocket/websocket-manager';
+} from '../../../../plugins/real-time-collaboration/src/transports/websocket/websocket-manager';
 import { FakeWebSocket } from './fake-websocket';
-import type { EngineSessionCodec } from '../../../../src/registry/types';
-import type { TransportSessionCodec } from '../../../../src/transports/session-extensions';
+import type { EngineSessionCodec } from '../../../../plugins/real-time-collaboration/src/registry/types';
+import type { TransportSessionCodec } from '../../../../plugins/real-time-collaboration/src/transports/session-extensions';
 
 /*
  * Carets on the socket. The daemon passes a caret message on and stores
@@ -28,13 +28,16 @@ import type { TransportSessionCodec } from '../../../../src/transports/session-e
  */
 jest.mock( '@wordpress/api-fetch' );
 
-jest.mock( '../../../../src/transports/http-polling/polling-manager', () => ( {
-	pollingManager: {
-		registerRoom: jest.fn(),
-		releaseRoom: jest.fn( async () => ( { cursor: 0 } ) ),
-		unregisterRoom: jest.fn(),
-	},
-} ) );
+jest.mock(
+	'../../../../plugins/real-time-collaboration/src/transports/http-polling/polling-manager',
+	() => ( {
+		pollingManager: {
+			registerRoom: jest.fn(),
+			releaseRoom: jest.fn( async () => ( { cursor: 0 } ) ),
+			unregisterRoom: jest.fn(),
+		},
+	} )
+);
 
 const ROOM = 'postType/post:1';
 

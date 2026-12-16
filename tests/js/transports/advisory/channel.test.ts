@@ -168,11 +168,11 @@ class FakePeerConnection extends EventTarget {
 }
 
 type SignalingModule =
-	typeof import('../../../../src/transports/advisory/signaling');
+	typeof import('../../../../plugins/real-time-collaboration/src/transports/advisory/signaling');
 type ChannelModule =
-	typeof import('../../../../src/transports/advisory/channel');
+	typeof import('../../../../plugins/real-time-collaboration/src/transports/advisory/channel');
 type AnnounceModule =
-	typeof import('../../../../src/transports/advisory/announce');
+	typeof import('../../../../plugins/real-time-collaboration/src/transports/advisory/announce');
 
 interface Tab {
 	token: string;
@@ -191,9 +191,9 @@ const mailboxes: Map< string, Array< Record< string, string > > > = new Map();
 function createTab( token: string, clientId: number, maxPeers = 8 ): Tab {
 	let tab: Tab | null = null;
 	jest.isolateModules( () => {
-		const signaling: SignalingModule = require( '../../../../src/transports/advisory/signaling' );
-		const channel: ChannelModule = require( '../../../../src/transports/advisory/channel' );
-		const announce: AnnounceModule = require( '../../../../src/transports/advisory/announce' );
+		const signaling: SignalingModule = require( '../../../../plugins/real-time-collaboration/src/transports/advisory/signaling' );
+		const channel: ChannelModule = require( '../../../../plugins/real-time-collaboration/src/transports/advisory/channel' );
+		const announce: AnnounceModule = require( '../../../../plugins/real-time-collaboration/src/transports/advisory/announce' );
 		signaling.setAdvisorySettingsForTesting( {
 			room: ROOM,
 			token,

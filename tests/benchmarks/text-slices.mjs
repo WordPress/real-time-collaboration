@@ -5,13 +5,13 @@
  */
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
-import { createDocument } from '../../src/engines/intent-log/document.js';
-import { createIntent } from '../../src/engines/intent-log/intents.js';
+import { createDocument } from '../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import { createIntent } from '../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
 import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../src/engines/intent-log/rebase.js';
+} from '../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 
 if ( process.argv.length > 2 ) {
 	throw new Error( 'This suite takes no arguments.' );

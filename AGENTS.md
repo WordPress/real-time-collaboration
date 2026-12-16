@@ -7,23 +7,26 @@ shared editing session.
 
 ## Repo layout
 
-- `real-time-collaboration.php` — plugin entry.
-- `includes/` — server PHP: `server/` (what Gutenberg used to provide:
-  the engine and transport contracts and registries, room names and
-  permissions, routes, the settings printed for the browser, the on/off
-  setting, the fallback storage), `engines/intent-log/` (the one
-  engine), `shared/`, `transports/` (polling and `websocket/`),
-  `admin/` (the settings screen), `storage/` (tables, room lock),
-  `presence/` (who is here, the advisory channel), `diagnostics/`,
-  `lib/delta-php/` (the Delta library's PHP port, a pinned copy).
-- `src/` — client TypeScript, built to `build/wp-rtc.js`. Only
-  `editor/` talks to the editor, and `editor/gutenberg-contract.ts`
-  holds everything non-public the plugin relies on from Gutenberg; a
-  lint rule limits `@wordpress/*` imports elsewhere (`.eslintrc.js`).
+- `plugins/real-time-collaboration/` — the plugin itself; anything else
+  added under `plugins/` is an adjacent experiment that ships separately.
+  - `real-time-collaboration.php` — plugin entry.
+  - `includes/` — server PHP: `server/` (what Gutenberg used to provide:
+    the engine and transport contracts and registries, room names and
+    permissions, routes, the settings printed for the browser, the on/off
+    setting, the fallback storage), `engines/intent-log/` (the one
+    engine), `shared/`, `transports/` (polling and `websocket/`),
+    `admin/` (the settings screen), `storage/` (tables, room lock),
+    `presence/` (who is here, the advisory channel), `diagnostics/`,
+    `lib/delta-php/` (the Delta library's PHP port, a pinned copy).
+  - `src/` — client TypeScript, built to `build/wp-rtc.js`. Only
+    `editor/` talks to the editor, and `editor/gutenberg-contract.ts`
+    holds everything non-public the plugin relies on from Gutenberg; a
+    lint rule limits `@wordpress/*` imports elsewhere (`.eslintrc.js`).
 - `gutenberg/` — a copy of Gutenberg's `try/sync-engines-intent` branch,
   source only, pinned by `gutenberg-pin.json` (`commit`, `trunk`, and
-  `tree`, which must equal `git rev-parse HEAD:gutenberg`). The plugin
-  loads it when no standalone Gutenberg is active. To update it,
+  `tree`, which must equal `git rev-parse HEAD:gutenberg`). wp-env and
+  Playground mount it inside the plugin folder, and the plugin loads it
+  when no standalone Gutenberg is active. To update it,
   replace the folder from a Gutenberg checkout (`rm -rf gutenberg`,
   then `git -C <checkout> archive --prefix=gutenberg/ <commit> | tar -x
   -C .`), apply the changes listed under `local_changes` in the pin
@@ -31,7 +34,7 @@ shared editing session.
   the browser tests. The new folder must be staged (`git add
   gutenberg`) before it builds: one build step asks git which icon
   files are tracked. The release zip includes the built copy.
-- `tests/` — `phpunit/`, `js/` (Jest, mirroring `src/`), `e2e/`
+- `tests/` — `phpunit/`, `js/` (Jest, mirroring `plugins/real-time-collaboration/src/`), `e2e/`
   (Playwright specs, config, fixture plugins, launchers in `bin/`),
   `benchmarks/`, `debugging/`, `fuzzer/`, `tools/`; each of the last
   four has a README.
@@ -164,7 +167,7 @@ Test traps:
   engine and transport options, the foreign-wp-env trap, the Redis
   drop-in, daemon health. Uniform timeouts across every suite are an
   environment failure, not an engine bug.
-- `window.wpSync` on every editor page (`src/debug/inspector.ts`):
+- `window.wpSync` on every editor page (`plugins/real-time-collaboration/src/debug/inspector.ts`):
   `enable()`, then `tail()`, `log()`, `table()`, `intents('p1')`,
   `doc()`, `proposals()`, `cursor()`, `export()`, `help()`. Enabling it
   also makes the engine add a `_debug` section to its answers (gated
@@ -194,9 +197,9 @@ before a big change. A durable lesson from an issue goes here.
   smaller number crossed mid-typing and threw away edits in flight.
 - **The engine applies a review decision; the review code never
   writes to the post.** The engine publishes its set-aside changes as
-  records (`src/review/types.ts`) and applies the reviewer's accept or
+  records (`plugins/real-time-collaboration/src/review/types.ts`) and applies the reviewer's accept or
   dismiss itself. An accept names the current side the reviewer saw,
-  and the registry (`src/review/conflicts.ts`) refuses it when that
+  and the registry (`plugins/real-time-collaboration/src/review/conflicts.ts`) refuses it when that
   side moved on. A card waits for the author's typing only when the engine
   promises that later typing joins the same record (`followsTyping`).
   Block editors inside the dialogs carry the document's own block ids,
@@ -204,7 +207,7 @@ before a big change. A durable lesson from an issue goes here.
   cards render inside it. The rules and the engine's part:
   `docs/conflict-review.md`.
 - **Unsent work lives in one place: the replica's outgoing list**
-  (`src/replica/replica.ts`). A transport keeps no queue. It asks the
+  (`plugins/real-time-collaboration/src/replica/replica.ts`). A transport keeps no queue. It asks the
   session what to send (`takeUpdatesToSend`) and tells it when a
   request or a socket was lost (`connectionLost`), and the session
   hands the same updates out again. A second copy of unsent work in a
@@ -213,7 +216,7 @@ before a big change. A durable lesson from an issue goes here.
   in the socket's `caret` message, which the daemon passes on, and over
   the advisory channel on polling. No REST request, no `awareness`
   field and no row carries one (`getLocalAwareness` in
-  `src/engines/intent-log-session.ts` leaves it out), so each tab sends
+  `plugins/real-time-collaboration/src/engines/intent-log-session.ts` leaves it out), so each tab sends
   its caret again when a new person appears. The rules:
   `docs/transports.md`.
 - **The sync daemon never calls `wp_cache_flush()`**: with a shared
@@ -224,17 +227,17 @@ before a big change. A durable lesson from an issue goes here.
   when the copy equals the pinned commit.
 - **The review dialogs use the editor package's revision comparison**,
   a private export that so far only this Gutenberg branch has (read
-  through `src/editor/lock-unlock.ts`). Another Gutenberg lacks it, so
+  through `plugins/real-time-collaboration/src/editor/lock-unlock.ts`). Another Gutenberg lacks it, so
   the dialogs check `hasBlockDiff` and `hasCodeDiff`
-  (`src/review/revisions-diff.ts`) and show a text comparison instead;
+  (`plugins/real-time-collaboration/src/review/revisions-diff.ts`) and show a text comparison instead;
   a new use of those names needs the same check.
 - **The intent-log core is frozen: do not edit it casually.** The
-  core (`src/engines/intent-log/`) is kept identical to its PHP twin
-  (`includes/engines/intent-log/`) through JSON test vectors kept in
+  core (`plugins/real-time-collaboration/src/engines/intent-log/`) is kept identical to its PHP twin
+  (`plugins/real-time-collaboration/includes/engines/intent-log/`) through JSON test vectors kept in
   two copies, `tests/js/engines/intent-log/test-vectors/` and
   `tests/phpunit/test-vectors/`. Regenerate with the `tests/tools/`
   generators and always update both. A JSDoc-only edit is fine.
-- **`includes/lib/delta-php/` is a pinned copy** (`delta-php-pin.json`),
+- **`plugins/real-time-collaboration/includes/lib/delta-php/` is a pinned copy** (`delta-php-pin.json`),
   never edited in place. After an update, both vector suites must pass.
 
 ### Dead ends: do not retry these without new information
@@ -259,7 +262,7 @@ before a big change. A durable lesson from an issue goes here.
   that store replaces any `editRecord` made during the call. This is
   deterministic, not a race. A change that reacts to the editor's own
   edit must be written in a later task, after the call returns (see
-  `pushLater` in `src/editor/provider.ts`). Changes written from a
+  `pushLater` in `plugins/real-time-collaboration/src/editor/provider.ts`). Changes written from a
   transport callback work normally. The symptom is an editor whose
   blocks silently never get their syncIds.
 
@@ -278,12 +281,12 @@ before a big change. A durable lesson from an issue goes here.
 - **A tab takes its own unanswered typing out of its document before
   the server says it was set aside.** The tab sees the clash itself
   when the other person's edit arrives (`getPredictedHeld` in
-  `src/engines/intent-log-session.ts`), and decides it for typing it
+  `plugins/real-time-collaboration/src/engines/intent-log-session.ts`), and decides it for typing it
   has not sent yet (`heldByTab`). The review record opens only with the
   server's answer. A write to the editor between those two
   moments removes the text under the caret, and the letters typed next
   go into a different text than the ones before. So `shouldHoldPushes`
-  in `src/editor/provider.ts` waits from the first moment.
+  in `plugins/real-time-collaboration/src/editor/provider.ts` waits from the first moment.
 - **The storage's `get_cursor()` and `get_update_count()` are
   per-request caches refreshed only by `get_updates_after_cursor()`**,
   kept that way from the fallback storage on purpose. Do
@@ -294,19 +297,19 @@ before a big change. A durable lesson from an issue goes here.
 - **The block editor does not report a selection that goes away** (a
   click into the title, for example), and Gutenberg puts the last
   selection it kept back when the blocks change. So the plugin watches
-  for it (`watchDeselect` in `src/editor/editor-state.ts`) and writes an
+  for it (`watchDeselect` in `plugins/real-time-collaboration/src/editor/editor-state.ts`) and writes an
   empty selection together with the blocks. Without that, text typed
   into the title goes into a paragraph.
 - **The plugin reads a caret from the page when the editor names a block
-  but no letter** (`src/editor/block-caret.ts`). After the first click
+  but no letter** (`plugins/real-time-collaboration/src/editor/block-caret.ts`). After the first click
   into a list item, Firefox gives the focus to the item and not to its
   text, and Gutenberg then keeps no offset until the next key or click.
   The browser tests run in Chromium only, so they do not catch this.
 - **A caret is merged into a person's presence entry only on a
   presence object that can compare it** (`canShowCarets` in
-  `src/editor/carets.ts`). Gutenberg throws on a presence field it has
+  `plugins/real-time-collaboration/src/editor/carets.ts`). Gutenberg throws on a presence field it has
   no equality check for, which stops the tab's sync.
-- **`src/awareness/registry.ts` must register the `wpRtcBlock` presence
+- **`plugins/real-time-collaboration/src/awareness/registry.ts` must register the `wpRtcBlock` presence
   field in every mode.** A peer can send the field at any time, and
   core-data throws on an unknown field.
 - **The block name for slow awareness is sent with the presence data
@@ -368,16 +371,6 @@ before a big change. A durable lesson from an issue goes here.
   The client flag is `window.__experimentalEnableRealTimeCollaboration`,
   which Gutenberg prints (false in the site editor).
 - The built Gutenberg copy's JS lands at `gutenberg/build/scripts/<pkg>/`.
-- A checkout in a folder with any name other than
-  `real-time-collaboration` (a git worktree, for example) is mounted
-  twice: `.wp-env.json` lists `.` in `plugins`, which mounts it under
-  the folder's name, AND maps `.` to
-  `wp-content/plugins/real-time-collaboration`. A checkout whose
-  folder has that name is mounted once. Activating both copies is a
-  fatal `Cannot redeclare wp_rtc_bootstrap()`. Keep the
-  DIRECTORY-NAME copy active: `wp-env start` re-activates it on every
-  start, so the reverse arrangement aborts the next start. `npm run
-  rtc:ws` enforces this.
 
 ## Coding standards
 
@@ -396,7 +389,7 @@ before a big change. A durable lesson from an issue goes here.
   `CHANGELOG.md` by hand.
 - **A change to a default, an option name, a filter, a transport slug,
   a REST route or a row type updates the settings screen's text
-  (`includes/admin/class-wp-rtc-settings.php`) or
+  (`plugins/real-time-collaboration/includes/admin/class-wp-rtc-settings.php`) or
   `docs/protocol.md` in the same commit.** `npm run lint:docs` (CI)
   checks that every path, option, filter, class and constant the docs
   name exists in the code, that links and anchors resolve, that

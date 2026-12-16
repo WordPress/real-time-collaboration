@@ -4,7 +4,7 @@ import {
 	cloneDocument,
 	createDocument,
 	getBlock,
-} from '../../../../src/engines/intent-log/document.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 
 /*
  * cloneDocument is a hand-rolled plain-JSON walk (NOT structuredClone —

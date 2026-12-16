@@ -6,12 +6,12 @@ import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 /**
  * Internal dependencies
  */
-import { registerCaretArea } from '../../../src/editor/areas/registry';
-import { readAreaCaret } from '../../../src/editor/areas/watch';
+import { registerCaretArea } from '../../../plugins/real-time-collaboration/src/editor/areas/registry';
+import { readAreaCaret } from '../../../plugins/real-time-collaboration/src/editor/areas/watch';
 import {
 	rangeOfText,
 	readTextSelection,
-} from '../../../src/editor/text-offset';
+} from '../../../plugins/real-time-collaboration/src/editor/text-offset';
 
 /*
  * Where a person is outside the blocks, read from the page: the same

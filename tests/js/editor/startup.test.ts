@@ -16,8 +16,8 @@ import {
 import type {
 	EntitySyncContext,
 	EntitySyncManager,
-} from '../../../src/editor/gutenberg-contract';
-import { INTENT_LOG_ENGINE_PROTOCOL } from '../../../src/engines/intent-log-session';
+} from '../../../plugins/real-time-collaboration/src/editor/gutenberg-contract';
+import { INTENT_LOG_ENGINE_PROTOCOL } from '../../../plugins/real-time-collaboration/src/engines/intent-log-session';
 
 /*
  * The plugin's startup: what loading the browser script registers, and in
@@ -55,10 +55,13 @@ jest.mock(
 	} ),
 	{ virtual: true }
 );
-jest.mock( '../../../src/editor/lock-unlock', () => ( {
-	unlockCoreData: ( value: unknown ) => value,
-	unlockEditor: ( value: unknown ) => value,
-} ) );
+jest.mock(
+	'../../../plugins/real-time-collaboration/src/editor/lock-unlock',
+	() => ( {
+		unlockCoreData: ( value: unknown ) => value,
+		unlockEditor: ( value: unknown ) => value,
+	} )
+);
 jest.mock( '@wordpress/blocks', () => ( {
 	getBlockType: () => undefined,
 	getBlockContent: () => '',
@@ -69,45 +72,57 @@ jest.mock( '@wordpress/blocks', () => ( {
 } ) );
 // The real provider, with a note of the options the script gives it.
 const mockProviderOptions: Array< { liveCarets?: boolean } > = [];
-jest.mock( '../../../src/editor/provider', () => {
-	const actual = jest.requireActual<
-		typeof import('../../../src/editor/provider')
-	>( '../../../src/editor/provider' );
+jest.mock(
+	'../../../plugins/real-time-collaboration/src/editor/provider',
+	() => {
+		const actual = jest.requireActual<
+			typeof import('../../../plugins/real-time-collaboration/src/editor/provider')
+		>( '../../../plugins/real-time-collaboration/src/editor/provider' );
 
-	return {
-		...actual,
-		createIntentLogProvider: (
-			...args: Parameters< typeof actual.createIntentLogProvider >
-		) => {
-			mockProviderOptions.push( args[ 1 ] ?? {} );
+		return {
+			...actual,
+			createIntentLogProvider: (
+				...args: Parameters< typeof actual.createIntentLogProvider >
+			) => {
+				mockProviderOptions.push( args[ 1 ] ?? {} );
 
-			return actual.createIntentLogProvider( ...args );
-		},
-	};
-} );
+				return actual.createIntentLogProvider( ...args );
+			},
+		};
+	}
+);
 // Each transport gives a function that connects one room.
 jest.mock(
-	'../../../src/transports/http-polling/http-polling-provider',
+	'../../../plugins/real-time-collaboration/src/transports/http-polling/http-polling-provider',
 	() => ( { createHttpPollingProvider: () => async () => undefined } )
 );
-jest.mock( '../../../src/transports/websocket/websocket-provider', () => ( {
-	createWebSocketProvider: () => async () => undefined,
-} ) );
-jest.mock( '../../../src/transports/http-polling/polling-manager', () => ( {
-	flushHeldUpdates: jest.fn( async () => {} ),
-} ) );
-jest.mock( '../../../src/awareness', () => ( {
+jest.mock(
+	'../../../plugins/real-time-collaboration/src/transports/websocket/websocket-provider',
+	() => ( {
+		createWebSocketProvider: () => async () => undefined,
+	} )
+);
+jest.mock(
+	'../../../plugins/real-time-collaboration/src/transports/http-polling/polling-manager',
+	() => ( {
+		flushHeldUpdates: jest.fn( async () => {} ),
+	} )
+);
+jest.mock( '../../../plugins/real-time-collaboration/src/awareness', () => ( {
 	bootstrapSlowAwareness: jest.fn(),
 } ) );
 // The review screens load the editor packages, which this test does not
 // need.
-jest.mock( '../../../src/review', () => ( {
+jest.mock( '../../../plugins/real-time-collaboration/src/review', () => ( {
 	registerConflictSource: jest.fn(),
 } ) );
-jest.mock( '../../../src/review/typing-hold', () => ( {
-	TYPING_HOLD_MAX_MS: 20000,
-	typingQuietIn: () => 0,
-} ) );
+jest.mock(
+	'../../../plugins/real-time-collaboration/src/review/typing-hold',
+	() => ( {
+		TYPING_HOLD_MAX_MS: 20000,
+		typingQuietIn: () => 0,
+	} )
+);
 
 type CollaborationWindow = {
 	__experimentalEnableRealTimeCollaboration?: boolean;
@@ -125,22 +140,22 @@ const page = window as CollaborationWindow;
 function start() {
 	let modules:
 		| {
-				engines: typeof import('../../../src/registry/engines');
-				transports: typeof import('../../../src/registry/transports');
-				register: typeof import('../../../src/editor/register');
-				review: typeof import('../../../src/review');
-				awareness: typeof import('../../../src/awareness');
+				engines: typeof import('../../../plugins/real-time-collaboration/src/registry/engines');
+				transports: typeof import('../../../plugins/real-time-collaboration/src/registry/transports');
+				register: typeof import('../../../plugins/real-time-collaboration/src/editor/register');
+				review: typeof import('../../../plugins/real-time-collaboration/src/review');
+				awareness: typeof import('../../../plugins/real-time-collaboration/src/awareness');
 		  }
 		| undefined;
 
 	jest.isolateModules( () => {
-		require( '../../../src/index' );
+		require( '../../../plugins/real-time-collaboration/src/index' );
 		modules = {
-			engines: require( '../../../src/registry/engines' ),
-			transports: require( '../../../src/registry/transports' ),
-			register: require( '../../../src/editor/register' ),
-			review: require( '../../../src/review' ),
-			awareness: require( '../../../src/awareness' ),
+			engines: require( '../../../plugins/real-time-collaboration/src/registry/engines' ),
+			transports: require( '../../../plugins/real-time-collaboration/src/registry/transports' ),
+			register: require( '../../../plugins/real-time-collaboration/src/editor/register' ),
+			review: require( '../../../plugins/real-time-collaboration/src/review' ),
+			awareness: require( '../../../plugins/real-time-collaboration/src/awareness' ),
 		};
 	} );
 

@@ -23,7 +23,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { fieldToHtml } from '../../src/engines/intent-log/rich-text.js';
+import { fieldToHtml } from '../../plugins/real-time-collaboration/src/engines/intent-log/rich-text.js';
 
 const vectors = JSON.parse(
 	readFileSync(

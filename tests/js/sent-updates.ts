@@ -7,8 +7,8 @@
  * updates must fill the fields in the same way.
  */
 
-import { INTENT_LOG_UPDATE_TYPES } from '../../src/engines/intent-log-session';
-import type { EngineUpdate } from '../../src/registry/types';
+import { INTENT_LOG_UPDATE_TYPES } from '../../plugins/real-time-collaboration/src/engines/intent-log-session';
+import type { EngineUpdate } from '../../plugins/real-time-collaboration/src/registry/types';
 
 /**
  * The content of each update, in order. An edit gets back what the tab

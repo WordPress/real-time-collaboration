@@ -29,17 +29,17 @@ import {
 	createDocument,
 	getBlock,
 	locateBlock,
-} from '../../../../src/engines/intent-log/document.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 import {
 	IntentTypes,
 	createIntent,
-} from '../../../../src/engines/intent-log/intents.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
 import {
 	HOLD_REASONS,
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../../src/engines/intent-log/rebase.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import {
 	authorIntent,
 	authorShown,
@@ -50,18 +50,18 @@ import {
 	predictedVerdict,
 	setShown,
 	takeToSend,
-} from '../../../../src/engines/intent-log/client.js';
-import { applyIntent } from '../../../../src/engines/intent-log/reducer.js';
-import { mintSyncId } from '../../../../src/engines/intent-log/sync-id.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/client.js';
+import { applyIntent } from '../../../../plugins/real-time-collaboration/src/engines/intent-log/reducer.js';
+import { mintSyncId } from '../../../../plugins/real-time-collaboration/src/engines/intent-log/sync-id.js';
 import { genesisSyncId } from './genesis-sync-id.js';
 
-/** @typedef {import('../../../../src/engines/intent-log/engine-types').EngineDocument} EngineDocument */
-/** @typedef {import('../../../../src/engines/intent-log/engine-types').EngineBlock} EngineBlock */
-/** @typedef {import('../../../../src/engines/intent-log/engine-types').EngineField} EngineField */
-/** @typedef {import('../../../../src/engines/intent-log/engine-types').IntentEnvelope} IntentEnvelope */
-/** @typedef {import('../../../../src/engines/intent-log/engine-types').IntentVerdict} IntentVerdict */
-/** @typedef {import('../../../../src/engines/intent-log/engine-types').ClientReplica} ClientReplica */
-/** @typedef {import('../../../../src/engines/intent-log/engine-types').IntentLogServer} IntentLogServer */
+/** @typedef {import('../../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types').EngineDocument} EngineDocument */
+/** @typedef {import('../../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types').EngineBlock} EngineBlock */
+/** @typedef {import('../../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types').EngineField} EngineField */
+/** @typedef {import('../../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types').IntentEnvelope} IntentEnvelope */
+/** @typedef {import('../../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types').IntentVerdict} IntentVerdict */
+/** @typedef {import('../../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types').ClientReplica} ClientReplica */
+/** @typedef {import('../../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types').IntentLogServer} IntentLogServer */
 
 /**
  * Seeded RNG returning [0, 1).
@@ -75,7 +75,7 @@ import { genesisSyncId } from './genesis-sync-id.js';
  * One row of a flush's prediction report: what the replica predicted for
  * an intent versus what the server actually decided.
  *
- * @typedef {import('../../../../src/engines/intent-log/client.js').FlushReportRow} PredictionRow
+ * @typedef {import('../../../../plugins/real-time-collaboration/src/engines/intent-log/client.js').FlushReportRow} PredictionRow
  */
 
 /**

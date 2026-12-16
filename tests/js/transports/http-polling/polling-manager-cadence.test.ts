@@ -9,7 +9,7 @@ import {
 	it,
 	jest,
 } from '@jest/globals';
-import type { EngineSessionCodec } from '../../../../src/registry/types';
+import type { EngineSessionCodec } from '../../../../plugins/real-time-collaboration/src/registry/types';
 
 /**
  * The cadence rules of docs/transports.md, with the signaling
@@ -46,54 +46,66 @@ jest.mock( '@wordpress/hooks', () => ( {
 	),
 } ) );
 
-jest.mock( '../../../../src/transports/advisory/signaling', () => ( {
-	applyAnswer: jest.fn(),
-	buildProbe: () => ( { seq: 1, room: 'postType/post:1', token: 'tok' } ),
-	getPresenceRoom: () => 'postType/post:1',
-	getPresenceToken: () => 'tok',
-	probeFailed: jest.fn(),
-	installSignaling: jest.fn(),
-	installSignalingLifecycle: jest.fn(),
-	isSignalingAvailable: () => mockSignalingAvailable,
-	othersPresent: () => mockOthers,
-	onOthersChanged: ( cb: ( others: boolean ) => void ) =>
-		mockCallbacks.others.push( cb ),
-	onRoomCursor: ( cb: ( cursor: number ) => void ) =>
-		mockCallbacks.cursor.push( cb ),
-	onRoomEngine: ( cb: ( engine: string ) => void ) =>
-		mockCallbacks.engine.push( cb ),
-	setSignalCarrier: mockSetSignalCarrier,
-	setSyncClientId: jest.fn(),
-} ) );
+jest.mock(
+	'../../../../plugins/real-time-collaboration/src/transports/advisory/signaling',
+	() => ( {
+		applyAnswer: jest.fn(),
+		buildProbe: () => ( { seq: 1, room: 'postType/post:1', token: 'tok' } ),
+		getPresenceRoom: () => 'postType/post:1',
+		getPresenceToken: () => 'tok',
+		probeFailed: jest.fn(),
+		installSignaling: jest.fn(),
+		installSignalingLifecycle: jest.fn(),
+		isSignalingAvailable: () => mockSignalingAvailable,
+		othersPresent: () => mockOthers,
+		onOthersChanged: ( cb: ( others: boolean ) => void ) =>
+			mockCallbacks.others.push( cb ),
+		onRoomCursor: ( cb: ( cursor: number ) => void ) =>
+			mockCallbacks.cursor.push( cb ),
+		onRoomEngine: ( cb: ( engine: string ) => void ) =>
+			mockCallbacks.engine.push( cb ),
+		setSignalCarrier: mockSetSignalCarrier,
+		setSyncClientId: jest.fn(),
+	} )
+);
 
-jest.mock( '../../../../src/transports/advisory/channel', () => ( {
-	advisoryCoversClients: () => mockCoverage,
-	getChannelPresence: () => mockChannelPresence,
-	onAdvisoryAnnounce: ( cb: ( room: string ) => void ) =>
-		mockCallbacks.announce.push( cb ),
-	onAdvisoryCoverageChanged: ( cb: () => void ) =>
-		mockCallbacks.coverage.push( cb ),
-	onAdvisoryPresence: ( cb: ( room: string ) => void ) =>
-		mockCallbacks.presence.push( cb ),
-	setPresenceSource: mockSetPresenceSource,
-	startAdvisoryChannel: jest.fn(),
-	stopAdvisoryChannel: jest.fn(),
-} ) );
+jest.mock(
+	'../../../../plugins/real-time-collaboration/src/transports/advisory/channel',
+	() => ( {
+		advisoryCoversClients: () => mockCoverage,
+		getChannelPresence: () => mockChannelPresence,
+		onAdvisoryAnnounce: ( cb: ( room: string ) => void ) =>
+			mockCallbacks.announce.push( cb ),
+		onAdvisoryCoverageChanged: ( cb: () => void ) =>
+			mockCallbacks.coverage.push( cb ),
+		onAdvisoryPresence: ( cb: ( room: string ) => void ) =>
+			mockCallbacks.presence.push( cb ),
+		setPresenceSource: mockSetPresenceSource,
+		startAdvisoryChannel: jest.fn(),
+		stopAdvisoryChannel: jest.fn(),
+	} )
+);
 
-jest.mock( '../../../../src/transports/advisory/announce', () => ( {
-	announceLocalWrite: mockAnnounceLocalWrite,
-} ) );
+jest.mock(
+	'../../../../plugins/real-time-collaboration/src/transports/advisory/announce',
+	() => ( {
+		announceLocalWrite: mockAnnounceLocalWrite,
+	} )
+);
 
-jest.mock( '../../../../src/transports/http-polling/utils', () => ( {
-	...( jest.requireActual(
-		'../../../../src/transports/http-polling/utils'
-	) as object ),
-	postSyncUpdate: jest.fn(),
-	postSyncUpdateNonBlocking: jest.fn(),
-} ) );
+jest.mock(
+	'../../../../plugins/real-time-collaboration/src/transports/http-polling/utils',
+	() => ( {
+		...( jest.requireActual(
+			'../../../../plugins/real-time-collaboration/src/transports/http-polling/utils'
+		) as object ),
+		postSyncUpdate: jest.fn(),
+		postSyncUpdateNonBlocking: jest.fn(),
+	} )
+);
 
 type Manager =
-	typeof import('../../../../src/transports/http-polling/polling-manager');
+	typeof import('../../../../plugins/real-time-collaboration/src/transports/http-polling/polling-manager');
 
 function response( clients: number[], cursor = 1 ) {
 	const awareness: Record< number, object > = {};
@@ -159,7 +171,7 @@ describe( 'polling-manager cadence', () => {
 	let flushUpdatesNow: Manager[ 'flushUpdatesNow' ];
 	let mockApplyAnswer: jest.Mock;
 	let mockPostSyncUpdate: jest.Mock<
-		typeof import('../../../../src/transports/http-polling/utils').postSyncUpdate
+		typeof import('../../../../plugins/real-time-collaboration/src/transports/http-polling/utils').postSyncUpdate
 	>;
 
 	beforeEach( () => {
@@ -178,14 +190,14 @@ describe( 'polling-manager cadence', () => {
 		mockSetPresenceSource.mockClear();
 		mockAnnounceLocalWrite.mockClear();
 		jest.isolateModules( () => {
-			const managerModule: Manager = require( '../../../../src/transports/http-polling/polling-manager' );
+			const managerModule: Manager = require( '../../../../plugins/real-time-collaboration/src/transports/http-polling/polling-manager' );
 			pollingManager = managerModule.pollingManager;
 			flushUpdatesNow = managerModule.flushUpdatesNow;
 			mockPostSyncUpdate =
-				require( '../../../../src/transports/http-polling/utils' ).postSyncUpdate;
+				require( '../../../../plugins/real-time-collaboration/src/transports/http-polling/utils' ).postSyncUpdate;
 			// The manager's own copy of the signaling module.
 			mockApplyAnswer =
-				require( '../../../../src/transports/advisory/signaling' ).applyAnswer;
+				require( '../../../../plugins/real-time-collaboration/src/transports/advisory/signaling' ).applyAnswer;
 			mockApplyAnswer.mockReset();
 		} );
 	} );

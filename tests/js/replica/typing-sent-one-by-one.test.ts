@@ -10,19 +10,19 @@ import {
 	createReplica,
 	INTENT_LOG_UPDATE_TYPES,
 	type Replica,
-} from '../../../src/replica/replica';
-import { createIntent } from '../../../src/engines/intent-log/intents.js';
+} from '../../../plugins/real-time-collaboration/src/replica/replica';
+import { createIntent } from '../../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
 import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../src/engines/intent-log/rebase.js';
-import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
+import { changeOps } from '../../../plugins/real-time-collaboration/src/engines/intent-log/text-ops.js';
 import type {
 	IntentVerdict,
 	IntentEnvelope,
-} from '../../../src/engines/intent-log/engine-types';
-import type { EngineUpdate } from '../../../src/registry/types';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
+import type { EngineUpdate } from '../../../plugins/real-time-collaboration/src/registry/types';
 import {
 	contentText,
 	documentFromBlocks,

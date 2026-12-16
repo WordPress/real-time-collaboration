@@ -4,7 +4,7 @@ import {
 	IntentTypes,
 	createIntent,
 	withPayload,
-} from '../../../../src/engines/intent-log/intents.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
 import { textOps } from './simulator.js';
 
 const ENVELOPE = { authorTabId: 'dana', baseSeq: 0 };

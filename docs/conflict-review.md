@@ -5,7 +5,7 @@ server may keep one change and set the other aside for a person to
 decide. This page is how that decision is shown and applied: the one
 record shape every engine publishes, the cards and dialogs in the
 editor, what the intent-log engine does with a decision, and the rules that hold
-it together. The code is in `src/review/`.
+it together. The code is in `plugins/real-time-collaboration/src/review/`.
 
 ## What a person sees
 
@@ -48,7 +48,7 @@ it together. The code is in `src/review/`.
 
 ## One record for every engine
 
-`src/review/types.ts` defines the record. An engine publishes its open
+`plugins/real-time-collaboration/src/review/types.ts` defines the record. An engine publishes its open
 conflicts as records and takes decisions back; the engine applies every
 decision, and the review code never writes to the post itself.
 
@@ -71,23 +71,23 @@ accept also names the `current` side the reviewer saw. The outcome is
 `resolved`, `stale` (the content changed first, nothing was written),
 or `failed` (the decision did not reach the server).
 
-Each engine registers one source (`src/review/conflicts.ts`,
+Each engine registers one source (`plugins/real-time-collaboration/src/review/conflicts.ts`,
 `registerConflictSource`) through the shared per-post helper in
-`src/review/entity-source.ts`. The helper keeps the list for each post,
+`plugins/real-time-collaboration/src/review/entity-source.ts`. The helper keeps the list for each post,
 and the engine tells it when a record opens, closes, or changes a side.
 
 ## The review code
 
 | Piece | Job |
 | --- | --- |
-| `src/review/conflicts.ts` | The registry: sources, the open list per post, and `resolveConflict`, which refuses an accept as `stale` when the record's `current` moved on, before the engine sees it. On a refusal it wakes the subscribers, so the card and dialog show the newer content. |
-| `src/review/entity-source.ts` | The per-post helper every engine uses to publish records. |
-| `src/review/typing-hold.ts` | The typing wait: 1.2 seconds of quiet, 20 seconds at most. |
-| `src/review/revisions-diff.ts` | Unlocks the editor's revision comparison, and says whether it exists (`hasBlockDiff`, `hasCodeDiff`). |
-| `src/review/views.ts` | A block type can replace the dialog for its own conflicts. The table block does. |
-| `src/review/hooks/review-cards.jsx` | The editor filter that swaps a conflicted or held block for its card. It stands down inside a review dialog (`ReviewSurface`). |
-| `src/review/hooks/span-blocks.jsx` | Hides the later blocks of a multi-block record while its card is up, with their editing mode disabled. |
-| `src/review/components/` | The cards, the merge dialog, the table dialog, the held-block dialog, the sidebar panel, and the text comparison used when the revision comparison is missing. |
+| `plugins/real-time-collaboration/src/review/conflicts.ts` | The registry: sources, the open list per post, and `resolveConflict`, which refuses an accept as `stale` when the record's `current` moved on, before the engine sees it. On a refusal it wakes the subscribers, so the card and dialog show the newer content. |
+| `plugins/real-time-collaboration/src/review/entity-source.ts` | The per-post helper every engine uses to publish records. |
+| `plugins/real-time-collaboration/src/review/typing-hold.ts` | The typing wait: 1.2 seconds of quiet, 20 seconds at most. |
+| `plugins/real-time-collaboration/src/review/revisions-diff.ts` | Unlocks the editor's revision comparison, and says whether it exists (`hasBlockDiff`, `hasCodeDiff`). |
+| `plugins/real-time-collaboration/src/review/views.ts` | A block type can replace the dialog for its own conflicts. The table block does. |
+| `plugins/real-time-collaboration/src/review/hooks/review-cards.jsx` | The editor filter that swaps a conflicted or held block for its card. It stands down inside a review dialog (`ReviewSurface`). |
+| `plugins/real-time-collaboration/src/review/hooks/span-blocks.jsx` | Hides the later blocks of a multi-block record while its card is up, with their editing mode disabled. |
+| `plugins/real-time-collaboration/src/review/components/` | The cards, the merge dialog, the table dialog, the held-block dialog, the sidebar panel, and the text comparison used when the revision comparison is missing. |
 
 Each dialog is keyed on its record id, so when a different record takes
 the same block while a dialog is open, the dialog starts over for the
@@ -99,7 +99,7 @@ and types are TypeScript. The tests are in `tests/js/review/`.
 ## What the engine does
 
 **intent-log** builds records from its own history of edits
-(`src/engines/intent-log-conflicts.ts`). Set-aside edits by one person
+(`plugins/real-time-collaboration/src/engines/intent-log-conflicts.ts`). Set-aside edits by one person
 on the same block or field are one record. A block record covers one
 run of neighbouring blocks, from the first block the edits touch to the
 last, and widens to a block another person split off or merged in the
@@ -111,7 +111,7 @@ edit under the reviewer's account and closes the set-aside edits behind
 it. There is no server route: the result is an ordinary edit the server
 merges or sets aside. The author's own tab sets aside the typing that
 follows a set-aside keystroke while its editor still shows that
-keystroke (the set-aside mark, see `src/engines/intent-log/SPEC.md`),
+keystroke (the set-aside mark, see `plugins/real-time-collaboration/src/engines/intent-log/SPEC.md`),
 so it joins the same record instead of landing at the wrong place. The
 server remembers nothing between requests for this.
 When another person removed the conflicted block in the meantime, an

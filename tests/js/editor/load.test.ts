@@ -6,10 +6,13 @@ import { describe, expect, it } from '@jest/globals';
 /**
  * Internal dependencies
  */
-import { createDocument } from '../../../src/engines/intent-log/document.js';
-import type { EditorBlock } from '../../../src/editor/gutenberg-contract';
-import { createBlockIdentityTable } from '../../../src/editor/identity';
-import { linkLoadedBlocks, linkSavedIds } from '../../../src/editor/load';
+import { createDocument } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import type { EditorBlock } from '../../../plugins/real-time-collaboration/src/editor/gutenberg-contract';
+import { createBlockIdentityTable } from '../../../plugins/real-time-collaboration/src/editor/identity';
+import {
+	linkLoadedBlocks,
+	linkSavedIds,
+} from '../../../plugins/real-time-collaboration/src/editor/load';
 
 /**
  * An editor block.

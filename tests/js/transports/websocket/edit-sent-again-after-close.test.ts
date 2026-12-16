@@ -16,19 +16,19 @@ import {
 import {
 	websocketManager,
 	resetWebSocketManagerForTesting,
-} from '../../../../src/transports/websocket/websocket-manager';
+} from '../../../../plugins/real-time-collaboration/src/transports/websocket/websocket-manager';
 import { FakeWebSocket } from './fake-websocket';
-import { postSyncUpdate } from '../../../../src/transports/http-polling/utils';
+import { postSyncUpdate } from '../../../../plugins/real-time-collaboration/src/transports/http-polling/utils';
 import type {
 	SyncPayload,
 	SyncResponse,
 	SyncUpdate,
-} from '../../../../src/transports/http-polling/types';
+} from '../../../../plugins/real-time-collaboration/src/transports/http-polling/types';
 import {
 	createIntentLogSession,
 	INTENT_LOG_UPDATE_TYPES,
-} from '../../../../src/engines/intent-log-session';
-import { createDocument } from '../../../../src/engines/intent-log/document.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log-session';
+import { createDocument } from '../../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 
 /*
  * An open WebSocket has no queue. An edit is written to the socket once.
@@ -37,13 +37,16 @@ import { createDocument } from '../../../../src/engines/intent-log/document.js';
  * hands it out again to whichever route serves the room next.
  */
 
-jest.mock( '../../../../src/transports/http-polling/utils', () => ( {
-	...( jest.requireActual(
-		'../../../../src/transports/http-polling/utils'
-	) as object ),
-	postSyncUpdate: jest.fn(),
-	postSyncUpdateNonBlocking: jest.fn(),
-} ) );
+jest.mock(
+	'../../../../plugins/real-time-collaboration/src/transports/http-polling/utils',
+	() => ( {
+		...( jest.requireActual(
+			'../../../../plugins/real-time-collaboration/src/transports/http-polling/utils'
+		) as object ),
+		postSyncUpdate: jest.fn(),
+		postSyncUpdateNonBlocking: jest.fn(),
+	} )
+);
 
 const mockPostSyncUpdate = jest.mocked( postSyncUpdate );
 

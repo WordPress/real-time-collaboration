@@ -11,14 +11,14 @@ import { addFilter, removeFilter } from '@wordpress/hooks';
 /**
  * Internal dependencies
  */
-import type { EntitySyncManager } from '../../../src/editor/gutenberg-contract';
+import type { EntitySyncManager } from '../../../plugins/real-time-collaboration/src/editor/gutenberg-contract';
 import {
 	getSyncEngines,
 	registerSyncEngine,
 	resetSyncEnginesForTesting,
 	resolveSyncEngine,
 	type SyncEngineRegistration,
-} from '../../../src/registry/engines';
+} from '../../../plugins/real-time-collaboration/src/registry/engines';
 
 const provider: EntitySyncManager = {
 	load: () => {},

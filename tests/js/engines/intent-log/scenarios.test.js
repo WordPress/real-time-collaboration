@@ -14,21 +14,21 @@ import {
 	canonicalJson,
 	createDocument,
 	getBlock,
-} from '../../../../src/engines/intent-log/document.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 import {
 	IntentTypes,
 	createIntent,
-} from '../../../../src/engines/intent-log/intents.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
 import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../../src/engines/intent-log/rebase.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import {
 	authorIntent,
 	createClient,
 	flushClient,
-} from '../../../../src/engines/intent-log/client.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/client.js';
 import { formatOps, textOps } from './simulator.js';
 
 const baseDoc = () =>

@@ -2,13 +2,13 @@
 
 Each editor tab keeps one object per room that holds everything the tab
 knows about that room. The code calls it the replica
-(`src/replica/replica.ts`). This page says what it holds, which states
+(`plugins/real-time-collaboration/src/replica/replica.ts`). This page says what it holds, which states
 it can be in, and what it tells a transport.
 
 The rules for combining two people's edits are not here. They belong to
-the engine's core (`src/engines/intent-log/`). The replica only decides
+the engine's core (`plugins/real-time-collaboration/src/engines/intent-log/`). The replica only decides
 when the core runs and what is sent. Other people's carets are not here
-either. The session keeps them (`src/engines/intent-log-session.ts`),
+either. The session keeps them (`plugins/real-time-collaboration/src/engines/intent-log-session.ts`),
 because they are never part of the document.
 
 ## What it holds
@@ -136,7 +136,7 @@ code keeps the person's edits until then.
 ## What a transport and a session say to each other
 
 A session is the engine's object for one room in one tab. It owns the
-replica. The shared types are in `src/registry/types.ts`, and they name
+replica. The shared types are in `plugins/real-time-collaboration/src/registry/types.ts`, and they name
 no engine.
 
 | Call | Who calls it | Meaning |

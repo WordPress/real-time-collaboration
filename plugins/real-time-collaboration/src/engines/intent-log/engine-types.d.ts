@@ -181,6 +181,14 @@ export interface ClientReplica extends LogReplica {
 	baseDoc: EngineDocument;
 	doc: EngineDocument;
 	predictions: Map< string, IntentVerdict >;
+	/**
+	 * intentIds of the tab's own rows the editor marked `undoIgnore`
+	 * (reconciliation and whole-content-save writes). An undo inverse moved
+	 * past the log rebases over these like a foreign row, instead of passing
+	 * over them as it does the tab's already-undone undo-stack rows (see
+	 * authorAt). Pruned with the log in trimClientLog.
+	 */
+	ownNonUndoableIntentIds: Set< string >;
 }
 
 /** A rebased intent set aside for human review (never auto-merged). */

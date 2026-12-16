@@ -18,8 +18,8 @@ import { addFilter, removeFilter } from '@wordpress/hooks';
 /**
  * Internal dependencies
  */
-import type { BlockSpec } from '../../../src/engines/intent-log/document.js';
-import type { IntentLogSession } from '../../../src/engines/intent-log-session';
+import type { BlockSpec } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
+import type { IntentLogSession } from '../../../plugins/real-time-collaboration/src/engines/intent-log-session';
 import type {
 	EditBatch,
 	EditOperation,
@@ -31,13 +31,13 @@ import type {
 	PostEditorPresenceObject,
 	PresenceBlock,
 	ResolvedCaret,
-} from '../../../src/editor/gutenberg-contract';
+} from '../../../plugins/real-time-collaboration/src/editor/gutenberg-contract';
 import {
 	createIntentLogProvider,
 	type IntentLogProviderOptions,
-} from '../../../src/editor/provider';
-import { resetProviderCreatorsForTesting } from '../../../src/registry/transports';
-import type { ProviderCreator } from '../../../src/registry/types';
+} from '../../../plugins/real-time-collaboration/src/editor/provider';
+import { resetProviderCreatorsForTesting } from '../../../plugins/real-time-collaboration/src/registry/transports';
+import type { ProviderCreator } from '../../../plugins/real-time-collaboration/src/registry/types';
 import {
 	connectToWire,
 	createWireServer,

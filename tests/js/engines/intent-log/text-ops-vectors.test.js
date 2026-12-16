@@ -29,7 +29,7 @@ import {
 	overlaps,
 	shift,
 	splitAt,
-} from '../../../../src/engines/intent-log/text-ops.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/text-ops.js';
 
 const vectors = JSON.parse(
 	readFileSync(

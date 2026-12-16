@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.1](https://github.com/WordPress/real-time-collaboration/compare/v0.2.0...v0.2.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* create the scenes folder before the Playground blueprint writes into it ([#202](https://github.com/WordPress/real-time-collaboration/issues/202)) ([f3b8483](https://github.com/WordPress/real-time-collaboration/commit/f3b8483f5e57ad4f894de6d13ca52a5179bf693a))
+* move the caret with the person's own undo and redo ([#201](https://github.com/WordPress/real-time-collaboration/issues/201)) ([8a4dab5](https://github.com/WordPress/real-time-collaboration/commit/8a4dab5bcdac77d43f0b5aee0766d24b88908ee2))
+* put the caret in front of the text an undone forward Delete brings back ([#205](https://github.com/WordPress/real-time-collaboration/issues/205)) ([5a1f921](https://github.com/WordPress/real-time-collaboration/commit/5a1f921061ee97494e80f4f588148e47c959879b))
+* undo a coalesced text burst as one edit so it restores in order ([#208](https://github.com/WordPress/real-time-collaboration/issues/208)) ([0e837d8](https://github.com/WordPress/real-time-collaboration/commit/0e837d8e662d418515319ebb1739fcf0b18c433a))
+* undo the whole typed run on a second undo after a delete burst ([#209](https://github.com/WordPress/real-time-collaboration/issues/209)) ([11bc2ae](https://github.com/WordPress/real-time-collaboration/commit/11bc2ae3dc7792a6609e68b2c58882899321ef67))
+
+
+### Code Refactoring
+
+* move the plugin into plugins/real-time-collaboration ([#210](https://github.com/WordPress/real-time-collaboration/issues/210)) ([d272a1d](https://github.com/WordPress/real-time-collaboration/commit/d272a1df470ee2c7d189a5ddd7f0a8319d1feb37))
+
 ## [0.2.0](https://github.com/WordPress/real-time-collaboration/compare/v0.1.1...v0.2.0) (2026-12-10)
 
 

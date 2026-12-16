@@ -11,9 +11,9 @@ import { createRegistry } from '@wordpress/data';
 /**
  * Internal dependencies
  */
-import { getPeerColor } from '../../../src/awareness/colors';
-import { store } from '../../../src/awareness/store';
-import type { PeerReport } from '../../../src/awareness/types';
+import { getPeerColor } from '../../../plugins/real-time-collaboration/src/awareness/colors';
+import { store } from '../../../plugins/real-time-collaboration/src/awareness/store';
+import type { PeerReport } from '../../../plugins/real-time-collaboration/src/awareness/types';
 
 const riley = { userId: 2, name: 'Riley', avatarUrl: 'https://a/riley' };
 const sam = { userId: 3, name: 'Sam' };

@@ -19,23 +19,23 @@ import {
 	canonicalJson,
 	createDocument,
 	getBlock,
-} from '../../../../src/engines/intent-log/document.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 import {
 	IntentTypes,
 	createIntent,
-} from '../../../../src/engines/intent-log/intents.js';
-import { applyIntent } from '../../../../src/engines/intent-log/reducer.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/intents.js';
+import { applyIntent } from '../../../../plugins/real-time-collaboration/src/engines/intent-log/reducer.js';
 import {
 	createServer,
 	serverDocAt,
 	serverIngestBatch,
-} from '../../../../src/engines/intent-log/rebase.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
 import {
 	authorIntent,
 	catchUp,
 	createClient,
 	flushClient,
-} from '../../../../src/engines/intent-log/client.js';
+} from '../../../../plugins/real-time-collaboration/src/engines/intent-log/client.js';
 import { formatOps, textOps } from './simulator.js';
 
 // "quick" is at 4..9.

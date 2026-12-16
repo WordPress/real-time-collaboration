@@ -6,8 +6,8 @@ import { describe, expect, it } from '@jest/globals';
 /**
  * Internal dependencies
  */
-import { changeOps } from '../../../src/engines/intent-log/text-ops.js';
-import type { IntentEnvelope } from '../../../src/engines/intent-log/engine-types';
+import { changeOps } from '../../../plugins/real-time-collaboration/src/engines/intent-log/text-ops.js';
+import type { IntentEnvelope } from '../../../plugins/real-time-collaboration/src/engines/intent-log/engine-types';
 import {
 	advanceCaret,
 	areCaretsEqual,
@@ -20,7 +20,7 @@ import {
 	type CaretState,
 	type SeqRow,
 	type TextPlace,
-} from '../../../src/engines/intent-log-carets';
+} from '../../../plugins/real-time-collaboration/src/engines/intent-log-carets';
 
 const ALICE = 'u1c11';
 const BOB = 'u2c22';

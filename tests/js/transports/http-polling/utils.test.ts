@@ -21,7 +21,7 @@ import {
 	intValueOrDefault,
 	postSyncUpdate,
 	rotateWindow,
-} from '../../../../src/transports/http-polling/utils';
+} from '../../../../plugins/real-time-collaboration/src/transports/http-polling/utils';
 
 const mockApiFetch = jest.mocked( apiFetch );
 

@@ -170,7 +170,7 @@ What live carets do not do:
 - If a caret message is lost on the socket, the caret stays where it
   was for up to ten seconds, until its owner's tab sends it again.
 - A Gutenberg whose presence object cannot draw carets for this engine
-  shows none (`canShowCarets` in `src/editor/carets.ts`). Names and
+  shows none (`canShowCarets` in `plugins/real-time-collaboration/src/editor/carets.ts`). Names and
   avatars still work.
 
 #### Carets outside the blocks
@@ -182,7 +182,7 @@ moves it. While a person is in an area, no caret of theirs is drawn in
 the blocks.
 
 An area is a name and a way to find its element. The title is registered
-in `src/editor/areas/index.ts`. A field in the sidebar would be one more
+in `plugins/real-time-collaboration/src/editor/areas/index.ts`. A field in the sidebar would be one more
 call there:
 
 ```ts

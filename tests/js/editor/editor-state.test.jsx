@@ -14,7 +14,7 @@ import { dispatch } from '@wordpress/data';
 /**
  * Internal dependencies
  */
-import { watchDeselect } from '../../../src/editor/editor-state';
+import { watchDeselect } from '../../../plugins/real-time-collaboration/src/editor/editor-state';
 
 /*
  * Runs on Gutenberg's real block editor. Which selection changes it

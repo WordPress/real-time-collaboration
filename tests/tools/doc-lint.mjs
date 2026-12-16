@@ -54,7 +54,7 @@ const SKIP_DIRS = new Set( [
 /** Prose directories that are third-party code. */
 const SKIP_PROSE = [
 	'gutenberg/',
-	'includes/lib/',
+	'plugins/real-time-collaboration/includes/lib/',
 	// The two plans for creating this plugin name paths that are gone.
 	'plan-move-intent-log.md',
 	'plan-rewrite-intent-log.md',
@@ -62,8 +62,7 @@ const SKIP_PROSE = [
 
 /** Where a documented name must appear. */
 const CODE_DIRS = [
-	'includes',
-	'src',
+	'plugins',
 	'tests',
 	'examples',
 	'bin',
@@ -85,7 +84,7 @@ const CODE_EXTENSIONS = new Set( [
 ] );
 
 const PATH_PATTERN =
-	/^(?:src|includes|tests|docs|examples|bin|gutenberg|\.github|\.claude)\/[A-Za-z0-9_.\/{},-]+$/;
+	/^(?:plugins|tests|docs|examples|bin|gutenberg|\.github|\.claude)\/[A-Za-z0-9_.\/{},-]+$/;
 const ROOT_FILE_PATTERN =
 	/^\.?[A-Za-z0-9_.-]+\.(?:md|json|php|js|mjs|ts|yml|sh|dist|lock)$/;
 const NAME_PATTERNS = [
@@ -175,11 +174,11 @@ function codeCorpus() {
 function integerConstants() {
 	const values = new Map();
 	const pattern = /\bconst\s+([A-Z][A-Z0-9_]+)\s*=\s*(-?\d+)\s*;/g;
-	for ( const dir of [ 'includes', 'src' ] ) {
+	for ( const dir of [ 'plugins/real-time-collaboration/includes', 'plugins/real-time-collaboration/src' ] ) {
 		for ( const file of walk( path.join( ROOT, dir ), ( f ) =>
 			[ '.php', '.ts', '.js' ].includes( path.extname( f ) )
 		) ) {
-			if ( relative( file ).startsWith( 'includes/lib/' ) ) {
+			if ( relative( file ).startsWith( 'plugins/real-time-collaboration/includes/lib/' ) ) {
 				continue;
 			}
 			const text = readFileSync( file, 'utf8' );

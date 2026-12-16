@@ -142,7 +142,7 @@ for this plugin.
    core-data hands over an ordered list of what changed: this block
    was inserted here, this attribute went from one value to another.
    Intent-log turns each entry into a typed edit
-   (`src/editor/capture.ts`) and applies it locally. It does not
+   (`plugins/real-time-collaboration/src/editor/capture.ts`) and applies it locally. It does not
    compare block trees to find out what changed.
 3. The edit travels. The experiment sends its queue on the next
    poll. Intent-log keeps every edit the server has not answered in

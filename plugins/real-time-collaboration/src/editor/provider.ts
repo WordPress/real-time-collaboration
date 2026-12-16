@@ -424,13 +424,18 @@ export function createIntentLogProvider(
 	 * editor shows. The session adjusts them around the rows the editor
 	 * has not shown yet.
 	 *
-	 * @param state   The record.
-	 * @param intents The edits.
+	 * @param state                    The record.
+	 * @param intents                  The edits.
+	 * @param authorOptions            How to author them.
+	 * @param authorOptions.undoIgnore Whether the edits are reconciliation or
+	 *                                 save writes the undo stacks must not
+	 *                                 treat as already-undone (see the session).
 	 * @return The edits as the session queued them.
 	 */
 	const author = (
 		state: RecordState,
-		intents: CapturedIntent[]
+		intents: CapturedIntent[],
+		authorOptions: { undoIgnore?: boolean } = {}
 	): IntentEnvelope[] => {
 		if ( 0 === intents.length ) {
 			return [];
@@ -441,7 +446,9 @@ export function createIntentLogProvider(
 		state.capturing = true;
 
 		try {
-			return state.session.authorFromEditor( intents );
+			return state.session.authorFromEditor( intents, {
+				undoIgnore: authorOptions.undoIgnore,
+			} );
 		} finally {
 			state.capturing = false;
 		}
@@ -962,7 +969,9 @@ export function createIntentLogProvider(
 		}
 
 		const wasInStep = shown.doc === session.getDocument();
-		const envelopes = author( state, intents );
+		const envelopes = author( state, intents, {
+			undoIgnore: batch.options.undoIgnore,
+		} );
 
 		if ( ! batch.options.undoIgnore ) {
 			// `state.selection` still holds the caret from before this batch,

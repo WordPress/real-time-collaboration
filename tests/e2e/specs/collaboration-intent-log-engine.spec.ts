@@ -2034,6 +2034,175 @@ test.describe( 'Collaboration - intent-log engine @engine-intent-log', () => {
 		} );
 	} );
 
+	test( 'undo of a burst of forward Deletes at one spot restores the word in order', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+	} ) => {
+		// A burst of forward Deletes at one spot coalesces into one undo
+		// step. Reversing it must put the letters back in their original
+		// order, not mirrored (issue #206).
+		test.setTimeout( 120_000 );
+
+		const post = await requestUtils.createPost( {
+			title: 'Intent Log Forward Delete Burst Undo Test',
+			status: 'draft',
+			content:
+				'<!-- wp:paragraph -->\n<p>testing</p>\n<!-- /wp:paragraph -->',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+		const page1 = editor.page;
+		const paragraph = editor.canvas
+			.locator( '[data-type="core/paragraph"]' )
+			.first();
+
+		await paragraph.click();
+		// Caret before the first letter.
+		await page1.keyboard.press( 'Home' );
+		// Forward-delete the whole word in a quick burst: these keystrokes
+		// coalesce into one undo step.
+		for ( let i = 0; i < 'testing'.length; i++ ) {
+			await page1.keyboard.press( 'Delete' );
+			await page1.waitForTimeout( 30 );
+		}
+		await expect( paragraph ).toHaveText( '', { timeout: 20000 } );
+
+		// One undo brings the word back exactly as it was, not mirrored.
+		await page1.waitForTimeout( 3000 );
+		await page1.keyboard.press( 'ControlOrMeta+z' );
+		await expect( paragraph ).toHaveText( 'testing', { timeout: 20000 } );
+
+		// The caret is back in front of the whole restored word, where it
+		// sat before the deletes, so a typed letter lands at the very start.
+		await page1.keyboard.type( 'X' );
+		await expect( paragraph ).toHaveText( 'Xtesting', { timeout: 20000 } );
+	} );
+
+	test( 'undo of a burst of Backspaces at one spot restores the word in order', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+	} ) => {
+		// Backspace removes right-to-left, the opposite of a forward-Delete
+		// burst. The coalesced undo must still bring the word back in its
+		// original order, not mirrored (the pair guards both gestures).
+		test.setTimeout( 120_000 );
+
+		const post = await requestUtils.createPost( {
+			title: 'Intent Log Backspace Burst Undo Test',
+			status: 'draft',
+			content:
+				'<!-- wp:paragraph -->\n<p>testing</p>\n<!-- /wp:paragraph -->',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+		const page1 = editor.page;
+		const paragraph = editor.canvas
+			.locator( '[data-type="core/paragraph"]' )
+			.first();
+
+		await paragraph.click();
+		// Caret after the last letter.
+		await page1.keyboard.press( 'End' );
+		// Backspace the whole word in a quick burst: these keystrokes
+		// coalesce into one undo step.
+		for ( let i = 0; i < 'testing'.length; i++ ) {
+			await page1.keyboard.press( 'Backspace' );
+			await page1.waitForTimeout( 30 );
+		}
+		await expect( paragraph ).toHaveText( '', { timeout: 20000 } );
+
+		// One undo brings the word back exactly as it was, not mirrored.
+		await page1.waitForTimeout( 3000 );
+		await page1.keyboard.press( 'ControlOrMeta+z' );
+		await expect( paragraph ).toHaveText( 'testing', { timeout: 20000 } );
+
+		// The caret is behind the restored word, where a Backspace's undo
+		// leaves it, so a typed letter lands at the very end.
+		await page1.keyboard.type( 'X' );
+		await expect( paragraph ).toHaveText( 'testingX', { timeout: 20000 } );
+	} );
+
+	test( 'a second undo after undoing a forward-Delete burst takes back the whole typed line', async ( {
+		collaborationUtils,
+		requestUtils,
+		editor,
+	} ) => {
+		// The line is typed in one go, so part of it is deleted as a burst,
+		// then undone twice. The first undo brings the deleted digits back;
+		// the second must take back the whole typed line and leave an empty
+		// paragraph — never strand the text that sat ahead of the deleted
+		// spot (issue #207).
+		test.setTimeout( 120_000 );
+
+		const post = await requestUtils.createPost( {
+			title: 'Intent Log Second Undo Of Typed Line Test',
+			status: 'draft',
+			content: '<!-- wp:paragraph -->\n<p></p>\n<!-- /wp:paragraph -->',
+			date_gmt: new Date().toISOString(),
+		} );
+
+		await collaborationUtils.openCollaborativeSession( post.id );
+		const page1 = editor.page;
+		const paragraph = editor.canvas
+			.locator( '[data-type="core/paragraph"]' )
+			.first();
+
+		await paragraph.click();
+		// Type the whole line in one continuous run (one undo step).
+		await page1.keyboard.type( 'I am gitesh 12345' );
+		await expect( paragraph ).toHaveText( 'I am gitesh 12345', {
+			timeout: 20000,
+		} );
+
+		// Close the typing undo level, so the forward-Delete burst that
+		// follows is a SEPARATE step (the two-step history #207 is about). A
+		// real person pauses between typing a line and deleting part of it,
+		// which ends the level on its own; under automation the keystrokes
+		// run back to back and would otherwise coalesce into one step.
+		await page1.evaluate( () =>
+			( window as any ).wp.data
+				.dispatch( 'core/block-editor' )
+				.__unstableMarkLastChangeAsPersistent()
+		);
+
+		// Caret before the first digit: start of line, then past
+		// "I am gitesh " (12 characters).
+		await page1.keyboard.press( 'Home' );
+		for ( let i = 0; i < 'I am gitesh '.length; i++ ) {
+			await page1.keyboard.press( 'ArrowRight' );
+		}
+		// Forward-delete the five digits in a quick burst (one undo step).
+		for ( let i = 0; i < 5; i++ ) {
+			await page1.keyboard.press( 'Delete' );
+			await page1.waitForTimeout( 30 );
+		}
+		await expect( paragraph ).toHaveText( 'I am gitesh ', {
+			timeout: 20000,
+		} );
+
+		await page1.waitForTimeout( 3000 );
+
+		// First undo: the delete burst comes back, in order.
+		await page1.keyboard.press( 'ControlOrMeta+z' );
+		await expect( paragraph ).toHaveText( 'I am gitesh 12345', {
+			timeout: 20000,
+		} );
+
+		// Collaborative undo needs the previous step's reverse edits settled
+		// (accepted + acked) before the next undo, so let the first undo land
+		// before pressing again.
+		await page1.waitForTimeout( 3000 );
+
+		// Second undo: the whole typed line is taken back, leaving an empty
+		// paragraph — not the leading "I am gitesh " stripped away (#207).
+		await page1.keyboard.press( 'ControlOrMeta+z' );
+		await expect( paragraph ).toHaveText( '', { timeout: 20000 } );
+	} );
+
 	test( 'the caret is at the end of the first block after undoing a Delete that joined paragraphs', async ( {
 		collaborationUtils,
 		requestUtils,

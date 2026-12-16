@@ -28,11 +28,11 @@ rm -rf dist real-time-collaboration.zip
 mkdir -p "$DIST"
 
 echo "Staging plugin files..."
-cp real-time-collaboration.php uninstall.php readme.txt README.md CHANGELOG.md LICENSE "$DIST/"
-rsync -a build/ "$DIST/build/"
+cp plugins/real-time-collaboration/real-time-collaboration.php plugins/real-time-collaboration/uninstall.php plugins/real-time-collaboration/readme.txt README.md CHANGELOG.md LICENSE "$DIST/"
+rsync -a plugins/real-time-collaboration/build/ "$DIST/build/"
 # Server PHP. Dev-only artifacts (composer vendor dirs, node_modules)
 # are excluded.
-rsync -a --exclude vendor/ --exclude node_modules/ includes/ "$DIST/includes/"
+rsync -a --exclude vendor/ --exclude node_modules/ plugins/real-time-collaboration/includes/ "$DIST/includes/"
 
 # The bundled Gutenberg plugin: the same file list Gutenberg's own release
 # zip ships (see gutenberg/tools/release/plugin-files.mts), minus its non-public

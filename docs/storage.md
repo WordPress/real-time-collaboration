@@ -7,11 +7,11 @@ other data otherwise.
 
 ## The two tables
 
-`WP_RTC_Table_Storage` (`includes/storage/class-wp-rtc-table-storage.php`)
+`WP_RTC_Table_Storage` (`plugins/real-time-collaboration/includes/storage/class-wp-rtc-table-storage.php`)
 is the default storage and the only code that touches the tables.
 `WP_RTC_Table_Schema` creates, upgrades and drops them. Everything in
 the plugin gets its storage from `wp_rtc_get_storage()`
-(`includes/server/functions.php`). A site that could not create the
+(`plugins/real-time-collaboration/includes/server/functions.php`). A site that could not create the
 tables falls back to `WP_RTC_Post_Meta_Storage`, which keeps rows as
 post meta. The `wp_rtc_storage` filter lets a site substitute another
 backend that implements `WP_RTC_Storage`.
