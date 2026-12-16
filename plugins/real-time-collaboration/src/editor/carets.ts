@@ -303,7 +303,7 @@ export function createRecordCarets(
 	 * the block editor keeps that while the person is in the sidebar.
 	 */
 	let area: AreaCaret | null = null;
-	/** The selection before the changes that wait to be worked out. */
+	/** The selection the direction of a waiting change is read from. */
 	let before: EditorSelection | undefined;
 	let hasBefore = false;
 	let direction: CaretDirection = 'f';
@@ -607,8 +607,12 @@ export function createRecordCarets(
 	return {
 		selectionChanged: ( next, textChanged ) => {
 			// The direction of a range is read across every change that
-			// waits, from the selection before the first of them.
-			if ( ! hasBefore ) {
+			// waits. A caret among them starts a new range, so the
+			// direction is read from the last caret.
+			if (
+				! hasBefore ||
+				isSameEnd( selection?.selectionStart, selection?.selectionEnd )
+			) {
 				before = selection;
 				hasBefore = true;
 			}

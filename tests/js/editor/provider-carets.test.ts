@@ -688,6 +688,37 @@ describe( 'live carets: the five kinds of selection', () => {
 		);
 	} );
 
+	it( 'reads the direction from the last caret when several changes wait', async () => {
+		const { alice, bob } = await openAliceAndBob();
+
+		alice.select( rangeIn( 'a-1', 6, 11 ) );
+
+		// A click behind "Hello" and a quick Shift+Left, five times. No
+		// timer runs in between.
+		for ( const selection of [
+			caretAt( 'a-1', 5 ),
+			rangeIn( 'a-1', 4, 5 ),
+			rangeIn( 'a-1', 3, 5 ),
+			rangeIn( 'a-1', 2, 5 ),
+			rangeIn( 'a-1', 1, 5 ),
+			rangeIn( 'a-1', 0, 5 ),
+		] ) {
+			alice.provider.applyEditBatch( 'postType', 'post', 1, {
+				operations: [],
+				options: { isCached: false, undoIgnore: true },
+				selection,
+			} );
+		}
+
+		jest.runOnlyPendingTimers();
+
+		expect( bob.caretOf( alice )?.selection ).toMatchObject( {
+			cursorStartPosition: { offset: 0 },
+			cursorEndPosition: { offset: 5 },
+			selectionDirection: 'b',
+		} );
+	} );
+
 	it( 'keeps the direction of a range when a remote edit moves both ends', async () => {
 		const { alice, bob } = await openAliceAndBob();
 
