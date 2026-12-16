@@ -139,15 +139,20 @@ Test traps:
   the Presence API, so activating it alone fails):
   `npx @wordpress/env --config .wp-env.tests.json run cli wp plugin activate presence-api real-time-collaboration`.
 - `test:php` and `test:e2e` need the running TESTS env with the Gutenberg copy
-  built, and e2e needs `npx playwright install chromium` once. If the
-  tests site is not on `:8889`, pass `WP_BASE_URL`. If ANOTHER
-  project's wp-env holds `:8889`, Playwright silently reuses that site
-  and the first failure is a global-setup REST call dying with
-  "Unexpected end of JSON input"; `npm run doctor` detects this.
+  built, and e2e needs `npx playwright install chromium` once.
+- The browser suites and the fuzzer stop nothing to get a port
+  (`tests/e2e/bin/tests-env.mjs`). They use this checkout's tests site
+  on whatever port it has, and start it on the first free port from 8889
+  when it is not running. The sync daemon of a run takes the first free
+  port from 8787, and the tests site's WebSocket address setting tells
+  the browser which. `WP_BASE_URL` and `RTC_E2E_WS_PORT`
+  (`RTC_FUZZ_WS_PORT` for the fuzzer) set them by hand. The other tools
+  still assume `:8889` unless `WP_BASE_URL` is set.
 - The transport suite:
   - `websocket-only` under `test:e2e:websocket`:
     `tests/e2e/bin/rtc-real-ws-daemon.mjs` selects the transport,
-    publishes host port 8787 and restores the transport at teardown.
+    publishes the daemon's port and restores the site's settings at
+    teardown.
   - The polling cadence rules have Jest coverage in
     `tests/js/transports/http-polling/polling-manager-cadence.test.ts`;
     iterate there first. Playwright cannot hide a tab, so the specs

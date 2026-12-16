@@ -212,8 +212,8 @@ jobs:
 
       # The websocket-only suite runs against the plugin's REAL websocket
       # transport: the launcher publishes the `wp collaboration
-      # sync-server` daemon from the tests env's cli image on host port
-      # 8787 and restores the site's transport at teardown (V1 item A3 —
+      # sync-server` daemon from the tests env's cli image on a free host
+      # port (8787 here) and restores the site's transport at teardown (V1 item A3 —
       # this lane is what de-experimentalizes the websocket transport).
       - name: Playwright (websocket-only)
         run: npm run test:e2e:websocket

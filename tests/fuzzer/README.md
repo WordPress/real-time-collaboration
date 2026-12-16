@@ -21,10 +21,9 @@ That runs the default matrix — `{intent-log} ×
 manages the websocket daemon, rechecks failures, and writes a summary.
 Exit code is non-zero when any failure reproduces.
 
-Websocket combos need host port 8787 for a daemon serving the TESTS
-database, so the runner removes the dev env's auto-started daemon
-(`wp-rtc-ws-daemon`, which serves the DEV database) for the duration of
-the run; `npm run env start` or `npm run rtc:ws` brings it back.
+Websocket combos run a daemon of their own, serving the TESTS database.
+It takes host port 8787, or the next free one when that is in use, so the
+dev site's daemon can keep running. `RTC_FUZZ_WS_PORT` sets the port.
 
 Common variations:
 
@@ -132,7 +131,7 @@ few durable invariants instead of many brittle UI details.*
   Convergence, validity, and the reload round-trip apply to any engine.
 - **Websocket lane.** The `wp collaboration sync-server` PHP daemon is run
   through the tests env's generated compose file with the port **published**
-  (`-p 8787:8787`) and the daemon bound to `0.0.0.0` — an unpublished or
+  (`-p <port>:<port>`) and the daemon bound to `0.0.0.0` — an unpublished or
   loopback-bound daemon is silently unreachable from the browser (clients
   retry forever with no error). The daemon is restarted per combo because a
   long-running PHP process caches the engine option at boot. Route-based
