@@ -220,14 +220,21 @@ interface OutgoingEntry {
  *   one. The server gives an edit with no `baseSeq` the one of the edit
  *   before it. The first edit of a request always states its own.
  *
+ * It also carries `accepts`, when the edit applies review items that
+ * a reviewer accepted as they were: the ids of those items. The server
+ * checks them and credits the edit's content to the person who wrote
+ * the items (see docs/attribution.md). The core does not know the field.
+ *
  * @param intent          The edit, as the core holds it.
  * @param previousBaseSeq The `baseSeq` of the edit before it in the
  *                        request, or null when it is the first.
+ * @param accepts         The review items the edit applies, if any.
  * @return The update to send.
  */
 function sentEditUpdate(
 	intent: IntentEnvelope,
-	previousBaseSeq: number | null
+	previousBaseSeq: number | null,
+	accepts?: string[]
 ): EngineUpdate {
 	const { intentId, authorTabId: _actorId, baseSeq, txnId, ...rest } = intent;
 	const sent: Record< string, unknown > = { intentId };
@@ -238,6 +245,10 @@ function sentEditUpdate(
 
 	if ( null !== txnId ) {
 		sent.txnId = txnId;
+	}
+
+	if ( accepts && accepts.length > 0 ) {
+		sent.accepts = accepts;
 	}
 
 	return {
@@ -251,16 +262,20 @@ function sentEditUpdate(
  * that follows another one in a request can be a little shorter than
  * this (see `sentEditUpdate`), so the sizes are never too small.
  *
- * @param intent The edit, as it goes to the server.
+ * @param intent  The edit, as it goes to the server.
+ * @param accepts The review items the edit applies, if any.
  * @return The update, the byte length of its data, and what it adds to a
  *         request.
  */
-function editUpdate( intent: IntentEnvelope ): {
+function editUpdate(
+	intent: IntentEnvelope,
+	accepts?: string[]
+): {
 	update: EngineUpdate;
 	dataSize: number;
 	cost: number;
 } {
-	const update = sentEditUpdate( intent, null );
+	const update = sentEditUpdate( intent, null, accepts );
 
 	return {
 		update,
@@ -382,17 +397,19 @@ export interface Replica {
 	author: (
 		type: string,
 		payload: Record< string, unknown >,
-		options?: { txnId?: string }
+		options?: { txnId?: string; accepts?: string[] }
 	) => IntentEnvelope;
 
 	/**
 	 * Queues edits made on the document the person sees, by code other
 	 * than the editor. Each is made on top of the one before. `shown`
-	 * says the editor shows their content already.
+	 * says the editor shows their content already. `accepts` names the
+	 * review items the edits apply as they were, so the server can
+	 * credit their writer.
 	 */
 	authorHead: (
 		intents: AuthoredEdit[],
-		options?: { txnId?: string; shown?: boolean }
+		options?: { txnId?: string; shown?: boolean; accepts?: string[] }
 	) => IntentEnvelope[];
 
 	/**
@@ -499,6 +516,11 @@ export function createReplica(
 	let client: CoreClient | null = null;
 	let bootstrapSeq: number | null = null;
 	let outgoing: OutgoingEntry[] = [];
+	/**
+	 * The review items an unanswered edit applies, by the edit's id (see
+	 * `sentEditUpdate`). Kept beside the edit, which the core owns.
+	 */
+	const acceptsOf = new Map< string, string[] >();
 
 	/*
 	 * Whether an editor has said what it shows (see setShownSeq). A room
@@ -664,7 +686,10 @@ export function createReplica(
 	 * @param intent The edit.
 	 */
 	const addEdit = ( intent: IntentEnvelope ): void => {
-		const { dataSize, cost } = editUpdate( intent );
+		const { dataSize, cost } = editUpdate(
+			intent,
+			acceptsOf.get( intent.intentId )
+		);
 
 		addEntry( {
 			kind: 'intent',
@@ -1599,6 +1624,10 @@ export function createReplica(
 						txnId: options.txnId,
 					} );
 
+					if ( options.accepts && options.accepts.length > 0 ) {
+						acceptsOf.set( intent.intentId, options.accepts );
+					}
+
 					// Usually the editor has yet to show this edit.
 					authorIntent( current, intent, true === options.shown );
 					addEdit( intent );
@@ -1786,6 +1815,13 @@ export function createReplica(
 				return updates;
 			}
 
+			// An edit that left the list was answered or dropped.
+			for ( const id of acceptsOf.keys() ) {
+				if ( ! findEntry( 'intent', id ) ) {
+					acceptsOf.delete( id );
+				}
+			}
+
 			const current = client;
 			// A new group of edits goes out only when the group before
 			// it is answered.
@@ -1867,7 +1903,10 @@ export function createReplica(
 
 				members.forEach( ( member, index ) => {
 					const entry = group[ index ];
-					const sized = editUpdate( member );
+					const sized = editUpdate(
+						member,
+						acceptsOf.get( member.intentId )
+					);
 
 					entry.update = sized.update;
 					entry.edit = member;
@@ -1896,7 +1935,11 @@ export function createReplica(
 
 				if ( entry.edit.baseSeq === previousBaseSeq ) {
 					updates.push(
-						sentEditUpdate( entry.edit, previousBaseSeq )
+						sentEditUpdate(
+							entry.edit,
+							previousBaseSeq,
+							acceptsOf.get( entry.id )
+						)
 					);
 				} else {
 					updates.push( entry.update );
@@ -1943,7 +1986,10 @@ export function createReplica(
 					return [];
 				}
 
-				return [ editUpdate( intent ).update ];
+				return [
+					editUpdate( intent, acceptsOf.get( intent.intentId ) )
+						.update,
+				];
 			} );
 		},
 

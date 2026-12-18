@@ -353,8 +353,15 @@ export function createReviewDecisions(
 	 * @param record  The record.
 	 * @param content The replacement, as saved block markup. Empty content
 	 *                removes the blocks.
+	 * @param accepts The set-aside edits the content applies as they
+	 *                were, when the reviewer changed nothing. The server
+	 *                credits the edits to their writer.
 	 */
-	const authorReplacement = ( record: ConflictRecord, content: string ) => {
+	const authorReplacement = (
+		record: ConflictRecord,
+		content: string,
+		accepts?: string[]
+	) => {
 		const doc = session.getDocument();
 
 		if ( ! doc ) {
@@ -416,6 +423,7 @@ export function createReviewDecisions(
 		options.onAuthored(
 			session.authorHead( derived.intents, {
 				txnId: globalThis.crypto.randomUUID(),
+				accepts,
 			} )
 		);
 	};
@@ -437,6 +445,9 @@ export function createReviewDecisions(
 		 * content, so the reviewer can put it back by hand.
 		 */
 		const { type, payload } = proposal.intent;
+		// The new edit is the set-aside one made again, so its content
+		// is credited to the person who wrote that one.
+		const credit = { accepts: [ heldEditId ] };
 		const doc = session.getDocument();
 		const syncId = textOf( payload.syncId ) ?? '';
 		const field = textOf( payload.field ) ?? 'content';
@@ -468,49 +479,69 @@ export function createReviewDecisions(
 
 		if ( restoredText ) {
 			if ( block ) {
-				session.author( 'edit_text', {
-					syncId,
-					field,
-					ops: changeOps(
-						( block.fields[ field ]?.text ?? '' ).length,
-						0,
-						restoredText
-					),
-				} );
-			} else {
-				session.author( 'insert_block', {
-					block: {
-						syncId: mintSyncId(),
-						blockType: 'core/paragraph',
-						text: restoredText,
+				session.author(
+					'edit_text',
+					{
+						syncId,
+						field,
+						ops: changeOps(
+							( block.fields[ field ]?.text ?? '' ).length,
+							0,
+							restoredText
+						),
 					},
-					parentId: null,
-					afterSiblingId: doc?.root.at( -1 )?.syncId ?? null,
-				} );
+					credit
+				);
+			} else {
+				session.author(
+					'insert_block',
+					{
+						block: {
+							syncId: mintSyncId(),
+							blockType: 'core/paragraph',
+							text: restoredText,
+						},
+						parentId: null,
+						afterSiblingId: doc?.root.at( -1 )?.syncId ?? null,
+					},
+					credit
+				);
 			}
 		} else if ( 'set_attr' === type && block ) {
 			const key = textOf( payload.key ) ?? '';
 
-			session.author( 'set_attr', {
-				syncId,
-				key,
-				value: payload.value,
-				seenVersion: block.attrVersions[ key ] ?? 0,
-			} );
+			session.author(
+				'set_attr',
+				{
+					syncId,
+					key,
+					value: payload.value,
+					seenVersion: block.attrVersions[ key ] ?? 0,
+				},
+				credit
+			);
 		} else if ( 'set_property' === type && doc ) {
 			const name = textOf( payload.name ) ?? '';
 
-			session.author( 'set_property', {
-				name,
-				value: payload.value,
-				seenVersion: doc.propVersions?.[ name ] ?? 0,
-			} );
+			session.author(
+				'set_property',
+				{
+					name,
+					value: payload.value,
+					seenVersion: doc.propVersions?.[ name ] ?? 0,
+				},
+				credit
+			);
 		} else if ( restoredFormats.length > 0 ) {
-			session.author( 'edit_text', {
-				syncId,
-				field,
-				ops: restoredFormats,
-			} );
+			session.author(
+				'edit_text',
+				{
+					syncId,
+					field,
+					ops: restoredFormats,
+				},
+				credit
+			);
 		} else if (
 			'insert_block' === type &&
 			doc &&
@@ -538,11 +569,15 @@ export function createReviewDecisions(
 				afterSiblingId = doc.root.at( -1 )?.syncId ?? null;
 			}
 
-			session.author( 'insert_block', {
-				block: withNewIds( payload.block ),
-				parentId,
-				afterSiblingId,
-			} );
+			session.author(
+				'insert_block',
+				{
+					block: withNewIds( payload.block ),
+					parentId,
+					afterSiblingId,
+				},
+				credit
+			);
 		}
 
 		session.resolveProposal( heldEditId, 'accepted' );
@@ -578,6 +613,14 @@ export function createReviewDecisions(
 					return 'resolved';
 				}
 
+				// The proposed side, unchanged: the edits are the writer's
+				// words, and the server credits them to the writer.
+				let accepts: string[] | undefined;
+
+				if ( decision.content === record.conflict.proposed ) {
+					accepts = memberIds;
+				}
+
 				if ( undefined !== record.property ) {
 					const original =
 						record.members.at( -1 )?.intent.payload.value;
@@ -592,16 +635,20 @@ export function createReviewDecisions(
 						}
 					}
 
-					session.author( 'set_property', {
-						name: record.property,
-						value,
-						seenVersion:
-							session.getDocument()?.propVersions?.[
-								record.property
-							] ?? 0,
-					} );
+					session.author(
+						'set_property',
+						{
+							name: record.property,
+							value,
+							seenVersion:
+								session.getDocument()?.propVersions?.[
+									record.property
+								] ?? 0,
+						},
+						{ accepts }
+					);
 				} else {
-					authorReplacement( record, decision.content );
+					authorReplacement( record, decision.content, accepts );
 				}
 			}
 

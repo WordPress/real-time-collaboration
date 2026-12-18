@@ -820,6 +820,10 @@ describe( 'provider: review records and decisions', () => {
 			new Set( intents.map( ( row ) => row.decoded.txnId ) ).size
 		).toBe( 1 );
 		expect( intents[ 0 ].decoded.txnId ).toEqual( expect.any( String ) );
+		// The reviewer wrote this result, so the edits name no item.
+		expect(
+			intents.every( ( row ) => undefined === row.decoded.accepts )
+		).toBe( true );
 		expect( firstDecision ).toBe( intents.length );
 		expect(
 			sent.slice( firstDecision ).map( ( row ) => row.decoded )
@@ -1312,6 +1316,59 @@ describe( 'provider: review records and decisions', () => {
 		expect( session.getPendingCount() ).toBe( 0 );
 	} );
 
+	it( 'accept of the proposed side as it is names the set-aside edits, so the server credits their writer', async () => {
+		const { manager, transport } = await loadManagedEntity();
+
+		transport.captured.session!.receiveUpdate(
+			snapshotRow( [
+				{ syncId: 'p1', blockType: 'core/paragraph', text: 'Hello' },
+			] )
+		);
+		for ( const [ intentId, offset, text ] of [
+			[ 'k1', 5, '!' ],
+			[ 'k2', 6, '?' ],
+		] as Array< [ string, number, string ] > ) {
+			transport.captured.session!.receiveUpdate(
+				heldRow(
+					{
+						intentId,
+						authorTabId: 'u8c8',
+						baseSeq: 0,
+						txnId: null,
+						type: 'edit_text',
+						payload: typedAt( 'p1', offset, text ),
+					},
+					'u8c8'
+				)
+			);
+		}
+		await settle();
+		const open = manager.conflicts.getOpenConflicts( 'postType/post', '1' );
+		expect( open ).toHaveLength( 1 );
+		transport.captured.sent.length = 0;
+
+		// The reviewer takes the other person's version unchanged.
+		manager.conflicts.resolveConflict( 'postType/post', '1', open[ 0 ].id, {
+			action: 'accept',
+			content: open[ 0 ].proposed,
+		} );
+
+		const intents = transport.captured.sent
+			.filter(
+				( update ) => INTENT_LOG_UPDATE_TYPES.INTENT === update.type
+			)
+			.map( ( update ) => JSON.parse( update.data ) );
+
+		expect( intents.length ).toBeGreaterThan( 0 );
+		expect( intents.map( ( intent ) => intent.accepts ) ).toEqual(
+			intents.map( () => [ 'k1', 'k2' ] )
+		);
+		// The server writes the credit. A tab never sends it.
+		expect(
+			intents.every( ( intent ) => undefined === intent.creditTo )
+		).toBe( true );
+	} );
+
 	it( 'accept of a post-field record authors one set_property at the observed version, then closes the record', async () => {
 		const { manager, handlers, transport } = await loadManagedEntity( {
 			title: { raw: 'Original' },
@@ -1445,6 +1502,9 @@ describe( 'provider: review records and decisions', () => {
 		expect( authored!.decoded.payload ).toEqual(
 			typedAt( 'p1', 'Existing text'.length, ' recovered' )
 		);
+		// The edit names the item it makes again, so the server credits
+		// the text to the person who wrote it.
+		expect( authored!.decoded.accepts ).toEqual( [ 'lost-1' ] );
 		const resolved = sentTypes.find(
 			( row ) => INTENT_LOG_UPDATE_TYPES.DECIDED === row.type
 		);

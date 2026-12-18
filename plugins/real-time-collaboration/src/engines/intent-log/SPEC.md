@@ -89,10 +89,16 @@ Attribution model: `authorTabId` is a server-side fact about log rows (stamped
 from the authenticated request), never stored in document content, and is the
 only attribution usable for authorization. An optional advisory
 `onBehalfOf` descriptor may be displayed but never trusted. On proposal
-acceptance, applied intents preserve the original author's `authorTabId`; the
-acceptance is a separately attributed event (dual attribution: suggested by X,
-accepted by Y). Capability checks bind to the accepter and to exactly the
-reviewed (hash-pinned) intents.
+acceptance, the reviewer's tab writes the accepted content as new intents
+under the reviewer's own `authorTabId`, so capability checks bind to the
+accepter. When the reviewer accepted the proposed side unchanged, each of
+those intents names the held intents it applies (`accepts`). The server
+checks that they are open review items by one user and stamps that user on
+the stored row (`creditTo`). This gives dual attribution: written by X,
+accepted by Y. Both fields live outside the core: the planner and the
+document ignore them, and a tab can never send `creditTo`. The server keeps
+a record of who wrote each character from the log rows, and saves it with
+each revision of the post (`docs/attribution.md`).
 
 ## Intent vocabulary (12 types)
 
