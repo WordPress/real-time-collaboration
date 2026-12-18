@@ -113,6 +113,34 @@ if ( ! function_exists( 'wp_rtc_get_storage' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_rtc_get_revision_authorship' ) ) {
+	/**
+	 * The record of who wrote what that is saved with a revision.
+	 *
+	 * A revision made while the post was edited together holds a record
+	 * of who wrote every character in it, and of who added or removed
+	 * what since the revision before it. `docs/attribution.md` describes
+	 * the format.
+	 *
+	 *     $record = wp_rtc_get_revision_authorship( $revision_id );
+	 *     // The runs of the first block's text: who wrote how many units.
+	 *     // array( array( 'len' => 10, 'by' => 12 ), array( 'len' => 6, 'by' => 7, 'new' => true ) )
+	 *     $runs = reset( $record['blocks'] )['fields']['content'];
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param int $revision_id A revision's post ID.
+	 * @return array|null The record, or null when the revision has none.
+	 */
+	function wp_rtc_get_revision_authorship( int $revision_id ): ?array {
+		if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
+			return null;
+		}
+
+		return WP_RTC_Revision_Authorship::get( $revision_id );
+	}
+}
+
 if ( ! function_exists( 'wp_rtc_get_default_transport_slug' ) ) {
 	/**
 	 * The transport a site uses when no choice is stored: the

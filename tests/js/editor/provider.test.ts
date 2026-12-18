@@ -1824,6 +1824,72 @@ describe( 'provider: saving', () => {
 		expect( flushBeforeSave ).not.toHaveBeenCalled();
 	} );
 
+	it( 'names the position the editor shows in the save request', async () => {
+		const tab = await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
+		const other = await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
+
+		other.type( 'c-1', 'One', 'One!' );
+		other.sync();
+		tab.sync();
+
+		// The server reads this field to tell whose text the save holds.
+		await expect(
+			tab.provider.beforeSave?.(
+				'postType',
+				'post',
+				1,
+				{},
+				{ isAutosave: false }
+			)
+		).resolves.toEqual( { collaboration_seq: 1 } );
+
+		// An autosave makes no revision, so it names nothing.
+		await expect(
+			tab.provider.beforeSave?.(
+				'postType',
+				'post',
+				1,
+				{},
+				{ isAutosave: true }
+			)
+		).resolves.toBeUndefined();
+	} );
+
+	it( 'names the position from before the wait, which is the one the saved content was read at', async () => {
+		let sent = () => {};
+		const tab = await openTab(
+			[ paragraph( 'c-1', 'One', 'p1' ) ],
+			{},
+			{
+				flushBeforeSave: () =>
+					new Promise< void >( ( resolve ) => {
+						sent = resolve;
+					} ),
+			}
+		);
+		const other = await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
+
+		other.type( 'c-1', 'One', 'One!' );
+		other.sync();
+
+		const save = tab.provider.beforeSave?.(
+			'postType',
+			'post',
+			1,
+			{},
+			{ isAutosave: false }
+		);
+
+		// The other person's edit arrives while the save waits. The
+		// editor shows it now, and the content of the save does not.
+		tab.link.settle();
+		jest.advanceTimersByTime( 300 );
+		expect( tab.blocks()[ 0 ].attributes.content ).toBe( 'One!' );
+		sent();
+
+		await expect( save ).resolves.toEqual( { collaboration_seq: 0 } );
+	} );
+
 	it( 'fails a save when the held edits cannot be sent within five seconds', async () => {
 		const tab = await openTab(
 			[ paragraph( 'c-1', 'One', 'p1' ) ],

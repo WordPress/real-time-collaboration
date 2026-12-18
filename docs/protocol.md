@@ -252,11 +252,48 @@ describes them as protocol 5 sends them:
   of the edit's own type, beside the payload as it was made. The server
   stores rows it adjusts itself the same way.
 
+- **Credit for an accepted review item.** A reviewer's tab writes an
+  accepted review item into the post as ordinary edits. When the
+  reviewer changed nothing, each of those edits names the items it
+  applies:
+
+  ```json
+  { "type": "edit_text", "payload": { "…": "…" }, "baseSeq": 41,
+    "accepts": [ "<heldEditId>" ] }
+  ```
+
+  `accepts` is a list of 1 to 64 edit ids. One that is not such a list
+  makes the edit `invalid-payload`. The server checks that every id is
+  an open review item and that one user wrote all of them. Then it adds
+  `creditTo`, that user's id, to the stored row. An edit that fails the
+  check is stored as the sender's own, with no `creditTo`. A tab never
+  sends `creditTo`: an edit that carries one is `invalid-payload`. The
+  field changes nothing in the document. It is read only for the record
+  of who wrote what ([attribution.md](attribution.md)). Both fields are
+  optional, so the protocol number did not change.
+
 A tab that speaks an older version is refused (409) and falls back to
 the post lock until it is reloaded. There is no conversion of stored
 edits: a room written under an older protocol is reset to the saved
 post the first time it is opened, and what was typed since the last
 save, and its open review items, are lost.
+
+## What a tab adds to a save
+
+A save of the post goes to the core REST route, not to the routes
+above. Before it goes out, the tab sends its waiting edits. It also
+adds one field to the save request: the position its editor shows.
+
+```json
+{ "content": "…", "collaboration_seq": 41 }
+```
+
+The saved content is the room at that position plus the tab's own
+edits. The server uses the position to write who wrote what on the
+revision the save makes (`WP_RTC_Revision_Authorship`,
+[attribution.md](attribution.md)). The field changes nothing in the
+save itself. A save without it still gets a record, which is less
+exact. An autosave does not carry it.
 
 ## A writer that is not an editor tab
 

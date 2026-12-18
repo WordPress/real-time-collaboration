@@ -82,6 +82,15 @@ lives in the Presence API's table. Deactivating the plugin keeps the
 tables and every session; deleting it drops them. See
 [docs/storage.md](docs/storage.md).
 
+### Who wrote what
+
+Each revision saved while a post is edited together carries a record of
+who wrote every character in it, what was added since the revision
+before, and who removed what. `wp collaboration authorship show <post>`
+prints it, and `wp_rtc_get_revision_authorship()` returns it to other
+code. Deleting the plugin deletes the records. See
+[docs/attribution.md](docs/attribution.md).
+
 ## Architecture
 
 The plugin owns the whole server side: the engine and transport

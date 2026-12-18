@@ -87,6 +87,10 @@ if ( ! class_exists( 'WP_RTC_Rooms_CLI_Command' ) && defined( 'WP_CLI' ) && WP_C
 		 * [--materialize]
 		 * : Also print the engine's materialized post content.
 		 *
+		 * [--authorship]
+		 * : Also print the room's working record of who wrote what, as it
+		 * is at the newest position (intent-log rooms).
+		 *
 		 * [--format=<format>]
 		 * : Output format: summary (default) or json (the full decoded state).
 		 *
@@ -94,6 +98,7 @@ if ( ! class_exists( 'WP_RTC_Rooms_CLI_Command' ) && defined( 'WP_CLI' ) && WP_C
 		 *
 		 *     wp collaboration rooms inspect postType/post:123
 		 *     wp collaboration rooms inspect postType/post:123 --rows=10
+		 *     wp collaboration rooms inspect postType/post:123 --authorship
 		 *     wp collaboration rooms inspect postType/post:123 --format=json
 		 *
 		 * @since 0.3.0
@@ -154,6 +159,24 @@ if ( ! class_exists( 'WP_RTC_Rooms_CLI_Command' ) && defined( 'WP_CLI' ) && WP_C
 					} elseif ( method_exists( $engine, 'materialize' ) ) {
 						$state['materialized'] = $engine->materialize( $room );
 					}
+				}
+			}
+
+			if ( isset( $assoc_args['authorship'] ) && array() !== $all_rows ) {
+				$engine = ( new WP_RTC_HTTP_Polling_Sync_Server( $storage ) )
+					->get_engine_registry()
+					->get_engine( (string) $state['engine'] );
+				if ( $engine instanceof WP_Intent_Log_Engine ) {
+					$head_seq            = $engine->head_seq( $room );
+					$state['authorship'] = null;
+					if ( null !== $head_seq ) {
+						$state['authorship'] = array(
+							'seq'    => $head_seq,
+							'record' => $engine->authorship_at( $room, $head_seq ),
+						);
+					}
+				} else {
+					$state['authorship'] = '(no authorship record: the room is not an intent-log room)';
 				}
 			}
 
@@ -220,6 +243,15 @@ if ( ! class_exists( 'WP_RTC_Rooms_CLI_Command' ) && defined( 'WP_CLI' ) && WP_C
 				WP_CLI::log( 'Materialized content:' );
 				WP_CLI::log( (string) $state['materialized'] );
 			}
+
+			if ( array_key_exists( 'authorship', $state ) ) {
+				WP_CLI::log( 'Authorship record:' );
+				if ( is_string( $state['authorship'] ) ) {
+					WP_CLI::log( $state['authorship'] );
+				} else {
+					WP_CLI::log( (string) wp_json_encode( $state['authorship'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES ) );
+				}
+			}
 		}
 
 		/**
@@ -251,6 +283,16 @@ if ( ! class_exists( 'WP_RTC_Rooms_CLI_Command' ) && defined( 'WP_CLI' ) && WP_C
 		 * @return string Summary.
 		 */
 		private function summarize_room_meta( string $key, $decoded ): string {
+			// The records of who wrote what are long. Name their positions.
+			if ( WP_Intent_Log_Engine::AUTHORSHIP_META_KEY === $key && is_array( $decoded ) ) {
+				$positions = array();
+				foreach ( $decoded as $entry ) {
+					if ( is_array( $entry ) && isset( $entry['seq'] ) ) {
+						$positions[] = 'seq ' . (int) $entry['seq'];
+					}
+				}
+				return count( $positions ) . ' record(s): ' . implode( ', ', $positions ) . ', ' . strlen( (string) wp_json_encode( $decoded ) ) . 'b';
+			}
 			if ( is_array( $decoded ) ) {
 				$parts = array();
 				foreach ( array( 'seq', 'cursor', 'version', 'version_seq' ) as $field ) {

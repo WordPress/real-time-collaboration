@@ -120,6 +120,12 @@ import { createUndoHistory } from './undo-history';
  *   captured when the document is there.
  */
 
+/**
+ * The field of a save request that names the position the editor's
+ * content is at. The server reads it in `WP_RTC_Revision_Authorship`.
+ */
+const SAVED_POSITION_FIELD = 'collaboration_seq';
+
 /** How often a held push is tried again, in milliseconds. */
 const HELD_PUSH_RETRY_MS = 250;
 
@@ -1527,6 +1533,16 @@ export function createIntentLogProvider(
 				return;
 			}
 
+			// The content of this save was read before this call. Note
+			// the position the editor shows now, before anything is
+			// awaited: someone else's edit that arrives during the wait
+			// is not in that content.
+			let savedSeq: number | null = null;
+
+			if ( state.ready && state.shown ) {
+				savedSeq = state.shown.seq;
+			}
+
 			// The room should hold every edit before the saved post
 			// changes under it. Send what the transport holds back, then
 			// give the server a moment to answer.
@@ -1552,6 +1568,15 @@ export function createIntentLogProvider(
 			}
 
 			await waitForAnswers( state );
+
+			// The server saves who wrote what with the revision. The
+			// position tells it which edits the saved content holds:
+			// the room up to that position, plus this tab's own edits.
+			if ( 'postType' === state.kind && null !== savedSeq ) {
+				return { [ SAVED_POSITION_FIELD ]: savedSeq };
+			}
+
+			return undefined;
 		},
 
 		afterSave(

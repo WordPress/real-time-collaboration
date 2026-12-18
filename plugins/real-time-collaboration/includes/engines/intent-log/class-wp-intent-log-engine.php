@@ -53,6 +53,12 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 	 * per-tab client id preserves the planner's one-session-per-actor
 	 * authoring model. Client-sent authorTabId values are ignored.
 	 *
+	 * An edit that makes an accepted review item may carry `accepts`,
+	 * the ids of the set-aside edits it makes again. The server checks
+	 * them and stamps `creditTo`, the user who wrote those edits (see
+	 * credits_for()). A tab can never send `creditTo` itself. The
+	 * record of who wrote what (WP_Intent_Log_Authorship) reads it.
+	 *
 	 * Compaction: a checkpoint snapshot row is appended once
 	 * `wp_rtc_intent_log_checkpoint_interval` intent rows (default 500)
 	 * accumulate since the previous checkpoint; history below the previous
@@ -110,6 +116,44 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @var string
 		 */
 		const PROTOCOL_META_KEY = 'intent_log_protocol';
+
+		/**
+		 * Room-meta key that holds the record of who wrote what, as it is
+		 * at each stored snapshot of the room (see
+		 * WP_Intent_Log_Authorship). At most two: one for the oldest
+		 * stored snapshot and one for the newest.
+		 *
+		 * Each entry names the saved position its record was cleaned up
+		 * at (`cleanAt`, see AUTHORSHIP_SAVED_META_KEY), or null.
+		 *
+		 *     array(
+		 *         array( 'seq' => 500, 'cleanAt' => 480, 'record' => array( ... ) ),
+		 *         array( 'seq' => 1000, 'cleanAt' => 480, 'record' => array( ... ) ),
+		 *     )
+		 *
+		 * @since n.e.x.t
+		 * @var string
+		 */
+		const AUTHORSHIP_META_KEY = 'intent_log_authorship';
+
+		/**
+		 * Room-meta key that holds the position of the newest save that
+		 * made a revision. The record of who wrote what marks what was
+		 * added and removed since that position.
+		 *
+		 * @since n.e.x.t
+		 * @var string
+		 */
+		const AUTHORSHIP_SAVED_META_KEY = 'intent_log_saved_seq';
+
+		/**
+		 * The most review items one accepting edit may name (see
+		 * is_usable_accepts()).
+		 *
+		 * @since n.e.x.t
+		 * @var int
+		 */
+		const MAX_ACCEPTS = 64;
 
 		/**
 		 * The edit types of earlier protocols. No tab may send them, and a
@@ -552,9 +596,12 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			// those edits itself (`heldByTab`).
 			$plan = WP_Intent_Log_Planner::plan_batch( $units, $state['log'], $doc_at, $base_seq );
 
-			// 6. Store the result.
-			$told_by_row = array();
-			$stored      = $this->store_plan( $room, $client_id, $plan, $head_seq, $doc_at, $state, $told_by_row );
+			// 6. Store the result. An edit that makes an accepted review
+			// item is stamped with the item's writer.
+			$told_by_row       = array();
+			$state['credits']  = self::credits_for( $units, $state );
+			$state['accepted'] = array();
+			$stored            = $this->store_plan( $room, $client_id, $plan, $head_seq, $doc_at, $state, $told_by_row );
 			if ( is_wp_error( $stored ) ) {
 				return $stored;
 			}
@@ -573,7 +620,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$client_id,
 				$head_seq - $state['snapshot_seq'] + $accepted_count,
 				$head_seq + $accepted_count,
-				$plan['headDoc']
+				$plan['headDoc'],
+				$state
 			);
 			$this->note_commit( $room, $context, $lock_wait_ms, $state, $plan, $stale, $requires_approval, $head_seq + $accepted_count, $checkpointed );
 			$this->head_seq_stash[ $room ] = $head_seq + $accepted_count;
@@ -974,7 +1022,17 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					if ( $accepted['payload'] !== $row['intent']['payload'] || isset( $accepted['payloadParts'] ) ) {
 						$accepted['payloadAsSent'] = $row['intent']['payload'];
 					}
+
+					// The writer of the review item this edit makes again.
+					// Only the server writes this field.
+					if ( isset( $state['credits'][ $intent_id ] ) ) {
+						$accepted['creditTo'] = $state['credits'][ $intent_id ];
+					}
 					$stored = $this->add_row( $room, $client_id, self::UPDATE_TYPE_INTENT, $accepted );
+
+					// The rows of this commit, for the record of who wrote
+					// what at the next checkpoint.
+					$state['accepted'][] = $accepted;
 				} elseif ( null !== $row['proposal'] ) {
 					/*
 					 * Review context, captured while the document is at hand:
@@ -1357,6 +1415,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$envelope_ok = ( ! array_key_exists( 'payloadParts', $intent ) || self::is_usable_payload_parts( $intent ) ) &&
 					! array_key_exists( 'payloadAsSent', $intent ) &&
 					! array_key_exists( 'absorbedLength', $intent ) &&
+					! array_key_exists( 'creditTo', $intent ) &&
+					( ! array_key_exists( 'accepts', $intent ) || self::is_usable_accepts( $intent['accepts'] ) ) &&
 					( ! array_key_exists( 'heldByTab', $intent ) || WP_Intent_Log_Planner::is_held_by_tab_mark( $intent['heldByTab'] ) ) &&
 					is_int( $intent['baseSeq'] ?? null ) && $intent['baseSeq'] >= 0 &&
 					$intent['baseSeq'] <= $head_seq &&
@@ -1420,6 +1480,83 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				'refusals'  => $refusals,
 				'refused'   => $refused,
 			);
+		}
+
+		/**
+		 * Whether the list of review items an edit says it makes again has
+		 * a usable shape: one to MAX_ACCEPTS ids, each a text that is not
+		 * empty. Whether the items are open is checked against the room,
+		 * in credits_for().
+		 *
+		 *     // The edit makes the set-aside edit "a1b2" again, unchanged.
+		 *     $intent['accepts'] = array( 'a1b2' );
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param mixed $accepts The `accepts` field of a decoded edit.
+		 * @return bool Whether the list is usable.
+		 */
+		private static function is_usable_accepts( $accepts ): bool {
+			if ( ! is_array( $accepts ) || array() === $accepts || count( $accepts ) > self::MAX_ACCEPTS ) {
+				return false;
+			}
+			if ( array_keys( $accepts ) !== range( 0, count( $accepts ) - 1 ) ) {
+				return false;
+			}
+			foreach ( $accepts as $id ) {
+				if ( ! is_string( $id ) || '' === $id ) {
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		/**
+		 * The writer to credit for each edit that makes an accepted review
+		 * item again.
+		 *
+		 * A reviewer who accepts a set-aside edit with no changes sends it
+		 * again as edits of their own, and names the set-aside edits in
+		 * `accepts`. The words are still the first writer's. An edit is
+		 * credited only when every item it names is open in this room and
+		 * all of them were written by one user. Anything else stays the
+		 * sender's: crediting a writer with words they did not write is
+		 * the worse mistake.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array[] $units Units of decoded edits.
+		 * @param array   $state Room state, with its open review items.
+		 * @return array<string, int> Edit id => the user to credit.
+		 */
+		private static function credits_for( array $units, array $state ): array {
+			$credits = array();
+			foreach ( $units as $unit ) {
+				foreach ( $unit as $intent ) {
+					if ( ! isset( $intent['accepts'] ) ) {
+						continue;
+					}
+					$writer = null;
+					foreach ( $intent['accepts'] as $held_edit_id ) {
+						$open = $state['proposals_open'][ $held_edit_id ] ?? null;
+						$user = 0;
+						if ( null !== $open && ! isset( $state['decided'][ $held_edit_id ] ) ) {
+							$user = WP_Intent_Log_Authorship::user_of( $open['authorTabId'] ?? null );
+						}
+						if ( $user <= 0 || ( null !== $writer && $writer !== $user ) ) {
+							$writer = null;
+							break;
+						}
+						$writer = $user;
+					}
+					if ( null !== $writer && WP_Intent_Log_Authorship::user_of( $intent['authorTabId'] ) !== $writer ) {
+						$credits[ $intent['intentId'] ] = $writer;
+					}
+				}
+			}
+
+			return $credits;
 		}
 
 		/**
@@ -1936,9 +2073,12 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *                                   stored snapshot, after this commit.
 		 * @param int    $head_seq           Engine seq at the new head.
 		 * @param array  $head_doc           Document at the new head.
+		 * @param array  $state              Room state as it was loaded,
+		 *                                   with the rows of this commit
+		 *                                   under `accepted`.
 		 * @return bool Whether a checkpoint was appended.
 		 */
-		private function maybe_checkpoint( string $room, int $client_id, int $window_intent_rows, int $head_seq, array $head_doc ): bool {
+		private function maybe_checkpoint( string $room, int $client_id, int $window_intent_rows, int $head_seq, array $head_doc, array $state ): bool {
 			if ( ! method_exists( $this->storage, 'get_room_meta' ) || ! method_exists( $this->storage, 'set_room_meta' ) ) {
 				return false;
 			}
@@ -2047,6 +2187,14 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					'cursor' => $cursor,
 				)
 			);
+
+			// The record of who wrote what is stored with each checkpoint,
+			// because the rows it is worked out from are about to go.
+			$kept_seq = (int) $state['base_seq'];
+			if ( is_array( $previous ) && isset( $previous['cursor'] ) ) {
+				$kept_seq = (int) ( $previous['seq'] ?? $kept_seq );
+			}
+			$this->store_checkpoint_authorship( $room, $state, $head_seq, $kept_seq );
 
 			if ( is_array( $previous ) && isset( $previous['cursor'] ) ) {
 				// Trim everything BELOW the previous checkpoint row (it
@@ -2201,6 +2349,471 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$from_doc,
 				array_slice( $state['log'], $from_seq - (int) $state['base_seq'], $seq - $from_seq )
 			);
+		}
+
+		/**
+		 * Whether the record of who wrote what is kept for a room.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $room Room identifier.
+		 * @return bool Whether the record is kept.
+		 */
+		private function records_authorship( string $room ): bool {
+			if ( ! method_exists( $this->storage, 'get_room_meta' ) || ! method_exists( $this->storage, 'set_room_meta' ) ) {
+				return false;
+			}
+
+			/**
+			 * Filters whether the record of who wrote what is kept for a
+			 * room and saved with each revision of its post. Return false
+			 * to turn it off. A room that was not recorded for a while
+			 * starts again from "unknown" for the text it holds then.
+			 *
+			 * @since n.e.x.t
+			 *
+			 * @param bool   $enabled Default true.
+			 * @param string $room    Room identifier.
+			 */
+			return (bool) apply_filters( 'wp_rtc_record_authorship', true, $room );
+		}
+
+		/**
+		 * The stored records of who wrote what, by position.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $room Room identifier.
+		 * @return array<int, array{cleanAt: int|null, record: array}> The
+		 *               records. Empty when none is stored.
+		 */
+		private function stored_authorship( string $room ): array {
+			$meta   = $this->storage->get_room_meta( $room, self::AUTHORSHIP_META_KEY );
+			$stored = array();
+			if ( ! is_array( $meta ) ) {
+				return $stored;
+			}
+			foreach ( $meta as $entry ) {
+				if (
+					! is_array( $entry ) ||
+					! is_int( $entry['seq'] ?? null ) ||
+					! is_array( $entry['record'] ?? null ) ||
+					WP_Intent_Log_Authorship::VERSION !== ( $entry['record']['v'] ?? null )
+				) {
+					continue;
+				}
+				$clean_at = null;
+				if ( is_int( $entry['cleanAt'] ?? null ) ) {
+					$clean_at = $entry['cleanAt'];
+				}
+				$stored[ $entry['seq'] ] = array(
+					'cleanAt' => $clean_at,
+					'record'  => $entry['record'],
+				);
+			}
+
+			return $stored;
+		}
+
+		/**
+		 * The position of the newest save that made a revision.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $room Room identifier.
+		 * @return int|null The position, or null when no save is recorded.
+		 */
+		private function saved_seq( string $room ): ?int {
+			$saved = $this->storage->get_room_meta( $room, self::AUTHORSHIP_SAVED_META_KEY );
+			if ( is_int( $saved ) && $saved >= 0 ) {
+				return $saved;
+			}
+
+			return null;
+		}
+
+		/**
+		 * A stored record, made fit for the saved position of today, or
+		 * null when it cannot be used.
+		 *
+		 * A stored record was cleaned up at the saved position that was
+		 * known when it was worked out. The saved position can move
+		 * since: a save can name any position the room still keeps.
+		 *
+		 * - The saved position is after the record: the clean-up is
+		 *   still ahead, and the replay does it.
+		 * - It is the record's own position: the clean-up is done here.
+		 * - It is before the record: the record is right only when it
+		 *   was cleaned up at that same position.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array    $entry     A stored record with its `cleanAt`.
+		 * @param int      $seq       The record's position.
+		 * @param int|null $saved_seq The saved position, or null.
+		 * @return array{cleanAt: int|null, record: array}|null The record.
+		 */
+		private static function usable_authorship( array $entry, int $seq, ?int $saved_seq ): ?array {
+			if ( null === $saved_seq || $saved_seq > $seq || $entry['cleanAt'] === $saved_seq ) {
+				return $entry;
+			}
+			if ( $saved_seq === $seq ) {
+				return array(
+					'cleanAt' => $saved_seq,
+					'record'  => WP_Intent_Log_Authorship::clean( $entry['record'] ),
+				);
+			}
+
+			return null;
+		}
+
+		/**
+		 * The records of who wrote what at positions of a loaded room,
+		 * each with the document it describes.
+		 *
+		 * A record is worked out from the nearest stored record at or
+		 * before the first position, plus the rows after it. Nothing is
+		 * written. A room with no usable stored record starts from "all
+		 * unknown" at the start of its history.
+		 *
+		 * The replay treats the saved position as a clean-up point:
+		 * removed text is forgotten there, and nothing before it counts
+		 * as added.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array    $state     Room state from load_room().
+		 * @param int[]    $targets   Positions inside the room's history.
+		 * @param array    $stored    Stored records, from stored_authorship().
+		 * @param int|null $saved_seq The saved position, or null.
+		 * @return array<int, array{cleanAt: int|null, record: array, doc: array}>
+		 *               One entry per position that is inside the history.
+		 */
+		private static function authorship_at_positions( array $state, array $targets, array $stored, ?int $saved_seq ): array {
+			$base_seq = (int) $state['base_seq'];
+			$log      = $state['log'];
+			$head_seq = $base_seq + count( $log );
+			$wanted   = array();
+			foreach ( $targets as $target ) {
+				if ( $target >= $base_seq && $target <= $head_seq ) {
+					$wanted[ $target ] = true;
+				}
+			}
+			if ( array() === $wanted ) {
+				return array();
+			}
+			ksort( $wanted, SORT_NUMERIC );
+			$first = (int) array_key_first( $wanted );
+			$last  = (int) array_key_last( $wanted );
+
+			// The documents the room has at hand. A stored record can only
+			// be used at one of these positions.
+			$docs = array(
+				$base_seq                    => $state['genesis'],
+				(int) $state['snapshot_seq'] => $state['snapshot_doc'],
+			);
+
+			$at     = null;
+			$record = null;
+			$clean  = null;
+			foreach ( $stored as $seq => $entry ) {
+				if ( ! isset( $docs[ $seq ] ) || $seq > $first || ( null !== $at && $seq < $at ) ) {
+					continue;
+				}
+				$usable = self::usable_authorship( $entry, $seq, $saved_seq );
+				if ( null === $usable || null !== WP_Intent_Log_Authorship::check( $usable['record'], $docs[ $seq ] ) ) {
+					continue;
+				}
+				$at     = $seq;
+				$record = $usable['record'];
+				$clean  = $usable['cleanAt'];
+			}
+			if ( null === $at ) {
+				$at     = $base_seq;
+				$record = WP_Intent_Log_Authorship::from_document( $docs[ $base_seq ] );
+				if ( null !== $saved_seq && $saved_seq <= $base_seq ) {
+					$clean = $saved_seq;
+				}
+			}
+			$doc = $docs[ $at ];
+
+			$stops = $wanted;
+			if ( null !== $saved_seq && $saved_seq > $at && $saved_seq <= $last ) {
+				$stops[ $saved_seq ] = true;
+				ksort( $stops, SORT_NUMERIC );
+			}
+
+			$found = array();
+			foreach ( array_keys( $stops ) as $stop ) {
+				if ( $stop > $at ) {
+					$next   = WP_Intent_Log_Authorship::replay( $record, $doc, array_slice( $log, $at - $base_seq, $stop - $at ) );
+					$record = $next['record'];
+					$doc    = $next['doc'];
+					$at     = $stop;
+				}
+				if ( $stop === $saved_seq && $clean !== $saved_seq ) {
+					$record = WP_Intent_Log_Authorship::clean( $record );
+					$clean  = $saved_seq;
+				}
+				if ( ! isset( $wanted[ $stop ] ) ) {
+					continue;
+				}
+
+				// A record that lost track is worse than none: start over
+				// from "unknown" for the text the document holds now.
+				$problem = WP_Intent_Log_Authorship::check( $record, $doc );
+				if ( null !== $problem ) {
+					// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
+					do_action( 'qm/debug', "wp-rtc: the authorship record lost track at seq {$stop} ({$problem}); it starts over as unknown" );
+					$record = WP_Intent_Log_Authorship::from_document( $doc );
+				}
+				$found[ $stop ] = array(
+					'cleanAt' => $clean,
+					'record'  => $record,
+					'doc'     => $doc,
+				);
+			}
+
+			return $found;
+		}
+
+		/**
+		 * The record of who wrote what at a position of a room: the
+		 * working record, with the text removed since the last save still
+		 * in it (see WP_Intent_Log_Authorship).
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $room Room identifier.
+		 * @param int    $seq  A position inside the history the room keeps.
+		 * @return array|null The record, or null when the room cannot be
+		 *                    loaded, the position is outside its history,
+		 *                    or recording is turned off.
+		 */
+		public function authorship_at( string $room, int $seq ) {
+			if ( ! $this->records_authorship( $room ) ) {
+				return null;
+			}
+			$state = $this->load_room( $room );
+			if ( is_wp_error( $state ) || ! is_array( $state['genesis'] ?? null ) ) {
+				return null;
+			}
+			$found = self::authorship_at_positions( $state, array( $seq ), $this->stored_authorship( $room ), $this->saved_seq( $room ) );
+			if ( ! isset( $found[ $seq ] ) ) {
+				return null;
+			}
+
+			return $found[ $seq ]['record'];
+		}
+
+		/**
+		 * Stores the record of who wrote what with a new checkpoint, and
+		 * keeps the one of the snapshot the room's history will start at.
+		 * Any older one is dropped: its rows are trimmed.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $room     Room identifier.
+		 * @param array  $state    Room state as it was loaded, with the
+		 *                         rows of this commit under `accepted`.
+		 * @param int    $head_seq The position of the new checkpoint.
+		 * @param int    $kept_seq The position of the snapshot that stays
+		 *                         as the start of the history.
+		 */
+		private function store_checkpoint_authorship( string $room, array $state, int $head_seq, int $kept_seq ): void {
+			if ( ! $this->records_authorship( $room ) ) {
+				return;
+			}
+			$state['log'] = array_merge( $state['log'], $state['accepted'] ?? array() );
+
+			$targets = array( $head_seq );
+			if ( (int) $state['base_seq'] === $kept_seq || (int) $state['snapshot_seq'] === $kept_seq ) {
+				$targets[] = $kept_seq;
+			}
+			$found = self::authorship_at_positions( $state, $targets, $this->stored_authorship( $room ), $this->saved_seq( $room ) );
+
+			$entries = array();
+			foreach ( $found as $seq => $entry ) {
+				$entries[] = array(
+					'seq'     => $seq,
+					'cleanAt' => $entry['cleanAt'],
+					'record'  => $entry['record'],
+				);
+			}
+			$this->storage->set_room_meta( $room, self::AUTHORSHIP_META_KEY, $entries );
+		}
+
+		/**
+		 * Works out the record of who wrote what for a save that made a
+		 * revision, hands it to the caller to write, and remembers the
+		 * saved position. Runs under the room lock.
+		 *
+		 * The save is matched to a position of the room:
+		 *
+		 * - A tab names the position its editor shows (`$named_seq`). The
+		 *   editor's content is the room at that position plus the
+		 *   saver's own edits, so nobody else's text can be in the
+		 *   difference. When the saver's own rows follow that position
+		 *   and the content equals the room after them, that later
+		 *   position is used: the content holds those edits already.
+		 * - A save that names no position (Quick Edit, WP-CLI, another
+		 *   plugin) is compared with the newest position, and then with
+		 *   the last saved position. The first of the two that equals
+		 *   the saved content is used. When neither does, the newest
+		 *   position is used and the record says `exact: false`.
+		 *
+		 * The difference between the room at that position and the saved
+		 * content is credited to the saver, in memory only. The room is
+		 * not changed.
+		 *
+		 * A position older than the last save (a tab that was behind
+		 * saved after a tab that was ahead) gives a record with
+		 * `changes: false`: the runs are right, and what was added and
+		 * removed is left out.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string   $room      Room identifier.
+		 * @param int|null $named_seq The position the saver named, or null.
+		 * @param array    $specs     The saved blocks, from blocks_to_specs().
+		 * @param array    $props     Saved post fields to compare with the
+		 *                            room's: name => value.
+		 * @param int      $user_id   The user who saved.
+		 * @param callable $store     Writes the revision record: fn( array
+		 *                            $record ): bool.
+		 * @return array|null|WP_Error The revision record that was written.
+		 *                             Null when none was: recording is
+		 *                             off, the room cannot be read, the
+		 *                             length check failed, or the write
+		 *                             failed. An error when the lock
+		 *                             could not be taken.
+		 */
+		public function save_authorship( string $room, ?int $named_seq, array $specs, array $props, int $user_id, callable $store ) {
+			if ( ! $this->records_authorship( $room ) ) {
+				return null;
+			}
+			$lock = $this->acquire_room_lock( $room );
+			if ( is_wp_error( $lock ) ) {
+				return $lock;
+			}
+			try {
+				return $this->save_authorship_locked( $room, $named_seq, $specs, $props, $user_id, $store );
+			} finally {
+				$this->release_room_lock( $room );
+			}
+		}
+
+		/**
+		 * The body of save_authorship(), run under the room lock.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string   $room      Room identifier.
+		 * @param int|null $named_seq The position the saver named, or null.
+		 * @param array    $specs     The saved blocks.
+		 * @param array    $props     Saved post fields: name => value.
+		 * @param int      $user_id   The user who saved.
+		 * @param callable $store     Writes the revision record.
+		 * @return array|null The revision record that was written, or null.
+		 */
+		private function save_authorship_locked( string $room, ?int $named_seq, array $specs, array $props, int $user_id, callable $store ) {
+			$state = $this->load_room( $room );
+			if ( is_wp_error( $state ) || ! is_array( $state['genesis'] ?? null ) ) {
+				return null;
+			}
+			$base_seq  = (int) $state['base_seq'];
+			$head_seq  = $base_seq + count( $state['log'] );
+			$saved_seq = $this->saved_seq( $room );
+
+			// The positions the saved content may match, best first. The
+			// last one is used when none matches.
+			$exact      = null !== $named_seq && $named_seq >= $base_seq && $named_seq <= $head_seq;
+			$candidates = array();
+			if ( $exact ) {
+				$own_end = $named_seq;
+				while (
+					$own_end < $head_seq &&
+					WP_Intent_Log_Authorship::user_of( $state['log'][ $own_end - $base_seq ]['authorTabId'] ?? null ) === $user_id
+				) {
+					++$own_end;
+				}
+				if ( $own_end > $named_seq ) {
+					$candidates[] = $own_end;
+				}
+				$candidates[] = $named_seq;
+			} else {
+				$candidates[] = $head_seq;
+				if ( null !== $saved_seq && $saved_seq >= $base_seq && $saved_seq < $head_seq ) {
+					$candidates[] = $saved_seq;
+				}
+				// The newest position again, as the fallback.
+				$candidates[] = $head_seq;
+			}
+
+			$found   = self::authorship_at_positions( $state, $candidates, $this->stored_authorship( $room ), $saved_seq );
+			$results = array();
+			$seq     = null;
+			$result  = null;
+			foreach ( $candidates as $candidate ) {
+				if ( ! isset( $found[ $candidate ] ) ) {
+					continue;
+				}
+				if ( ! isset( $results[ $candidate ] ) ) {
+					$results[ $candidate ] = WP_Intent_Log_Authorship::credit_difference( $found[ $candidate ]['record'], $found[ $candidate ]['doc'], $specs, $user_id );
+				}
+				$seq    = $candidate;
+				$result = $results[ $candidate ];
+				if ( 0 === $result['changes'] ) {
+					// The saved content is the room at this position.
+					$exact = true;
+					break;
+				}
+			}
+			if ( null === $seq || null === $result ) {
+				return null;
+			}
+			$record = $result['record'];
+
+			// The title and the other compared fields, where the saved
+			// post differs from the room.
+			$room_props = array();
+			if ( is_array( $found[ $seq ]['doc']['props'] ?? null ) ) {
+				$room_props = $found[ $seq ]['doc']['props'];
+			}
+			foreach ( $props as $name => $value ) {
+				if ( array_key_exists( $name, $room_props ) && $room_props[ $name ] !== $value ) {
+					$record['props'][ $name ] = array(
+						'by'  => $user_id,
+						'new' => true,
+					);
+				}
+			}
+
+			$problem = WP_Intent_Log_Authorship::check_saved_blocks( $record, $specs );
+			if ( null !== $problem ) {
+				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
+				do_action( 'qm/debug', "wp-rtc: no authorship record written for a save of {$room} ({$problem})" );
+				return null;
+			}
+
+			$head = array(
+				'seq'   => $seq,
+				'exact' => $exact,
+			);
+			if ( null !== $saved_seq && $seq < $saved_seq ) {
+				// Behind the last save: what was added and removed since
+				// that save cannot be told from this position.
+				$record          = WP_Intent_Log_Authorship::clean( $record );
+				$head['changes'] = false;
+			}
+			$revision = WP_Intent_Log_Authorship::to_revision_record( $record, $head );
+
+			if ( ! $store( $revision ) ) {
+				return null;
+			}
+			$this->storage->set_room_meta( $room, self::AUTHORSHIP_SAVED_META_KEY, $seq );
+
+			return $revision;
 		}
 
 		/**
@@ -2516,6 +3129,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		private function initialize_room( string $room ) {
 			$parsed  = WP_RTC_Config::parse_room( $room );
 			$genesis = array( 'root' => array() );
+			$post    = null;
 
 			if ( null !== $parsed && 'postType' === $parsed['entity_kind'] && ! empty( $parsed['object_id'] ) ) {
 				$post = get_post( (int) $parsed['object_id'] );
@@ -2552,6 +3166,31 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					__( 'Failed to store the room genesis snapshot.', 'real-time-collaboration' ),
 					array( 'status' => 500 )
 				);
+			}
+
+			/*
+			 * The room starts from the saved post. When a revision of the
+			 * post holds a record of who wrote that content, the room's
+			 * record starts from it. This carries authorship across a
+			 * reset of the room. Without one, the record starts as "all
+			 * unknown" the first time it is worked out.
+			 */
+			if ( $post instanceof WP_Post && class_exists( 'WP_RTC_Revision_Authorship' ) && $this->records_authorship( $room ) ) {
+				$record = WP_RTC_Revision_Authorship::record_for_new_room( $post, $genesis );
+				if ( null !== $record ) {
+					$this->storage->set_room_meta(
+						$room,
+						self::AUTHORSHIP_META_KEY,
+						array(
+							array(
+								'seq'     => 0,
+								'cleanAt' => 0,
+								'record'  => $record,
+							),
+						)
+					);
+					$this->storage->set_room_meta( $room, self::AUTHORSHIP_SAVED_META_KEY, 0 );
+				}
 			}
 
 			if ( ! $this->add_row( $room, 0, self::UPDATE_TYPE_SNAPSHOT, array( 'doc' => $genesis ) ) ) {

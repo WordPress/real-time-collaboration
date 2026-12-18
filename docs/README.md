@@ -20,6 +20,9 @@ About an hour's reading, in this order.
 - [conflict-review.md](conflict-review.md) — how a set-aside change is
   shown in the editor and decided: the record the engine publishes,
   the cards and dialogs, and what the engine does with a decision.
+- [attribution.md](attribution.md): who wrote what, saved with each
+  revision. The record's format, how a save is matched to the room,
+  how to read a record, and the known limits.
 
 **Rules and reference**
 
