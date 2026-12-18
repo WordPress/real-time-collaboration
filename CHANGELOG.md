@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0](https://github.com/WordPress/real-time-collaboration/compare/v0.2.1...v0.3.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* Implement live cursors for intent-log ([#213](https://github.com/WordPress/real-time-collaboration/issues/213))
+
+### Features
+
+* Implement live cursors for intent-log ([#213](https://github.com/WordPress/real-time-collaboration/issues/213)) ([19abefe](https://github.com/WordPress/real-time-collaboration/commit/19abefeb8fa6cac4515b02a19e1729251971d30b))
+
 ## [0.2.1](https://github.com/WordPress/real-time-collaboration/compare/v0.2.0...v0.2.1) (2026-12-15)
 
 

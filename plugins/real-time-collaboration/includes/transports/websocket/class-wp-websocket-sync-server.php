@@ -206,7 +206,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * newer code never sends one to a daemon that is still running
 		 * older code.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.3.0
 		 * @var string[]
 		 */
 		const FEATURES = array( 'caret' );
@@ -215,7 +215,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * Maximum length, in bytes, of one caret message. A caret names a
 		 * block, a text field and an offset for each end of a selection.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.3.0
 		 * @var int
 		 */
 		const MAX_CARET_SIZE = 2048;
@@ -228,7 +228,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * most four per second. A caret over the limit is dropped, and
 		 * the socket stays open.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.3.0
 		 * @var int
 		 */
 		const CARET_RATE_LIMIT = 50;
@@ -1444,7 +1444,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * The timestamps that still count toward a rate limit: the ones
 		 * within the last MESSAGE_RATE_WINDOW_S seconds.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.3.0
 		 *
 		 * @param float[] $times Timestamps.
 		 * @return float[] The recent ones.
@@ -1467,7 +1467,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		 * answer. An error answer makes a tab leave the socket for
 		 * polling, which is too much for a caret.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.3.0
 		 *
 		 * @param int   $key     Client key.
 		 * @param array $message The decoded message: `room`, `client_id`, `state`.
@@ -2124,7 +2124,7 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 		/**
 		 * Whether an open socket holds a client id in a room.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.3.0
 		 *
 		 * @param string $room      Room identifier.
 		 * @param int    $client_id The client id.
