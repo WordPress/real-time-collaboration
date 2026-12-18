@@ -8,5 +8,11 @@
     "repository": "https://github.com/WordPress/gutenberg-sync-engines",
     "commit": "9f5267b8914db5c8a72eff19aa9c75c7b8d63bf5"
   },
-  "local_changes": []
+  "local_changes": [
+    "packages/editor/src/components/collaborators-overlay/compute-selection.ts",
+    "packages/editor/src/components/collaborators-overlay/cursor-dom-utils.ts",
+    "packages/editor/src/components/collaborators-overlay/test/cursor-dom-utils.jsdom.test.ts",
+    "packages/editor/src/components/collaborators-overlay/use-block-highlighting.ts",
+    "packages/editor/src/components/collaborators-overlay/use-render-cursors.ts"
+  ]
 }

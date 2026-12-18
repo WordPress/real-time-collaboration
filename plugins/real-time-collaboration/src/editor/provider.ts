@@ -24,6 +24,7 @@ import {
 	randomClientId,
 	type IntentLogSession,
 } from '../engines/intent-log-session';
+import type { AreaCaret } from '../engines/intent-log-carets';
 import { flushUpdatesNow } from '../transports/http-polling/polling-manager';
 import { getProviderCreators } from '../registry/transports';
 import type { ProviderCreatorResult } from '../registry/types';
@@ -31,6 +32,8 @@ import { createEntityConflictSource } from '../review/entity-source';
 import { TYPING_HOLD_MAX_MS } from '../review/typing-hold';
 import type { SyncConflictSource } from '../review/types';
 import { createAwarenessDoc } from '../awareness/awareness-sync';
+import type { BlockCaretSource } from './block-caret';
+import { canShowCarets, createRecordCarets, type RecordCarets } from './carets';
 import {
 	caretInFrontOfDelete,
 	createEditorBlockBuilder,
@@ -150,6 +153,31 @@ export interface IntentLogProviderOptions {
 	 */
 	readEditorBlock?: ( clientId: string ) => EditorBlock | undefined;
 
+	/**
+	 * Watches for the moment the person leaves the blocks, for example for
+	 * the title. No batch reports it.
+	 */
+	watchDeselect?: ( listener: () => void ) => void;
+
+	/**
+	 * Reads the caret from the page when the editor names a block and no
+	 * letter in it.
+	 */
+	blockCaret?: BlockCaretSource;
+
+	/**
+	 * Reports where the person is outside the blocks of the post they
+	 * edit, in the title for example, each time it changes. The tests
+	 * leave it out.
+	 */
+	watchAreas?: (
+		listener: (
+			objectType: string,
+			objectId: string,
+			area: AreaCaret | null
+		) => void
+	) => void;
+
 	/** Looks up the taxonomies of a post type. Tests pass a stand-in. */
 	fetchTaxonomies?: ( postType: string ) => Promise< string[] >;
 
@@ -158,7 +186,20 @@ export interface IntentLogProviderOptions {
 
 	/** Tells the person that unsent changes were lost. */
 	showError?: ( message: string ) => void;
+
+	/**
+	 * Whether people's carets are shared live. False in block presence
+	 * mode, where each tab shares only the block it is in. On when
+	 * omitted.
+	 */
+	liveCarets?: boolean;
 }
+
+/** The selection of a person who left the blocks. */
+const NOTHING_SELECTED: EditorSelection = {
+	selectionStart: {},
+	selectionEnd: {},
+};
 
 /** The document the editor shows, and where it sits in the room's history. */
 interface ShownDocument {
@@ -176,6 +217,8 @@ interface RecordState {
 	handlers: EntitySyncRecordHandlers;
 	providers: ProviderCreatorResult[];
 	awareness?: PresenceObject;
+	/** Live carets, when the record shares them. */
+	carets: RecordCarets | null;
 	unloaded: boolean;
 	ids: BlockIdentityTable;
 	builder: EditorBlockBuilder;
@@ -693,6 +736,11 @@ export function createIntentLogProvider(
 				if ( moved && moved !== state.selection ) {
 					edits.selection = moved;
 					state.selection = moved;
+				} else if ( NOTHING_SELECTED === state.selection ) {
+					// The editor keeps the last selection of the post and
+					// puts it back when the blocks change. That would take
+					// the person out of the title they are typing in.
+					edits.selection = NOTHING_SELECTED;
 				}
 			}
 		}
@@ -711,6 +759,12 @@ export function createIntentLogProvider(
 
 		if ( Object.keys( edits ).length > 0 ) {
 			state.handlers.editRecord( edits, { undoIgnore: true } );
+		}
+
+		if ( edits.blocks ) {
+			// Other people's text changed on this screen. The carets
+			// drawn in it have to be placed again.
+			state.carets?.shownChanged( state.selection );
 		}
 
 		if ( builtBlocks ) {
@@ -949,6 +1003,14 @@ export function createIntentLogProvider(
 		if ( needsCorrection || ! wasInStep ) {
 			pushLater( state, needsCorrection );
 		}
+
+		// Core-data reports a caret move without an edit as a batch with
+		// no operations, so every move of the person's caret passes here.
+		// Only a cleared selection does not (see `watchDeselect`).
+		state.carets?.selectionChanged(
+			state.selection,
+			batch.operations.length > 0
+		);
 	};
 
 	/**
@@ -1095,6 +1157,7 @@ export function createIntentLogProvider(
 		}
 
 		undo.detach( state.session );
+		state.carets?.stop();
 		state.providers.forEach( ( provider ) => provider.destroy() );
 		state.awareness?.destroy?.();
 		state.session.destroy();
@@ -1127,6 +1190,29 @@ export function createIntentLogProvider(
 
 			check();
 		} );
+
+	// The person left the blocks. Their old selection is over: nobody is
+	// shown a caret there, and the next push does not bring it back.
+	options.watchDeselect?.( () => {
+		for ( const state of records.values() ) {
+			if ( state.selection ) {
+				state.selection = NOTHING_SELECTED;
+				state.carets?.selectionChanged( NOTHING_SELECTED, false );
+			}
+		}
+	} );
+
+	options.blockCaret?.watch( () => {
+		for ( const state of records.values() ) {
+			state.carets?.pageSelectionChanged();
+		}
+	} );
+
+	options.watchAreas?.( ( objectType, objectId, area ) => {
+		records
+			.get( `${ objectType }:${ objectId }` )
+			?.carets?.areaChanged( area );
+	} );
 
 	return {
 		conflicts: conflicts.source,
@@ -1198,10 +1284,19 @@ export function createIntentLogProvider(
 				createAwarenessDoc( clientId ),
 				objectId
 			);
+			// Carets are drawn by Gutenberg's overlay, from the presence
+			// object of a post. Without one that can, none are shared.
+			const caretAwareness =
+				false !== options.liveCarets &&
+				'postType' === kind &&
+				canShowCarets( awareness )
+					? awareness
+					: null;
 			const session = createIntentLogSession( {
 				userId,
 				clientId,
 				awareness,
+				carets: null !== caretAwareness,
 			} );
 			const ids = createBlockIdentityTable();
 			const loadedBlocks = blocksOf( record );
@@ -1214,6 +1309,7 @@ export function createIntentLogProvider(
 				handlers,
 				providers: [],
 				awareness,
+				carets: null,
 				unloaded: false,
 				ids,
 				builder: createEditorBlockBuilder( {
@@ -1255,6 +1351,19 @@ export function createIntentLogProvider(
 					droppedIntents: 0,
 				},
 			};
+
+			if ( caretAwareness ) {
+				state.carets = createRecordCarets( {
+					session,
+					ids,
+					awareness: caretAwareness,
+					getShown: () => state.shown?.doc ?? null,
+					readBlockCaret: options.blockCaret?.read,
+				} );
+				// An answer to this tab's own edit changes where its
+				// caret is in the confirmed document.
+				session.onAcceptedRows( () => state.carets?.rowsStored() );
+			}
 
 			records.set( key, state );
 			registerAwareness( objectType, objectId, awareness );

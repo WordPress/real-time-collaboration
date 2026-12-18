@@ -72,6 +72,13 @@ interface StackBadge {
 	leaving: boolean;
 }
 
+/** What a badge needs: who it is, and how it comes and goes. */
+interface BadgeProps {
+	peer: Pick< Peer, 'identity' | 'color' >;
+	entering?: boolean;
+	leaving?: boolean;
+}
+
 /**
  * The initials shown when a peer has no avatar image.
  *
@@ -106,7 +113,19 @@ export function nameColorOn( color: string ): string {
 	return luminance > 0.6 ? '#1e1e1e' : '#fff';
 }
 
-function Badge( { peer, entering, leaving }: StackBadge ) {
+/**
+ * One person's avatar. Their name shows when the group around it is hovered.
+ *
+ * @param props          The badge.
+ * @param props.peer     The person.
+ * @param props.entering Whether the badge pops in.
+ * @param props.leaving  Whether the badge pops out.
+ */
+export function Badge( {
+	peer,
+	entering = false,
+	leaving = false,
+}: BadgeProps ) {
 	const [ loaded, setLoaded ] = useState( false );
 	// Decided once, when the badge mounts: later renders (a re-measure,
 	// a peer elsewhere) must not cut the pop-in short by dropping the

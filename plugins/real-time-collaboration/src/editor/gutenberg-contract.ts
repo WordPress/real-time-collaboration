@@ -108,6 +108,78 @@ export interface PostEditorPresenceObject extends PresenceObject {
 	 * while slow presence is on, to keep the live caret field from being
 	 * sent. Used in: src/awareness/channels/sync-channel.ts.
 	 */
+
+	/*
+	 * Live carets. Gutenberg's overlay draws every person's caret from the
+	 * `editorState` field of their presence state. It asks this object
+	 * where a selection is, and never reads a Yjs document itself. The
+	 * plugin uses the four members below to show carets without one.
+	 * All four are checked for first (`canShowCarets`), so a Gutenberg
+	 * without them shows no carets and does not break.
+	 * Used in: src/editor/carets.ts.
+	 *
+	 * 1. `setLocalStateField( 'editorState', ... )` sets this tab's own
+	 *    caret. Gutenberg skips that itself for an engine with no Yjs
+	 *    document.
+	 * 2. `equalityFieldChecks.editorState` is replaced. Gutenberg's check
+	 *    compares Yjs positions.
+	 * 3. `convertSelectionStateToAbsolute` is replaced. Gutenberg's turns
+	 *    a Yjs position into a block and an offset.
+	 * 4. `on( 'change', ... )` tells when someone joins.
+	 */
+
+	/** The other half of `emit`: listens for a change of any state. */
+	on?: ( name: 'change', listener: () => void ) => void;
+
+	/** Stops listening. */
+	off?: ( name: 'change', listener: () => void ) => void;
+
+	/**
+	 * Says where a selection is in this editor. The overlay takes a range
+	 * apart and asks about each end alone, as a `cursor` selection.
+	 */
+	convertSelectionStateToAbsolute?: (
+		selection: object,
+		blocks: PresenceBlock[]
+	) => ResolvedCaret;
+}
+
+/**
+ * The post title in the editor: the editable heading in the canvas, or the
+ * text field of the code editor. It is not a block, so nothing public
+ * says where it is. A Gutenberg that renames the class shows no carets in
+ * the title.
+ * Used in: src/editor/areas/index.ts.
+ */
+export const POST_TITLE_SELECTOR = '.editor-post-title__input';
+
+/**
+ * What the block editor puts on the element of a block's text: the name of
+ * the attribute that holds the text.
+ * Used in: src/editor/block-caret.ts.
+ */
+export const RICH_TEXT_FIELD_ATTRIBUTE = 'data-wp-block-attribute-key';
+
+/**
+ * A block of the post's content as the overlay hands it over: only the
+ * editor's ids, in tree order. A copy of Gutenberg's `EditorStoreBlock`.
+ */
+export interface PresenceBlock {
+	clientId: string;
+	innerBlocks: PresenceBlock[];
+}
+
+/**
+ * Where a caret is in this editor. A copy of Gutenberg's
+ * `ResolvedSelection`. All null means "draw nothing".
+ */
+export interface ResolvedCaret {
+	/** The position in the field's text, or null for a whole block. */
+	richTextOffset: number | null;
+	/** The editor's id of the block. */
+	localClientId: string | null;
+	/** The text field of the block, or null for a whole block. */
+	attributeKey: string | null;
 }
 
 /*
@@ -371,7 +443,7 @@ export interface EntitySyncConfig {
 	createAwareness?: (
 		doc: { clientID: number; on: () => void; off: () => void },
 		objectId?: string
-	) => PresenceObject | undefined;
+	) => PostEditorPresenceObject | undefined;
 
 	/** False for a post type that has collaboration switched off. */
 	shouldSync?: ( objectType: string, objectId: string | null ) => boolean;

@@ -73,6 +73,91 @@ taken in time, which the client retries.
 
 Over the socket the same envelope travels as `{ "type": "sync", "rooms": [ … ] }`
 frames both ways, plus `type: "error"` frames when the daemon refuses something.
+The daemon's answer to a tab's own `sync` frame also carries `features`,
+the list of other message types the daemon understands. Today that is
+`[ "caret" ]`. A tab sends such a message only after it has seen its
+name in the list, so a tab with newer code sends nothing an older
+daemon would refuse.
+
+## The caret message
+
+A caret says where a person is in the text: their caret or their
+selection. It is passed on and **never stored**. No REST request, no
+`awareness` field and no row carries one. How the two transports carry
+it and how the editor draws it is in
+[transports.md](transports.md#carets-and-presence).
+
+Over the socket, a tab sends:
+
+```json
+{ "type": "caret", "room": "postType/post:123", "client_id": 12345,
+  "state": { "seq": 340, "author": "u1c12345",
+             "start": { "syncId": "b7", "field": "content", "offset": 5 } } }
+```
+
+The daemon sends the same message to the room's other sockets. It
+checks that the socket already syncs the room and that `client_id` is
+the one the socket joined the room with, so no tab can move another
+person's caret. A `state` of `null` takes the tab's caret away. A
+message is at most <!-- const:MAX_CARET_SIZE -->2048<!-- /const --> bytes,
+and a socket may send
+<!-- const:CARET_RATE_LIMIT -->50<!-- /const --> of them in
+<!-- const:MESSAGE_RATE_WINDOW_S -->5<!-- /const --> seconds. A caret
+the daemon will not pass on is dropped with no answer: an `error` frame
+would make the tab leave the socket.
+
+Over polling, the same `state` travels on the advisory channel as the
+`editorState` field of the tab's presence. It is never part of the
+`awareness` a tab sends to the server.
+
+The `state`:
+
+| Field | Meaning |
+| --- | --- |
+| `seq` | The room position the offsets were measured at. The receiver moves them through the edits it holds after it. |
+| `author` | The sender's tab id (`authorTabId`). The caret follows that tab's own edits: it ends up behind text the tab typed at it, and in the new block after the tab pressed Enter. It stays in front of text another tab puts in at the same place. |
+| `start` | The caret, or the first end of a range. |
+| `end` | The last end of a range. Left out when there is no range. |
+| `direction` | Only with `end`: `"f"` when the caret is at the last end of the range, `"b"` when it is at the first. |
+
+Each end is a place in a text, or a whole block such as an image:
+
+| Field | Meaning |
+| --- | --- |
+| `syncId` | The block. |
+| `field` | The block's text field, for example `content`. Left out for a whole block. |
+| `offset` | How many UTF-16 units are in front of the place, in the text the server has confirmed. The sender's own unanswered edits are not counted. Left out for a whole block. |
+
+A range from one paragraph into the next:
+
+```json
+{ "seq": 340, "author": "u1c12345", "direction": "f",
+  "start": { "syncId": "b7", "field": "content", "offset": 5 },
+  "end": { "syncId": "b8", "field": "content", "offset": 2 } }
+```
+
+A caret outside the blocks names an area instead, such as the title
+(`post-title`):
+
+```json
+{ "area": "post-title", "start": 5, "end": 9, "direction": "f" }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `area` | The area's name. A tab that does not know it draws nothing. |
+| `start` | The caret, or the first end of a range: how many UTF-16 units are in front of it on the sender's screen. Left out when the person is in the area but not in a text. |
+| `end`, `direction` | As above. |
+
+It has no `seq` and no `author`, because no receiver moves it. An older
+tab cannot read it and shows no caret for that person.
+
+A range does not grow around text another tab puts in exactly at one of
+its ends. A tab with nothing selected sends `"state": null`. A tab
+ignores a caret it cannot read (`readCaretState` in
+`plugins/real-time-collaboration/src/engines/intent-log-carets.ts`). Each tab turns the message into the
+shape Gutenberg's overlay reads only when it draws it
+(`overlaySelection` in the same file).
 
 ## Row types
 
@@ -238,7 +323,10 @@ sending a presence state (`awareness`) to `POST /wp-rtc/v1/updates`, of
 the same shape a tab sends and with no updates if it has none. People
 see its name, and the block it is in (`wpRtcBlock`) when the "Awareness
 interval" setting is on. The answer lists everyone present. An
-application password is enough to sign all of these requests.
+application password is enough to sign all of these requests. Send no
+caret here. A presence state is stored as it comes, and a stored caret
+would show where the writer was and not where they are. The plugin's own
+tabs never send one on this route.
 
 ## Who may do what
 
@@ -266,7 +354,7 @@ No separate transport secret is needed. The daemon checks sessions and room
 permissions every ten seconds; a revoked session closes the socket.
 The browser opens the socket directly without a token request. The Origin
 must match an allowed scheme, host, and port; a missing Origin is refused.
-The socket carries edits and their awareness state.
+The socket carries edits, their awareness state, and carets.
 
 ## Adding an engine or a transport
 

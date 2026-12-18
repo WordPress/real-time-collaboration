@@ -800,15 +800,14 @@ async function runDoctorMode() {
 		}
 
 		if ( configFile && 8889 !== sitePort ) {
-			// This checkout's tests env is NOT on the default port; if some
-			// other project's env answers there, Playwright's webServer check
-			// silently reuses that foreign site (identical credentials, auth
-			// succeeds; first visible failure is deep in global-setup).
+			// This checkout's tests env is NOT on the default port. The
+			// browser suites and the fuzzer find it, but the other tools
+			// would use the foreign site that answers there.
 			if (
 				await waitForHealth( 'http://localhost:8889/wp-json/', 2500 )
 			) {
 				warn(
-					`a FOREIGN wp-env holds :8889 while this checkout's tests site is on :${ sitePort } — always pass WP_BASE_URL=http://localhost:${ sitePort } to test:e2e/fuzz runs`
+					`a FOREIGN wp-env holds :8889 while this checkout's tests site is on :${ sitePort }. test:e2e and fuzz find it; pass WP_BASE_URL=http://localhost:${ sitePort } to the other tools`
 				);
 			}
 		}

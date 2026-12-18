@@ -139,15 +139,20 @@ Test traps:
   the Presence API, so activating it alone fails):
   `npx @wordpress/env --config .wp-env.tests.json run cli wp plugin activate presence-api real-time-collaboration`.
 - `test:php` and `test:e2e` need the running TESTS env with the Gutenberg copy
-  built, and e2e needs `npx playwright install chromium` once. If the
-  tests site is not on `:8889`, pass `WP_BASE_URL`. If ANOTHER
-  project's wp-env holds `:8889`, Playwright silently reuses that site
-  and the first failure is a global-setup REST call dying with
-  "Unexpected end of JSON input"; `npm run doctor` detects this.
+  built, and e2e needs `npx playwright install chromium` once.
+- The browser suites and the fuzzer stop nothing to get a port
+  (`tests/e2e/bin/tests-env.mjs`). They use this checkout's tests site
+  on whatever port it has, and start it on the first free port from 8889
+  when it is not running. The sync daemon of a run takes the first free
+  port from 8787, and the tests site's WebSocket address setting tells
+  the browser which. `WP_BASE_URL` and `RTC_E2E_WS_PORT`
+  (`RTC_FUZZ_WS_PORT` for the fuzzer) set them by hand. The other tools
+  still assume `:8889` unless `WP_BASE_URL` is set.
 - The transport suite:
   - `websocket-only` under `test:e2e:websocket`:
     `tests/e2e/bin/rtc-real-ws-daemon.mjs` selects the transport,
-    publishes host port 8787 and restores the transport at teardown.
+    publishes the daemon's port and restores the site's settings at
+    teardown.
   - The polling cadence rules have Jest coverage in
     `tests/js/transports/http-polling/polling-manager-cadence.test.ts`;
     iterate there first. Playwright cannot hide a tab, so the specs
@@ -212,6 +217,13 @@ before a big change. A durable lesson from an issue goes here.
   request or a socket was lost (`connectionLost`), and the session
   hands the same updates out again. A second copy of unsent work in a
   transport is how an edit sent on a dying socket used to be lost.
+- **Carets are never stored.** Where a person is in the text travels
+  in the socket's `caret` message, which the daemon passes on, and over
+  the advisory channel on polling. No REST request, no `awareness`
+  field and no row carries one (`getLocalAwareness` in
+  `plugins/real-time-collaboration/src/engines/intent-log-session.ts` leaves it out), so each tab sends
+  its caret again when a new person appears. The rules:
+  `docs/transports.md`.
 - **The sync daemon never calls `wp_cache_flush()`**: with a shared
   object cache it empties the whole site's cache (`docs/wpvip.md`).
 - **A change made inside `gutenberg/` is listed under `local_changes`
@@ -287,6 +299,21 @@ before a big change. A durable lesson from an issue goes here.
 - **The first copy of a post's blocks the server builds (genesis) must
   set `isValid: true`** on every block, or the editor renders them as
   invalid-content recovery blocks.
+- **The block editor does not report a selection that goes away** (a
+  click into the title, for example), and Gutenberg puts the last
+  selection it kept back when the blocks change. So the plugin watches
+  for it (`watchDeselect` in `plugins/real-time-collaboration/src/editor/editor-state.ts`) and writes an
+  empty selection together with the blocks. Without that, text typed
+  into the title goes into a paragraph.
+- **The plugin reads a caret from the page when the editor names a block
+  but no letter** (`plugins/real-time-collaboration/src/editor/block-caret.ts`). After the first click
+  into a list item, Firefox gives the focus to the item and not to its
+  text, and Gutenberg then keeps no offset until the next key or click.
+  The browser tests run in Chromium only, so they do not catch this.
+- **A caret is merged into a person's presence entry only on a
+  presence object that can compare it** (`canShowCarets` in
+  `plugins/real-time-collaboration/src/editor/carets.ts`). Gutenberg throws on a presence field it has
+  no equality check for, which stops the tab's sync.
 - **`plugins/real-time-collaboration/src/awareness/registry.ts` must register the `wpRtcBlock` presence
   field in every mode.** A peer can send the field at any time, and
   core-data throws on an unknown field.

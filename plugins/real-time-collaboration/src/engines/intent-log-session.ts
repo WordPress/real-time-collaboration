@@ -13,7 +13,16 @@ import {
 	type StaleBaseRecovery,
 } from '../replica/replica';
 import { applyServerAwarenessStates } from '../awareness/awareness-sync';
+import { CARET_FIELD } from '../awareness/channels/sync-channel';
 import type { PresenceObject } from '../editor/gutenberg-contract';
+import {
+	advanceCaret,
+	areCaretsEqual,
+	presenceCaret,
+	readCaretState,
+	type SeqRow,
+	type SharedCaret,
+} from './intent-log-carets';
 import type {
 	AwarenessState,
 	EngineSessionCodec,
@@ -42,6 +51,12 @@ import type {
  * - `verdicts` in the response are the answers, delivered AFTER the
  *   same response's rows (the transport guarantees this order), so the
  *   document never goes backwards inside one response.
+ *
+ * Carets (where each person is in the text) are not part of that protocol.
+ * They are never stored. A transport carries this tab's caret to the
+ * other tabs (`getCaretToSend`) and hands over theirs (`receiveCaret`),
+ * and the session lays them over the presence list the server sends. The
+ * math is in intent-log-carets.ts.
  */
 
 /**
@@ -78,6 +93,25 @@ export interface IntentLogSessionOptions {
 	 * objects (tests, headless use).
 	 */
 	awareness?: PresenceObject;
+
+	/**
+	 * Whether this tab shares carets: it sends its own and shows other
+	 * people's. False in block presence mode, and for a presence object
+	 * that cannot show a caret (see src/editor/carets.ts). On when omitted.
+	 */
+	carets?: boolean;
+}
+
+/**
+ * A presence entry without its caret.
+ *
+ * @param entry The entry.
+ * @return A copy, with every other field.
+ */
+function withoutCaret( entry: object ): Record< string, unknown > {
+	return Object.fromEntries(
+		Object.entries( entry ).filter( ( [ field ] ) => CARET_FIELD !== field )
+	);
 }
 
 /** Origin tag for awareness removals applied by this session. */
@@ -250,6 +284,44 @@ export interface IntentLogSession extends EngineSessionCodec {
 	getPendingCount: () => number;
 
 	/**
+	 * This tab's own edits the server has not answered, in the order they
+	 * apply on top of the confirmed document (the one `getSeq` counts):
+	 * the sent group as the server is expected to store it, then the
+	 * edits not sent yet. An edit that is expected to be set aside is not
+	 * in the document the person sees, and is left out. Read-only.
+	 */
+	getUnansweredEdits: () => IntentEnvelope[];
+
+	/**
+	 * Sets this tab's caret, measured in the confirmed document (see
+	 * intent-log-carets.ts), or null when it has none to share. A caret
+	 * in an area outside the blocks is shared as it is. The
+	 * transport is told when the other tabs could not have worked the new
+	 * caret out themselves.
+	 */
+	setCaret: ( state: SharedCaret | null ) => void;
+
+	/**
+	 * Transport hook: this tab's caret as it is now, or null. The session
+	 * keeps it moving with the rows that arrive, so it is right for a
+	 * person who joins later.
+	 */
+	getCaretToSend: () => SharedCaret | null;
+
+	/**
+	 * Transport hook: subscribes to "the caret changed and should be
+	 * sent", replacing any earlier listener. Null detaches.
+	 */
+	onCaretWaiting: ( listener: ( () => void ) | null ) => void;
+
+	/**
+	 * Transport hook: another tab's caret arrived. Null, or a caret with
+	 * nothing selected, removes that tab's caret. A malformed one is
+	 * ignored.
+	 */
+	receiveCaret: ( clientId: number, state: object | null ) => void;
+
+	/**
 	 * The authored intents the server has not answered and that this tab
 	 * expects it to set aside for review. The tab works this out itself
 	 * as soon as it receives the edit they clash with, and takes them out
@@ -407,19 +479,151 @@ export function createIntentLogSession(
 	const acceptedRowListeners = new Set<
 		( rows: Array< { seq: number; entry: IntentEnvelope } > ) => void
 	>();
+	const sharesCarets = false !== options.carets;
+	/** Other tabs' carets by client id, each moved up to the rows held. */
+	const carets = new Map< number, SharedCaret >();
+	/** The last caret each tab sent, as text, to tell a repeat. */
+	const receivedCarets = new Map< number, string >();
+	let ownCaret: SharedCaret | null = null;
+	let caretListener: ( () => void ) | null = null;
+
+	/**
+	 * Hands the presence list to the presence object, with each person's
+	 * caret laid over it. A caret field the list carries itself is left
+	 * out: it was taken already.
+	 */
+	const showPresence = (): void => {
+		if ( ! options.awareness ) {
+			return;
+		}
+
+		const shown: AwarenessState = {};
+
+		for ( const [ id, entry ] of Object.entries( peers ) ) {
+			if ( ! entry ) {
+				shown[ id ] = entry;
+				continue;
+			}
+
+			const fields = withoutCaret( entry );
+			const caret = carets.get( Number( id ) );
+
+			if ( caret ) {
+				fields[ CARET_FIELD ] = presenceCaret( caret );
+			}
+
+			shown[ id ] = fields;
+		}
+
+		applyServerAwarenessStates(
+			shown,
+			options.awareness,
+			INTENT_LOG_SESSION_ORIGIN
+		);
+	};
+
+	/**
+	 * Keeps one tab's caret, moved through the rows this tab holds after
+	 * the caret's own position.
+	 *
+	 * @param id    The tab's client id.
+	 * @param value What arrived.
+	 * @return Whether the kept carets changed.
+	 */
+	const takeCaret = ( id: number, value: unknown ): boolean => {
+		if ( ! sharesCarets || id === clientId ) {
+			return false;
+		}
+
+		const text = JSON.stringify( value ?? null );
+
+		// The same caret again (a presence list is handed over many
+		// times). The kept one has moved on with the rows since.
+		if ( receivedCarets.get( id ) === text ) {
+			return false;
+		}
+
+		receivedCarets.set( id, text );
+
+		const caret = readCaretState( value );
+
+		if ( ! caret ) {
+			return carets.delete( id );
+		}
+
+		// Rows below the first one held are gone. The caret is then used
+		// as it is.
+		const rows = session.getLogSince( session.getRetainedFloor() );
+
+		carets.set( id, advanceCaret( caret, rows ) );
+
+		return true;
+	};
+
+	/**
+	 * Moves every kept caret, and this tab's own, through rows that were
+	 * just stored.
+	 *
+	 * @param rows The rows, each with its place in the log.
+	 */
+	const moveCarets = (
+		rows: Array< { seq: number; entry: IntentEnvelope } >
+	): void => {
+		if ( ! sharesCarets ) {
+			return;
+		}
+
+		// A row's place in the log is one below the position the
+		// document has once the row applied.
+		const stored: SeqRow[] = rows.map( ( row ) => ( {
+			seq: row.seq + 1,
+			intent: row.entry,
+		} ) );
+		let changed = false;
+
+		for ( const [ id, caret ] of carets ) {
+			const moved = advanceCaret( caret, stored );
+
+			if ( moved !== caret ) {
+				carets.set( id, moved );
+				changed = true;
+			}
+		}
+
+		if ( ownCaret ) {
+			// What the other tabs work out for this tab's caret. The
+			// editor code sets it again when it knows better.
+			ownCaret = advanceCaret( ownCaret, stored );
+		}
+
+		if ( changed ) {
+			showPresence();
+		}
+	};
 
 	const replica = createReplica( authorTabId, {
 		change: () => changeListeners.forEach( ( listener ) => listener() ),
 		workWaiting: ( dataSize ) => workWaitingListener?.( dataSize ),
-		acceptedRows: ( rows ) =>
-			acceptedRowListeners.forEach( ( listener ) => listener( rows ) ),
+		acceptedRows: ( rows ) => {
+			moveCarets( rows );
+			acceptedRowListeners.forEach( ( listener ) => listener( rows ) );
+		},
 		settled: ( settled ) =>
 			verdictListeners.forEach( ( listener ) => listener( settled ) ),
 		proposal: ( proposal ) =>
 			proposalListeners.forEach( ( listener ) => listener( proposal ) ),
 		proposalsChange: () =>
 			proposalsChangeListeners.forEach( ( listener ) => listener() ),
-		reset: () => resetListeners.forEach( ( listener ) => listener() ),
+		reset: () => {
+			// This tab reads the room again. The carets stay: when only this
+			// tab starts over, the others never hear of it and would not
+			// send theirs. When the whole room did, a kept caret can be a
+			// few letters off until its owner's tab sends it again, which
+			// must then not be taken for a repeat.
+			receivedCarets.clear();
+
+			resetListeners.forEach( ( listener ) => listener() );
+		},
 		recovery: ( recovery ) =>
 			staleBaseRecoveryListeners.forEach( ( listener ) =>
 				listener( recovery )
@@ -465,28 +669,57 @@ export function createIntentLogSession(
 		},
 
 		getLocalAwareness: () => {
-			if ( options.awareness ) {
-				return options.awareness.getLocalState() ?? {};
+			if ( ! options.awareness ) {
+				return localAwareness;
 			}
 
-			return localAwareness;
+			// The caret is never stored, so it does not go to the server.
+			// It stays in the local state for the tab's own display.
+			return withoutCaret( options.awareness.getLocalState() ?? {} );
 		},
 
 		applyRemoteAwareness: ( state ) => {
 			peers = state;
 
-			if ( options.awareness ) {
-				applyServerAwarenessStates(
-					state,
-					options.awareness,
-					INTENT_LOG_SESSION_ORIGIN
-				);
+			for ( const [ id, entry ] of Object.entries( state ) ) {
+				// A list that came over the browser link carries the
+				// caret in the entry itself.
+				if (
+					entry &&
+					'object' === typeof entry &&
+					CARET_FIELD in entry
+				) {
+					takeCaret( Number( id ), entry[ CARET_FIELD ] );
+				}
+			}
+
+			// A caret is kept only while its owner is listed.
+			for ( const id of receivedCarets.keys() ) {
+				if ( ! state[ id ] ) {
+					receivedCarets.delete( id );
+					carets.delete( id );
+				}
+			}
+
+			showPresence();
+		},
+
+		getCaretToSend: () => ownCaret,
+
+		onCaretWaiting: ( listener ) => {
+			caretListener = listener;
+		},
+
+		receiveCaret: ( id, state ) => {
+			if ( takeCaret( id, state ) ) {
+				showPresence();
 			}
 		},
 
 		destroy: () => {
 			replica.destroy();
 			workWaitingListener = null;
+			caretListener = null;
 			changeListeners.clear();
 			verdictListeners.clear();
 			proposalListeners.clear();
@@ -584,6 +817,41 @@ export function createIntentLogSession(
 			proposalsChangeListeners.add( listener );
 		},
 		getPendingCount: () => replica.getUnansweredCount(),
+
+		getUnansweredEdits: () => {
+			const client = replica.getClient();
+
+			if ( ! client ) {
+				return [];
+			}
+
+			// The same order the replica builds its document in.
+			const edits: IntentEnvelope[] = [];
+			const pending = client.sent?.pending;
+
+			for ( const row of client.sent?.rows ?? [] ) {
+				if ( pending?.has( row.intent.intentId ) && row.accepted ) {
+					edits.push( row.accepted );
+				}
+			}
+
+			for ( const intent of client.outbox ) {
+				if ( ! pending?.has( intent.intentId ) && ! intent.heldByTab ) {
+					edits.push( intent );
+				}
+			}
+
+			return edits;
+		},
+
+		setCaret: ( state ) => {
+			if ( ! sharesCarets || areCaretsEqual( state, ownCaret ) ) {
+				return;
+			}
+
+			ownCaret = state;
+			caretListener?.();
+		},
 		getPredictedHeld: () => replica.getPredictedHeld(),
 		cancelPendingIntents: ( intentIds ) => replica.cancel( intentIds ),
 		getSeq: () => replica.getClient()?.cursor ?? 0,

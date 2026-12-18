@@ -53,6 +53,15 @@ import {
  * has not answered, and whichever lane serves the room asks it what to
  * send. When a socket closes, the session is told, and the updates that
  * were on their way go out again on the next lane.
+ *
+ * Carets (where each person is in the text) travel in a message of their
+ * own, `{type:'caret'}`, which the daemon passes on to the room's other
+ * sockets and never stores. Nothing remembers a caret, so this file sends
+ * the tab's caret again when a new person shows up in a room, when the
+ * socket opens again, and with the presence every ten seconds. The last
+ * one is for a person who comes back from polling: they never left the
+ * presence list, so nothing else tells that they need it.
+ * See docs/protocol.md.
  */
 
 const RECONNECT_BASE_MS = 1000;
@@ -62,17 +71,46 @@ const RECONNECT_MAX_MS = 30000;
 // browser tens of seconds to give up on; a refused one fails at once).
 const CONNECT_ATTEMPT_MS = 5000;
 const AWARENESS_INTERVAL_MS = 10000;
+// The shortest time between two caret messages of one room. The last
+// position is always sent.
+const CARET_SEND_INTERVAL_MS = 250;
+// The message type a daemon lists when it passes carets on.
+const CARET_FEATURE = 'caret';
 
 interface RoomState {
 	room: string;
 	isPrimaryRoom: boolean;
-	session: EngineSessionCodec;
+	session: TransportSessionCodec;
 	cursor: number;
 	/** The room generation this session bootstrapped under. */
 	generation?: string;
 	onStatusChange: ( status: ConnectionStatus ) => void;
 	/** Whether short polling currently serves this room (socket down). */
 	held: boolean;
+	/** The client ids of the room's last presence list. */
+	knownClients: Set< string >;
+	/** When the room's last caret message went out. */
+	caretSentAt: number;
+	/**
+	 * Whether other tabs may hold a caret of this tab: the last caret
+	 * sent was a real one. A tab with no caret says so only then.
+	 */
+	caretShared: boolean;
+	/** The timer of a caret that waits for its turn. */
+	caretTimer: ReturnType< typeof setTimeout > | null;
+}
+
+/** A message from the daemon, before its members are checked. */
+interface ServerMessage {
+	type?: string;
+	/** In a `sync` message. */
+	rooms?: ServerRoom[];
+	/** In a `sync` message: the other message types the daemon knows. */
+	features?: string[];
+	/** In a `caret` message. */
+	room?: string;
+	client_id?: number;
+	state?: object | null;
 }
 
 interface ServerRoom {
@@ -99,6 +137,11 @@ let awarenessTimer: ReturnType< typeof setInterval > | null = null;
 let connecting = false;
 let connectAttemptTimer: ReturnType< typeof setTimeout > | null = null;
 let hasCheckedConnectionLimit = false;
+// Whether the daemon behind the open socket passes carets on. A daemon
+// with older code does not know the message and would answer with an
+// error, which makes this file leave the socket. So no caret is sent
+// until the daemon has said that it knows them.
+let daemonRelaysCarets = false;
 
 function clearConnectAttemptTimer(): void {
 	if ( connectAttemptTimer ) {
@@ -223,6 +266,141 @@ function sendWaiting( state: RoomState ): void {
 }
 
 /**
+ * Whether the room's last presence list has someone besides this tab.
+ *
+ * @param state The room.
+ * @return Whether someone else is there.
+ */
+function hasCompany( state: RoomState ): boolean {
+	const own = String( state.session.clientId );
+
+	return Array.from( state.knownClients ).some( ( id ) => id !== own );
+}
+
+/**
+ * Sends a room's caret now. A tab that is alone sends none: the first
+ * person to join gets it (see `noteClients`).
+ *
+ * @param state The room.
+ */
+function sendCaret( state: RoomState ): void {
+	if (
+		! daemonRelaysCarets ||
+		state.held ||
+		! socket ||
+		WebSocket.OPEN !== socket.readyState ||
+		! hasCompany( state )
+	) {
+		return;
+	}
+
+	const caret = state.session.getCaretToSend?.() ?? null;
+
+	if ( null === caret && ! state.caretShared ) {
+		// Nobody holds a caret of this tab, so there is none to take away.
+		return;
+	}
+
+	socket.send(
+		JSON.stringify( {
+			type: 'caret',
+			room: state.room,
+			client_id: state.session.clientId,
+			state: caret,
+		} )
+	);
+	state.caretSentAt = Date.now();
+	state.caretShared = null !== caret;
+}
+
+/**
+ * A room's caret should be sent. It goes at once when the room sent none
+ * for a while, and otherwise when its turn comes. The session keeps only
+ * the newest caret, so the last position is always the one sent.
+ *
+ * @param state The room.
+ */
+function caretWaiting( state: RoomState ): void {
+	if ( ! daemonRelaysCarets || state.held || state.caretTimer ) {
+		return;
+	}
+
+	const wait = state.caretSentAt + CARET_SEND_INTERVAL_MS - Date.now();
+
+	if ( wait <= 0 ) {
+		sendCaret( state );
+		return;
+	}
+
+	state.caretTimer = setTimeout( () => {
+		state.caretTimer = null;
+		sendCaret( state );
+	}, wait );
+}
+
+/**
+ * Drops a room's caret that waits for its turn.
+ *
+ * @param state The room.
+ */
+function clearCaretTimer( state: RoomState ): void {
+	if ( state.caretTimer ) {
+		clearTimeout( state.caretTimer );
+		state.caretTimer = null;
+	}
+}
+
+/**
+ * Notes who is in a room, and sends the tab's caret again when someone
+ * new appeared. Nothing stores a caret, so a person who joins has none
+ * until each tab sends its own again.
+ *
+ * @param state     The room.
+ * @param awareness The room's presence list.
+ */
+function noteClients( state: RoomState, awareness: AwarenessState ): void {
+	if ( ! awareness ) {
+		// A message with no presence list says nothing about who is here.
+		return;
+	}
+
+	const own = String( state.session.clientId );
+	const listed = Object.keys( awareness );
+	const hasNewClient = listed.some(
+		( id ) => id !== own && ! state.knownClients.has( id )
+	);
+
+	state.knownClients = new Set( listed );
+
+	if ( hasNewClient ) {
+		caretWaiting( state );
+	}
+}
+
+/**
+ * Hands a caret that arrived to its room's session.
+ *
+ * @param message The message.
+ */
+function applyCaret( message: ServerMessage ): void {
+	const state = rooms.get( message.room ?? '' );
+
+	if ( ! state || state.held || 'number' !== typeof message.client_id ) {
+		return;
+	}
+
+	try {
+		// The session checks the content.
+		state.session.receiveCaret?.(
+			message.client_id,
+			message.state ?? null
+		);
+	} catch {
+		// A malformed caret must not tear down the socket.
+	}
+}
+
+/**
  * Test/diagnostic observability: mirrors the socket and per-room sync
  * state onto a window global, the way the retired test WS provider
  * exposed `__gutenbergTestWebSocketSync`. The websocket lane has no HTTP
@@ -320,6 +498,7 @@ function applyServerRoom( serverRoom: ServerRoom ): void {
 	}
 
 	state.session.applyRemoteAwareness( serverRoom.awareness );
+	noteClients( state, serverRoom.awareness );
 
 	try {
 		state.session.receiveUpdates( serverRoom.updates ?? [] );
@@ -357,10 +536,9 @@ function restartRoom(
 	generation: string | undefined,
 	updates: EngineUpdate[]
 ): void {
-	const session = state.session as TransportSessionCodec;
 	let decision: 'rebootstrap' | 'disconnect' = 'rebootstrap';
 	try {
-		decision = session.onRoomRestart?.( updates ) ?? 'rebootstrap';
+		decision = state.session.onRoomRestart?.( updates ) ?? 'rebootstrap';
 	} catch {
 		decision = 'disconnect';
 	}
@@ -388,7 +566,7 @@ function restartRoom(
  * @param {MessageEvent} event Socket message.
  */
 function onMessage( event: MessageEvent ): void {
-	let parsed: { type?: string; rooms?: ServerRoom[] };
+	let parsed: ServerMessage;
 	try {
 		parsed = JSON.parse( String( event.data ) );
 	} catch {
@@ -399,11 +577,26 @@ function onMessage( event: MessageEvent ): void {
 		socket?.close();
 		return;
 	}
+	if ( 'caret' === parsed.type ) {
+		applyCaret( parsed );
+		return;
+	}
 	if ( 'sync' !== parsed.type || ! Array.isArray( parsed.rooms ) ) {
 		return;
 	}
 	for ( const serverRoom of parsed.rooms ) {
 		applyServerRoom( serverRoom );
+	}
+	if (
+		! daemonRelaysCarets &&
+		Array.isArray( parsed.features ) &&
+		parsed.features.includes( CARET_FEATURE )
+	) {
+		// The first answer on a socket: the daemon knows carets. Nobody
+		// has this tab's caret after a new connection, so every room
+		// sends its own now.
+		daemonRelaysCarets = true;
+		rooms.forEach( sendCaret );
 	}
 }
 
@@ -433,6 +626,7 @@ function sendInitialSync(): void {
  */
 function bindLocalUpdates( state: RoomState ): void {
 	state.session.onWorkWaiting( () => sendWaiting( state ) );
+	state.session.onCaretWaiting?.( () => caretWaiting( state ) );
 }
 
 function log(
@@ -461,6 +655,9 @@ function parkRooms(): void {
 			continue;
 		}
 		state.held = true;
+		// Polling carries the caret now, over the browser link.
+		clearCaretTimer( state );
+		state.session.onCaretWaiting?.( null );
 		// Whatever the socket carried and the server did not answer goes
 		// out again, over polling. The socket stops listening first, so
 		// that this does not make it reconnect at once.
@@ -525,7 +722,8 @@ async function reclaimRooms( opened: WebSocket ): Promise< void > {
 
 /**
  * Periodically pushes local awareness so peers see presence and the server
- * keeps this client's entry fresh.
+ * keeps this client's entry fresh. The carets go along, for a person who
+ * missed one.
  */
 function sendAwareness(): void {
 	if (
@@ -536,6 +734,7 @@ function sendAwareness(): void {
 		return;
 	}
 	sendFrame( new Map() );
+	rooms.forEach( sendCaret );
 }
 
 /**
@@ -617,6 +816,7 @@ function onClose(): void {
 	connecting = false;
 	clearConnectAttemptTimer();
 	socket = null;
+	daemonRelaysCarets = false;
 	if ( awarenessTimer ) {
 		clearInterval( awarenessTimer );
 		awarenessTimer = null;
@@ -674,6 +874,10 @@ function registerRoom( options: WebSocketRoomOptions ): void {
 		cursor: 0,
 		onStatusChange: options.onStatusChange,
 		held: false,
+		knownClients: new Set(),
+		caretSentAt: 0,
+		caretShared: false,
+		caretTimer: null,
 	};
 	rooms.set( options.room, state );
 	bindLocalUpdates( state );
@@ -722,6 +926,7 @@ function unregisterRoom( room: string ): void {
 	const state = rooms.get( room );
 	if ( state ) {
 		rooms.delete( room );
+		clearCaretTimer( state );
 		if ( state.held ) {
 			// Polling owns the session: its teardown destroys it.
 			pollingManager.unregisterRoom( room );
@@ -754,8 +959,10 @@ export const websocketManager: WebSocketManager = {
  * Resets the module state. Test use only.
  */
 export function resetWebSocketManagerForTesting(): void {
+	rooms.forEach( clearCaretTimer );
 	rooms.clear();
 	hasCheckedConnectionLimit = false;
+	daemonRelaysCarets = false;
 	if ( reconnectTimer ) {
 		clearTimeout( reconnectTimer );
 		reconnectTimer = null;

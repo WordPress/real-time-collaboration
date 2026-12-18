@@ -5,15 +5,16 @@
  * only the specs under `specs/websocket-only/`, against the plugin's REAL
  * websocket transport: a second webServer selects the websocket transport
  * on the tests site and runs the `wp collaboration sync-server` PHP daemon
- * (engine seam and all) with host port 8787 published; Playwright waits on
- * the daemon's own /health endpoint and the launcher restores the previous
- * transport at teardown. The default config ignores `websocket-only/` so
+ * (engine seam and all) with its port published; Playwright waits on the
+ * daemon's own /health endpoint and the launcher restores the site's
+ * settings at teardown. The default config ignores `websocket-only/` so
  * these specs run only here.
  *
+ * The port is the first free one from 8787 (config/ports.ts), so the dev
+ * site's daemon can keep running.
  *
  * External dependencies
  */
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type PlaywrightTestConfig } from '@playwright/test';
 
@@ -21,25 +22,6 @@ import { defineConfig, type PlaywrightTestConfig } from '@playwright/test';
  * Internal dependencies
  */
 import baseConfig from './playwright.config';
-
-/*
- * Free host port 8787 BEFORE Playwright's webServer probe: with
- * reuseExistingServer false, an already-responding health URL (the DEV
- * env's auto-started daemon, which serves the WRONG database for this
- * suite, or a stale fuzz daemon) would abort the run instead of being
- * replaced by the launcher. MAIN PROCESS ONLY: Playwright workers reload
- * this config, and an unguarded cleanup here removed the live daemon
- * mid-run.
- */
-if ( ! process.env.TEST_WORKER_INDEX ) {
-	for ( const holder of [
-		'wp-rtc-ws-daemon',
-		'rtc-fuzz-ws-daemon',
-		'rtc-e2e-ws-daemon',
-	] ) {
-		spawnSync( 'docker', [ 'rm', '-f', holder ], { stdio: 'ignore' } );
-	}
-}
 
 type ArrayElement< T > = T extends Array< infer Item > ? Item : T;
 type WebServerConfig = ArrayElement<
@@ -77,7 +59,7 @@ const config = defineConfig( {
 			stderr: 'pipe',
 			stdout: 'pipe',
 			// The PHP daemon's own health endpoint.
-			url: 'http://localhost:8787/health',
+			url: `http://localhost:${ process.env.RTC_E2E_WS_PORT }/health`,
 			// Compose pull/spin-up plus the option flip can be slow.
 			timeout: 90_000,
 		},

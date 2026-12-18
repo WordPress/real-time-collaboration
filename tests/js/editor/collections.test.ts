@@ -19,7 +19,11 @@ import { addFilter, removeFilter } from '@wordpress/hooks';
  * Internal dependencies
  */
 import { createCollectionRooms } from '../../../plugins/real-time-collaboration/src/editor/collections';
-import type { EntitySyncContext } from '../../../plugins/real-time-collaboration/src/editor/gutenberg-contract';
+import type {
+	EntitySyncContext,
+	PresenceObject,
+} from '../../../plugins/real-time-collaboration/src/editor/gutenberg-contract';
+import type { IntentLogSession } from '../../../plugins/real-time-collaboration/src/engines/intent-log-session';
 import { resetProviderCreatorsForTesting } from '../../../plugins/real-time-collaboration/src/registry/transports';
 import type { ProviderCreator } from '../../../plugins/real-time-collaboration/src/registry/types';
 import {
@@ -34,8 +38,10 @@ const NAMESPACE = 'real-time-collaboration/collections-test';
 
 let wire: WireServer;
 let links: WireLink[] = [];
+let sessions: IntentLogSession[] = [];
 
 const transport: ProviderCreator = async ( { session } ) => {
+	sessions.push( session as IntentLogSession );
 	links.push(
 		connectToWire(
 			wire,
@@ -80,6 +86,7 @@ beforeEach( () => {
 	resetProviderCreatorsForTesting();
 	addFilter( FILTER, NAMESPACE, () => [ transport ] );
 	links = [];
+	sessions = [];
 	wire = createWireServer( [] );
 } );
 
@@ -138,6 +145,42 @@ describe( 'collection rooms', () => {
 		alice.link.poll();
 
 		expect( alice.refetchRecords ).toHaveBeenCalledTimes( 1 );
+	} );
+
+	it( 'takes no caret from anyone', async () => {
+		const states = new Map< number, Record< string, unknown > >();
+		const presence: PresenceObject = {
+			clientID: 1,
+			meta: new Map(),
+			getStates: () => states,
+			getLocalState: () => null,
+			setLocalStateField: () => {},
+			emit: () => {},
+			destroy: () => {},
+		};
+		const rooms = createCollectionRooms(
+			{
+				...context,
+				getSyncConfig: () => ( { createAwareness: () => presence } ),
+			},
+			7
+		);
+
+		await rooms.load( 'taxonomy', 'category', {
+			refetchRecords: async () => {},
+		} );
+
+		const [ session ] = sessions;
+
+		session.applyRemoteAwareness( { 42: { name: 'Bob' } } );
+		session.receiveCaret( 42, {
+			seq: 0,
+			author: 'bob',
+			direction: 'f',
+			start: { syncId: 'p1', field: 'content', offset: 1 },
+		} );
+
+		expect( states.get( 42 ) ).toEqual( { name: 'Bob' } );
 	} );
 
 	it( 'ignores a save of a kind it has no room for', async () => {

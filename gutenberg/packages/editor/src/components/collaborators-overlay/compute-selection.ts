@@ -232,21 +232,44 @@ function blockBoundingRect(
 }
 
 /**
- * Compute overlay rects for a multi-block selection.
+ * The rich text fields of a block itself, not of the blocks inside it, that
+ * come before another block in the document.
  *
- * Expects start/end to already carry container-level clientIds (inner-block
- * promotion is performed by the caller, use-render-cursors, before this
- * function is invoked). richTextOffset is null on promoted endpoints, which
- * triggers the full bounding-box path for those blocks.
+ * @param blockEl  - The block element.
+ * @param beforeEl - The other block's element.
+ * @return The fields, in document order.
+ */
+function getOwnFieldsBefore(
+	blockEl: HTMLElement,
+	beforeEl: HTMLElement
+): HTMLElement[] {
+	return Array.from(
+		blockEl.querySelectorAll< HTMLElement >(
+			'[data-wp-block-attribute-key]'
+		)
+	).filter(
+		( field ) =>
+			field.closest( '[data-block]' ) === blockEl &&
+			// eslint-disable-next-line no-bitwise
+			field.compareDocumentPosition( beforeEl ) &
+				Node.DOCUMENT_POSITION_FOLLOWING
+	);
+}
+
+/**
+ * Compute overlay rects for a multi-block selection.
  *
  * - Middle blocks always receive a full bounding-box overlay.
  * - First block: full bounding-box when offset is null or 0; partial otherwise.
  * - Last block: partial rects from 0 to offset; full bounding-box when null.
+ * - A block that is only partly selected because it holds the last block
+ *   (e.g. a list item, when the selection ends in its sub-list) receives
+ *   rects over its own text.
  * - Non-text blocks (image, spacer — no visible innerText) produce no rects;
  *   CSS outline in use-block-highlighting handles those instead.
  *
- * @param start          - Start endpoint (container-level clientId + text offset).
- * @param end            - End endpoint (container-level clientId + text offset).
+ * @param start          - Start endpoint (block clientId + text offset).
+ * @param end            - End endpoint (block clientId + text offset).
  * @param overlayContext - Shared editor document / overlay references.
  * @return selectionRects covering each text block in the selection, or {}.
  */
@@ -275,12 +298,11 @@ function computeMultiBlockOverlayRects(
 		firstEl: docFirstEl,
 		lastEl: docLastEl,
 		middleEls,
-		sameContainer,
+		partialEls,
 	} = range;
 
-	// When both endpoints resolve to the same container after promotion
-	// (e.g. two list-items in the same list), fall back to a full bounding-box.
-	if ( sameContainer ) {
+	// One block with a whole-block endpoint: the block is selected.
+	if ( docFirstEl === docLastEl ) {
 		return docFirstEl.innerText?.trim()
 			? {
 					selectionRects: [
@@ -290,64 +312,78 @@ function computeMultiBlockOverlayRects(
 			: {};
 	}
 
-	const MAX = Number.MAX_SAFE_INTEGER;
 	const rects: SelectionRect[] = [];
+	const addBox = ( blockEl: HTMLElement ) =>
+		rects.push( blockBoundingRect( blockEl, overlayRect ) );
+	const getTextRects = (
+		el: HTMLElement | null,
+		from: number,
+		to = Number.MAX_SAFE_INTEGER
+	) => el && getSelectionRects( el, from, to, editorDocument, overlayRect );
 
-	// First block: full bounding-box when offset is null or 0 (includes
-	// promoted endpoints whose offset was nulled in use-render-cursors).
+	// First block: full bounding-box when offset is null or 0. A block that
+	// holds other blocks of the selection (a list item with a sub-list) gets
+	// text rects also for offset 0, since its box covers those blocks too.
 	if ( docFirstEl.innerText?.trim() ) {
 		const firstOffset = docFirst.richTextOffset;
-		if ( firstOffset === null || firstOffset === 0 ) {
-			rects.push( blockBoundingRect( docFirstEl, overlayRect ) );
+		const holdsOthers =
+			docFirstEl.contains( docLastEl ) ||
+			middleEls.some( ( el ) => docFirstEl.contains( el ) );
+
+		if ( firstOffset === null || ( firstOffset === 0 && ! holdsOthers ) ) {
+			addBox( docFirstEl );
 		} else {
-			const el = resolveTargetElement( editorDocument, docFirst );
-			const textRects = el
-				? getSelectionRects(
-						el,
-						firstOffset,
-						MAX,
-						editorDocument,
-						overlayRect
-					)
-				: null;
-			rects.push(
-				...( textRects ?? [
-					blockBoundingRect( docFirstEl, overlayRect ),
-				] )
+			const textRects = getTextRects(
+				resolveTargetElement( editorDocument, docFirst ),
+				firstOffset
 			);
+
+			if ( textRects ) {
+				rects.push( ...textRects );
+			} else if ( ! holdsOthers ) {
+				addBox( docFirstEl );
+			}
 		}
 	}
 
-	// Middle blocks — always the full block width.
+	// Partly selected blocks — only the text of their own in front of the
+	// last block.
+	for ( const blockEl of partialEls ) {
+		for ( const field of getOwnFieldsBefore( blockEl, docLastEl ) ) {
+			rects.push( ...( getTextRects( field, 0 ) ?? [] ) );
+		}
+	}
+
+	// Middle blocks — always the full block width. A first block selected as
+	// a whole covers the blocks inside it already.
 	for ( const blockEl of middleEls ) {
-		if ( blockEl.innerText?.trim() ) {
-			rects.push( blockBoundingRect( blockEl, overlayRect ) );
+		const isCovered =
+			docFirst.richTextOffset === null && docFirstEl.contains( blockEl );
+
+		if ( ! isCovered && blockEl.innerText?.trim() ) {
+			addBox( blockEl );
 		}
 	}
 
-	// Last block: partial rects from 0 to offset; full when null.
-	if ( docLastEl.innerText?.trim() ) {
-		const lastOffset = docLast.richTextOffset;
-		if ( lastOffset === null ) {
-			rects.push( blockBoundingRect( docLastEl, overlayRect ) );
-		} else if ( lastOffset > 0 ) {
-			const el = resolveTargetElement( editorDocument, docLast );
-			const textRects = el
-				? getSelectionRects(
-						el,
+	// Last block: partial rects from 0 to offset; full when null. At offset
+	// 0 the selection ends in front of its text, so nothing is selected.
+	const lastOffset = docLast.richTextOffset;
+
+	if ( lastOffset !== 0 && docLastEl.innerText?.trim() ) {
+		const textRects =
+			lastOffset === null
+				? null
+				: getTextRects(
+						resolveTargetElement( editorDocument, docLast ),
 						0,
-						lastOffset,
-						editorDocument,
-						overlayRect
-					)
-				: null;
-			rects.push(
-				...( textRects ?? [
-					blockBoundingRect( docLastEl, overlayRect ),
-				] )
-			);
+						lastOffset
+					);
+
+		if ( textRects ) {
+			rects.push( ...textRects );
+		} else {
+			addBox( docLastEl );
 		}
-		// lastOffset === 0: cursor at the very start — nothing selected here.
 	}
 
 	return rects.length > 0 ? { selectionRects: rects } : {};

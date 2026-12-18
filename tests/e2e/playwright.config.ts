@@ -14,6 +14,12 @@ import { fileURLToPath } from 'url';
 import { defineConfig, devices } from '@playwright/test';
 
 /**
+ * Internal dependencies
+ */
+// Comes first: the base config below reads WP_BASE_URL when it loads.
+import './config/ports';
+
+/**
  * WordPress dependencies
  */
 // eslint-disable-next-line import/no-unresolved -- Provided by @wordpress/scripts.
@@ -76,9 +82,10 @@ export default defineConfig( {
 		...baseConfig.webServer,
 		// Start this plugin's TESTS wp-env (Gutenberg subtree + this
 		// plugin, .wp-env.tests.json). Rarely runs: reuseExistingServer is
-		// true, so an already-running env on the port is used as-is (see
-		// the AGENTS.md warning about a FOREIGN wp-env holding the port).
+		// true, so this checkout's env is used when it runs already. When
+		// it does not, config/ports.ts picked a free port for it.
 		command: 'npm run env:tests start',
+		env: { WP_ENV_PORT: new URL( process.env.WP_BASE_URL ?? '' ).port },
 	},
 	projects: [
 		{

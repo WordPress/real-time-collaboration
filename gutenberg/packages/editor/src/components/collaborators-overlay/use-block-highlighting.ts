@@ -281,18 +281,7 @@ export function useBlockHighlighting(
 					return [];
 				}
 
-				const { firstId, lastId, middleEls, sameContainer } = range;
-
-				// Both endpoints in the same container (e.g. two list-items in one list).
-				if ( sameContainer ) {
-					return [
-						{
-							blockId: firstId,
-							...describeCollaborator( userState ),
-							alwaysOutline: highlightTextBlocks,
-						},
-					];
-				}
+				const { firstId, lastId, middleEls } = range;
 
 				const intermediateIds = middleEls
 					.map( ( el ) => el.getAttribute( 'data-block' ) )

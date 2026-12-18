@@ -2,7 +2,7 @@
  * Bootstraps slow awareness when the site has turned it on.
  *
  * The server passes the mode in `window._wpRtcSettings`:
- * `awarenessIntervalMs` (0 keeps the framework's live cursors).
+ * `awarenessIntervalMs` (0 shows live carets).
  * Block presence uses the sync transport's awareness state.
  */
 

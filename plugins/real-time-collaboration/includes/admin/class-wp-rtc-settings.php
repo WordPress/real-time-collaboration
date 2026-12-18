@@ -111,12 +111,13 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		const WEBSOCKET_URL_OPTION = 'wp_rtc_websocket_url';
 
 		/**
-		 * Option holding the slow awareness interval in SECONDS. 0 keeps the
-		 * framework's built-in awareness (live cursors). Any other value
-		 * switches every editor tab to block-level presence exchanged once
-		 * per interval: each tab names the block its selection is in and
-		 * peers draw an outline and an avatar on it. See
-		 * docs/transports.md.
+		 * Option holding the slow awareness interval in SECONDS. 0 keeps
+		 * live carets: each person sees where the others are in the text.
+		 * Carets are passed on and never stored. Any other value switches
+		 * every editor tab to block-level presence exchanged once per
+		 * interval: each tab names the block its selection is in and
+		 * peers draw an outline and an avatar on it. A site uses one of
+		 * the two. See docs/transports.md.
 		 *
 		 * @since 0.0.1
 		 * @var string
@@ -361,7 +362,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 				self::AWARENESS_INTERVAL_OPTION,
 				array(
 					'type'              => 'integer',
-					'description'       => __( 'Block presence interval in seconds, 0 to 120 (0 = the built-in live cursors)', 'real-time-collaboration' ),
+					'description'       => __( 'Block presence interval in seconds, 0 to 120 (0 = live carets)', 'real-time-collaboration' ),
 					'sanitize_callback' => array( $this, 'sanitize_awareness_interval' ),
 					'show_in_rest'      => true,
 					'default'           => 0,
@@ -721,7 +722,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 				esc_attr( self::AWARENESS_INTERVAL_OPTION ),
 				(int) self::awareness_interval(),
 				esc_html__( 'seconds', 'real-time-collaboration' ),
-				esc_html__( '0 keeps the built-in live cursors. Any other value, up to 120 seconds, replaces cursors with block presence. Once per interval, each editor shares the block they are in, and others see an outline and an avatar on that block. Use this on connections too slow for cursors.', 'real-time-collaboration' ),
+				esc_html__( '0 shows live carets: each editor sees where the others are in the text. Carets travel over the WebSocket, or between the browsers when the WebRTC advisory channel is on. With plain polling, no carets are shown. Each person can also outline the blocks others are in, under Preferences in the editor. Any other value, up to 120 seconds, replaces carets with block presence. Once per interval, each editor shares the block they are in, and others see an outline and an avatar on that block. Use this on connections too slow for carets.', 'real-time-collaboration' ),
 				(int) self::AWARENESS_INTERVAL_MAX
 			);
 		}

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	getCursorPosition,
 	getNearestVisibleBlockAncestor,
+	getOrderedBlockRange,
 	getSelectionRects,
 } from '../cursor-dom-utils';
 
@@ -178,6 +179,76 @@ describe( 'cursor-dom-utils', () => {
 			const el = document.createElement( 'p' );
 
 			expect( getNearestVisibleBlockAncestor( el ) ).toBeNull();
+		} );
+	} );
+
+	describe( 'getOrderedBlockRange', () => {
+		const ids = ( elements: HTMLElement[] ) =>
+			elements.map( ( el ) => el.dataset.block );
+
+		beforeEach( () => {
+			document.body.innerHTML = `
+				<p data-block="before"></p>
+				<ul data-block="list">
+					<li data-block="one"></li>
+					<li data-block="two">
+						<ul data-block="sublist">
+							<li data-block="inner-one"></li>
+							<li data-block="inner-two"></li>
+						</ul>
+					</li>
+					<li data-block="three"></li>
+				</ul>
+				<p data-block="after"></p>`;
+		} );
+
+		afterEach( () => {
+			document.body.innerHTML = '';
+		} );
+
+		it( 'keeps two inner blocks of one container apart', () => {
+			const range = getOrderedBlockRange( 'one', 'two', document )!;
+
+			expect( range.firstId ).toBe( 'one' );
+			expect( range.lastId ).toBe( 'two' );
+			expect( range.middleEls ).toEqual( [] );
+			expect( range.partialEls ).toEqual( [] );
+		} );
+
+		it( 'returns the same range for either order of the ends', () => {
+			const range = getOrderedBlockRange( 'three', 'one', document )!;
+
+			expect( range.firstId ).toBe( 'one' );
+			expect( range.lastId ).toBe( 'three' );
+			// The blocks inside "two" come with it.
+			expect( ids( range.middleEls ) ).toEqual( [ 'two' ] );
+		} );
+
+		it( 'tells whole blocks from the ones that hold the last block', () => {
+			const range = getOrderedBlockRange(
+				'before',
+				'inner-two',
+				document
+			)!;
+
+			expect( ids( range.middleEls ) ).toEqual( [ 'one', 'inner-one' ] );
+			expect( ids( range.partialEls ) ).toEqual( [
+				'list',
+				'two',
+				'sublist',
+			] );
+		} );
+
+		it( 'counts a container as a whole when the range goes past it', () => {
+			const range = getOrderedBlockRange( 'before', 'after', document )!;
+
+			expect( ids( range.middleEls ) ).toEqual( [ 'list' ] );
+		} );
+
+		it( 'returns null when a block is not in the document', () => {
+			expect(
+				getOrderedBlockRange( 'one', 'gone', document )
+			).toBeNull();
 		} );
 	} );
 } );

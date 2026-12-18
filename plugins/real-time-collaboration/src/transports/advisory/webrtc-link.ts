@@ -236,7 +236,11 @@ function handleMessage( link: PeerLink, raw: unknown ): void {
 			if (
 				'string' !== typeof message.room ||
 				! Number.isFinite( clientId ) ||
-				clientId <= 0
+				clientId <= 0 ||
+				// Presence is a set of named fields. Anything else would
+				// reach the code that reads them.
+				'object' !== typeof ( message.state ?? null ) ||
+				Array.isArray( message.state )
 			) {
 				return;
 			}

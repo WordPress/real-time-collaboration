@@ -256,7 +256,56 @@ ${ Array.from(
 	opacity: 1;
 	transition-timing-function: cubic-bezier(0.85, 0, 0.85, 1);
 }
+
+/*
+ * Live carets outside the blocks (src/editor/areas/). The caret, the
+ * selected text and the place of the avatar mirror Gutenberg's overlay.
+ */
+.wp-rtc-area-layer {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 0;
+	height: 0;
+	overflow: visible;
+	pointer-events: none;
+	user-select: none;
+	z-index: 20000;
+}
+.wp-rtc-area-layer > * {
+	position: absolute;
+}
+.wp-rtc-area-text {
+	opacity: 0.15;
+	border-radius: 2px;
+}
+.wp-rtc-area-outline {
+	outline-style: solid;
+	outline-width: var(--wp-admin-border-width-focus, 2px);
+	border-radius: 2px;
+}
+.wp-rtc-area-caret {
+	width: 2px;
+	border-radius: 1px;
+	outline: 1px solid ${ WHITE };
+	box-shadow: ${ ELEVATION_X_SMALL };
+	animation: wp-rtc-area-caret-blink 1s infinite;
+}
+@keyframes wp-rtc-area-caret-blink {
+	0%, 45% { opacity: 1; }
+	55%, 95% { opacity: 0; }
+	100% { opacity: 1; }
+}
+.wp-rtc-area-badge {
+	z-index: 1;
+	transform: translate(-11px, calc(-100% - 4px));
+	pointer-events: auto;
+	width: max-content;
+}
 @media (prefers-reduced-motion: reduce) {
+	.wp-rtc-area-caret {
+		animation: none;
+	}
 	.wp-rtc-avatar-group > .wp-rtc-avatar + .wp-rtc-avatar,
 	.wp-rtc-avatar,
 	.wp-rtc-avatar__name {
