@@ -260,6 +260,7 @@ a real decision (how the engine behaves, which transport):
 | `--suite=engines`   | The engine scenario matrix and invariant sweeps — the harness documented in the rest of this README. `--scenarios=`, `--certify=`, and `--concurrency=` exist only in this suite, so passing any of them selects it without `--suite=` (CI's certify job invokes it that way). |
 | `--suite=transport` | Two-browser edit-to-visible latency + wire traffic per transport (`transport/README.md`). |
 | `--suite=long-history` | The cost of one commit, and of one idle read, on a room that already holds many stored edits. See "One request on a long history" below. |
+| `--suite=authorship-size` | How large the record of who wrote what gets on a long post, and what it costs to work out. See "The size of the authorship record" below. |
 
 The **debugging and analysis tools** — lanes that generate load or
 validate projections rather than answer a decision — live in
@@ -922,3 +923,28 @@ rows before the previous snapshot, so stored history tops out near 1,000
 edits. Keep `history + samples` away from a multiple of 500, or a measured
 commit also pays for a snapshot. There is no HTTP and no transport in
 these numbers.
+
+## The size of the authorship record
+
+`npm run bench -- --suite=authorship-size` answers one question: how
+large is the record of who wrote what (`docs/attribution.md`) on a long
+post? The record keeps one run for each stretch of text by one person, so
+its size follows how people take turns, not how long the post is.
+
+It runs `tests/benchmarks/authorship-size.php` in the tests environment.
+The file writes the same amount of text three ways: each person writes
+whole paragraphs, the people take turns word by word, and the people
+take turns letter by letter. The last one is the worst case, with one
+run per letter. For each it reports the number of runs, the size of the
+revision record as JSON (the first revision, where all the text is new,
+and a later one that changes nothing), and the time to work the record
+out from the edits.
+
+```bash
+npm run bench -- --suite=authorship-size
+npm run bench -- --suite=authorship-size --chars=50000 --people=3 --json=out.json
+```
+
+Nothing is stored, and there is no HTTP in these numbers. The edits are
+applied in memory, the way the engine replays stored edits at a
+checkpoint and at a save.

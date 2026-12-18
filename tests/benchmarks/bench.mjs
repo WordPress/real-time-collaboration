@@ -82,6 +82,9 @@ Suites (--suite=; default: host):
   long-history The cost of one commit, and of one idle read, on a room
              that already holds many stored edits. Arguments:
              --history= (sizes, comma-separated), --samples=, --json=.
+  authorship-size How large the record of who wrote what gets on a long
+             post, and what it costs to work out. Arguments:
+             --chars=, --people=, --paragraph=, --json=.
   host       The host cost report: what the plugin adds to a server —
              baseline/sync/delta/delta-% tables plus summary stats, ONE
              engine per run. The baseline is the same people producing the
@@ -177,6 +180,7 @@ if ( positionals.length ) {
 const SUITE_SCRIPTS = {
 	'text-slices': 'tests/benchmarks/text-slices.mjs',
 	'long-history': 'tests/benchmarks/long-history.mjs',
+	'authorship-size': 'tests/benchmarks/authorship-size.mjs',
 	host: 'tests/benchmarks/host/host-benchmark.mjs',
 	sweep: 'tests/benchmarks/host/sweep.mjs',
 	transport: 'tests/benchmarks/transport/benchmark-transport.mjs',
@@ -212,7 +216,7 @@ if ( 'engines' !== SUITE ) {
 			);
 		} else {
 			console.error(
-				`unknown suite "${ SUITE }" — known: host (default), sweep, engines, transport, text-slices, long-history`
+				`unknown suite "${ SUITE }" — known: host (default), sweep, engines, transport, text-slices, long-history, authorship-size`
 			);
 		}
 		process.exit( 1 );
