@@ -306,6 +306,24 @@ before a big change. A durable lesson from an issue goes here.
   them, and code that reads a post field must look in both places
   (`textValueOf` in `plugins/real-time-collaboration/src/engines/intent-log-entity-text.ts`).
   The rules: `docs/protocol.md` (The post's text fields).
+- **Some field elements cannot be found by a selector.** This Gutenberg
+  draws the settings panel from a list of the post's fields, with no
+  class that names a field. So the plugin finds the excerpt's row and
+  box by the label they show, which the editor's private
+  `getEntityFields` selector gives
+  (`plugins/real-time-collaboration/src/editor/areas/settings-panel.ts`).
+- **No caret is drawn in an `input` or a `textarea`.** A browser does
+  not say where the letters of one are on the screen, and measuring a
+  hidden copy of the text was off by a few pixels. A person in such a
+  field is shown as an avatar on it. Only rich text shows a caret
+  (`plugins/real-time-collaboration/src/editor/areas/area-carets.tsx`).
+- **A text field can show an older value than the editor holds.** The
+  excerpt box of some Gutenberg versions keeps its own copy and writes
+  the post when the person leaves it. Comparing its value with the
+  document reads someone else's newer letters as removed. The provider
+  keeps what the element showed (`stale` in
+  `plugins/real-time-collaboration/src/editor/post-fields.ts`) and
+  reads the change against that.
 - **The first copy of a post's blocks the server builds (genesis) must
   set `isValid: true`** on every block, or the editor renders them as
   invalid-content recovery blocks.

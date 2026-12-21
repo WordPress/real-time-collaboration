@@ -124,8 +124,8 @@ Each end is a place in a text, or a whole block such as an image:
 
 | Field | Meaning |
 | --- | --- |
-| `syncId` | The block. |
-| `field` | The block's text field, for example `content`. Left out for a whole block. |
+| `syncId` | The block. `@entity` for one of [the post's text fields](#the-posts-text-fields). |
+| `field` | The block's text field, for example `content`, or the post's, for example `title`. Left out for a whole block. |
 | `offset` | How many UTF-16 units are in front of the place, in the text the server has confirmed. The sender's own unanswered edits are not counted. Left out for a whole block. |
 
 A range from one paragraph into the next:
@@ -136,11 +136,18 @@ A range from one paragraph into the next:
   "end": { "syncId": "b8", "field": "content", "offset": 2 } }
 ```
 
-A caret outside the blocks names an area instead, such as the title
-(`post-title`):
+A caret in the title:
 
 ```json
-{ "area": "post-title", "start": 5, "end": 9, "direction": "f" }
+{ "seq": 340, "author": "u1c12345",
+  "start": { "syncId": "@entity", "field": "title", "offset": 5 } }
+```
+
+A caret outside the blocks that is in none of the post's text fields
+names an area instead, such as a panel of the sidebar:
+
+```json
+{ "area": "my-panel", "start": 5, "end": 9, "direction": "f" }
 ```
 
 | Field | Meaning |
@@ -344,6 +351,10 @@ The kind says how the stored value is written:
 | --- | --- | --- |
 | `rich` | Markup, as a rich text field holds it. `&amp;` is one letter and a tag is a format. | The title. |
 | `plain` | Taken letter for letter, as an `input` or a `textarea` holds it. A line break is one letter. | The excerpt, a text meta key. |
+
+How the editor shows other people in these fields (a caret in the title,
+an avatar on a field of the sidebar) is in
+[transports.md](transports.md#carets-outside-the-blocks).
 
 ## A writer that is not an editor tab
 

@@ -11,8 +11,10 @@ import {
 	textKindOf,
 	toTextField,
 	toTextValue,
+	type StaleText,
 	type TextKind,
 } from './post-text';
+import type { CaretHint } from './text-change';
 
 /*
  * Post fields: the title, the excerpt, the status, the terms, the meta,
@@ -90,6 +92,18 @@ export interface PostFieldsState {
 	 * others too. Its keys also say which meta keys this post has.
 	 */
 	knownMeta: Record< string, unknown >;
+	/**
+	 * The text fields whose element on the page is behind the document,
+	 * by property name. The next change that comes from such an element
+	 * was made on the text the element shows.
+	 */
+	stale: Record< string, StaleText >;
+	/**
+	 * Set by capturePostFields when the editor holds a text value the
+	 * document does not, so the editor has to be brought to the document.
+	 * The caller reads it and sets it back.
+	 */
+	editorIsBehind: boolean;
 }
 
 /**
@@ -311,7 +325,13 @@ export function createPostFieldsState(
 		}
 	}
 
-	return { syncedFields, lastSeen, knownMeta: { ...meta } };
+	return {
+		syncedFields,
+		lastSeen,
+		knownMeta: { ...meta },
+		stale: {},
+		editorIsBehind: false,
+	};
 }
 
 /**
@@ -495,18 +515,28 @@ export function withMetaReset(
  * @param previous The values before the change, when the editor gave
  *                 them. A meta key whose value is the same as before is
  *                 not sent, even when the document does not hold it.
+ * @param hintFor  What the selection says about the edit of a text field,
+ *                 by property name.
  * @return The edits, in order.
  */
 export function capturePostFields(
 	doc: EngineDocument,
 	changes: Record< string, unknown >,
 	state: PostFieldsState,
-	previous: Record< string, unknown > = {}
+	previous: Record< string, unknown > = {},
+	hintFor?: ( name: string ) => CaretHint | undefined
 ): CapturedIntent[] {
 	const intents: CapturedIntent[] = [];
 	const editText = ( name: string, kind: TextKind, value: string ) => {
+		const captured = captureTextField( doc, name, kind, value, {
+			hint: hintFor?.( name ),
+			stale: state.stale[ name ],
+		} );
+
+		delete state.stale[ name ];
 		state.lastSeen[ name ] = value;
-		intents.push( ...captureTextField( doc, name, kind, value ) );
+		state.editorIsBehind = state.editorIsBehind || captured.editorIsBehind;
+		intents.push( ...captured.intents );
 	};
 	const setProperty = ( name: string, value: unknown ) => {
 		state.lastSeen[ name ] = value;

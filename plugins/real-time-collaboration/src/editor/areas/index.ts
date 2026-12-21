@@ -11,25 +11,51 @@ import {
 	withPostAwareness,
 } from '../../awareness/post-awareness';
 import { getCanvasDocument } from '../../awareness/ui/canvas-styles';
+import { getFocusedElement } from '../editor-state';
 import type { IntentLogProviderOptions } from '../provider';
-import { POST_TITLE_SELECTOR } from '../gutenberg-contract';
+import {
+	POST_EXCERPT_OPENER_SELECTOR,
+	POST_EXCERPT_SELECTOR,
+	POST_TITLE_SELECTOR,
+} from '../gutenberg-contract';
+import {
+	isTextControl,
+	readText,
+	readTextSelection,
+	writeTextSelection,
+} from '../text-offset';
 import { AreaCarets } from './area-carets';
 import { registerCaretArea } from './registry';
-import { watchAreaCaret } from './watch';
+import { areaOf, textElementIn, watchAreaCaret } from './watch';
 
 /*
- * Carets outside the post's blocks. To share carets in one more part of
- * the editor, register it here, next to the title. See registry.ts for
- * what an area is.
+ * The people outside the post's blocks. To show them in one more part of
+ * the editor that Gutenberg renders, register it here, next to the title.
+ * A plugin marks its own element instead. See registry.ts for both.
  */
 
 /** The title's name in a caret message. */
 export const POST_TITLE_AREA = 'post-title';
 
+/** The excerpt's name in a caret message. */
+export const POST_EXCERPT_AREA = 'post-excerpt';
+
 registerCaretArea( {
 	name: POST_TITLE_AREA,
+	field: 'title',
 	find: () =>
 		getCanvasDocument().querySelector< HTMLElement >( POST_TITLE_SELECTOR ),
+} );
+
+// The excerpt of a Gutenberg that has a component of its own for it. The
+// settings panel that draws every field alike needs no area
+// (settings-panel.ts).
+registerCaretArea( {
+	name: POST_EXCERPT_AREA,
+	field: 'excerpt',
+	find: () => document.querySelector< HTMLElement >( POST_EXCERPT_SELECTOR ),
+	findClosed: () =>
+		document.querySelector< HTMLElement >( POST_EXCERPT_OPENER_SELECTOR ),
 } );
 
 /**
@@ -48,6 +74,81 @@ export const watchAreas: NonNullable<
 			listener( post.objectType, post.objectId, caret );
 		}
 	} );
+};
+
+/**
+ * The element that holds a post field's text, when the person is in it.
+ *
+ * @param field The post field.
+ * @return The element that has focus and the text's element, or null.
+ */
+function focusedTextOf(
+	field: string
+): { focused: Element; text: HTMLElement } | null {
+	const focused = getFocusedElement();
+	const area = focused && areaOf( focused );
+
+	if ( ! focused || ! area || field !== area.field ) {
+		return null;
+	}
+
+	const text = textElementIn( area, focused );
+
+	if ( ! text ) {
+		return null;
+	}
+
+	return { focused, text };
+}
+
+/**
+ * The caret of this tab's person in the element of a post field: where it
+ * is, and a way to put it somewhere else after the editor wrote a new
+ * value into the element.
+ */
+export const fieldCaret: NonNullable<
+	IntentLogProviderOptions[ 'fieldCaret' ]
+> = {
+	read: ( field ) => {
+		const found = focusedTextOf( field );
+
+		if ( ! found ) {
+			return null;
+		}
+
+		return readTextSelection( found.text );
+	},
+
+	write: ( field, selection, text, done ) => {
+		const found = focusedTextOf( field );
+
+		if ( ! found ) {
+			return;
+		}
+
+		// The editor draws the new value after this task. A browser puts
+		// the caret at the end of a text field whose value was replaced,
+		// and rich text puts it back at the number it had.
+		setTimeout( () => {
+			if ( getFocusedElement() !== found.focused ) {
+				return;
+			}
+
+			// A plain text field can keep a copy of its own while the
+			// person is in it, and then it does not show the new value.
+			if (
+				isTextControl( found.text ) &&
+				readText( found.text ) !== text
+			) {
+				done( false );
+
+				return;
+			}
+
+			writeTextSelection( found.text, selection );
+			done( true );
+		}, 0 );
+	},
 };
 
 /**
