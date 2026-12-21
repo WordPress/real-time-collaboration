@@ -144,8 +144,12 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 		$doc   = self::snapshot_doc( self::engine(), 'postType/post:' . $post_id );
 		$props = $doc['props'];
 
-		$this->assertSame( 'Seeded title', $props['title'] );
-		$this->assertSame( 'Seeded excerpt', $props['excerpt'] );
+		// The title and the excerpt are text fields of the document, not
+		// properties (see wpIntentLogEntityText.php).
+		$this->assertArrayNotHasKey( 'title', $props );
+		$this->assertArrayNotHasKey( 'excerpt', $props );
+		$this->assertSame( 'Seeded title', $doc['entity']['fields']['title']['text'] );
+		$this->assertSame( 'Seeded excerpt', $doc['entity']['fields']['excerpt']['text'] );
 		$this->assertSame( 'publish', $props['status'] );
 		$this->assertSame( $post->post_name, $props['slug'] );
 		$this->assertSame( $post->comment_status, $props['comment_status'] );
@@ -265,7 +269,7 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 		$props = $doc['props'];
 
 		// The stored placeholder title never reaches collaborators.
-		$this->assertSame( '', $props['title'] );
+		$this->assertSame( '', $doc['entity']['fields']['title']['text'] );
 		// An auto-draft status is invalid in the editor and never syncs.
 		$this->assertArrayNotHasKey( 'status', $props );
 		// An empty slug means the auto-generated default.
@@ -292,8 +296,9 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 		$this->assertArrayNotHasKey( 'format', $props );
 		$this->assertArrayNotHasKey( 'sticky', $props );
 		$this->assertArrayNotHasKey( 'excerpt', $props );
+		$this->assertArrayNotHasKey( 'excerpt', $doc['entity']['fields'] );
 		// Pages support title, and template is universal.
-		$this->assertSame( 'A page', $props['title'] );
+		$this->assertSame( 'A page', $doc['entity']['fields']['title']['text'] );
 		$this->assertSame( '', $props['template'] );
 	}
 

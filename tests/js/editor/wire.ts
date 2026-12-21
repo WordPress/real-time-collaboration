@@ -47,13 +47,15 @@ export interface WireServer {
  *
  * @param blocks The blocks of the room's first document.
  * @param props  The properties of the room's first document.
+ * @param entity The post's text fields in the room's first document.
  * @return The server.
  */
 export function createWireServer(
 	blocks: BlockSpec[],
-	props: Record< string, unknown > = {}
+	props: Record< string, unknown > = {},
+	entity: Parameters< typeof createDocument >[ 2 ] = {}
 ): WireServer {
-	const initialDoc = createDocument( blocks, props );
+	const initialDoc = createDocument( blocks, props, entity );
 	const server = createServer( initialDoc );
 	const rows: EngineUpdate[] = [
 		{
