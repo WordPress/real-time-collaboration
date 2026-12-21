@@ -30,6 +30,7 @@ import {
 	createIntentLogProvider,
 	type IntentLogProviderOptions,
 } from '../../../plugins/real-time-collaboration/src/editor/provider';
+import type { TextSelection } from '../../../plugins/real-time-collaboration/src/editor/text-offset';
 import { resetProviderCreatorsForTesting } from '../../../plugins/real-time-collaboration/src/registry/transports';
 import type {
 	EngineSessionCodec,
@@ -44,9 +45,12 @@ import {
 
 /*
  * The post's text fields through the provider: the title, the excerpt and
- * a text meta key a plugin named merge letter by letter between two tabs.
+ * a text meta key a plugin named merge letter by letter between two tabs,
+ * and the person's caret in such a field stays at its letter.
  *
- * The tabs talk to the engine's reference server (wire.ts).
+ * The tabs talk to the engine's reference server (wire.ts). The page is a
+ * stand-in: each tab says where its person's caret is, and takes the
+ * caret the provider writes back.
  */
 
 jest.mock( '@wordpress/blocks', () => ( {
@@ -99,11 +103,25 @@ const editorBlocks = (): EditorBlock[] => [
 	},
 ];
 
+/** The element of one text field on a tab's page, as a stand-in. */
+interface FieldElement {
+	/** The selection, when the person is in the element. */
+	selection: TextSelection | null;
+	/**
+	 * Whether the element shows the values the editor writes. The
+	 * excerpt's box does not while the person is in it.
+	 */
+	shows: boolean;
+}
+
 interface Tab {
 	provider: ReturnType< typeof createIntentLogProvider >;
 	pushes: EntitySyncRecord[];
 	/** The newest value the editor was given for a field. */
 	pushed: ( field: string ) => unknown;
+	elements: Record< string, FieldElement >;
+	/** Each caret the provider wrote back, oldest first. */
+	written: Array< { field: string; selection: TextSelection } >;
 	edit: ( operations: EditOperation[] ) => void;
 	setField: ( field: string, previousValue: unknown, value: unknown ) => void;
 	sync: () => void;
@@ -117,6 +135,8 @@ interface Tab {
  */
 async function openTab( record: EntitySyncRecord = {} ): Promise< Tab > {
 	const pushes: EntitySyncRecord[] = [];
+	const elements: Record< string, FieldElement > = {};
+	const written: Tab[ 'written' ] = [];
 	const handlers: EntitySyncRecordHandlers = {
 		editRecord: ( edits ) => {
 			pushes.push( edits );
@@ -128,6 +148,23 @@ async function openTab( record: EntitySyncRecord = {} ): Promise< Tab > {
 	const options: IntentLogProviderOptions = {
 		fetchTaxonomies: async () => [],
 		flushBeforeSave: async () => {},
+		fieldCaret: {
+			read: ( field ) => elements[ field ]?.selection ?? null,
+			write: ( field, selection, _text, done ) => {
+				const element = elements[ field ];
+
+				if ( ! element ) {
+					return;
+				}
+
+				if ( element.shows ) {
+					element.selection = selection;
+					written.push( { field, selection } );
+				}
+
+				done( element.shows );
+			},
+		},
 	};
 	const provider = createIntentLogProvider( context, options );
 	const before = links.length;
@@ -165,6 +202,8 @@ async function openTab( record: EntitySyncRecord = {} ): Promise< Tab > {
 		pushes,
 		pushed: ( field ) =>
 			pushes.filter( ( edits ) => field in edits ).at( -1 )?.[ field ],
+		elements,
+		written,
 		edit,
 		setField: ( field, previousValue, value ) =>
 			edit( [ { type: 'set-field', field, previousValue, value } ] ),
@@ -563,5 +602,125 @@ describe( 'provider: the excerpt and meta', () => {
 				.getOpenConflicts( 'postType/post', '1' )
 				.map( ( conflict ) => conflict.target )
 		).toEqual( [ { type: 'property', name: 'meta.note' } ] );
+	} );
+} );
+
+describe( 'provider: the caret in a text field', () => {
+	it( 'keeps the caret at its letter when someone types in front of it', async () => {
+		const alice = await openTab();
+		const bob = await openTab();
+
+		// Bob's caret is behind "Hello".
+		bob.elements.title = { selection: { start: 5 }, shows: true };
+		alice.setField( 'title', 'Hello world', 'Oh, Hello world' );
+		alice.sync();
+		bob.sync();
+
+		expect( bob.written ).toEqual( [
+			{ field: 'title', selection: { start: 9 } },
+		] );
+	} );
+
+	it( 'keeps selected text selected', async () => {
+		const alice = await openTab();
+		const bob = await openTab();
+
+		// Bob has "world" selected.
+		bob.elements.title = {
+			selection: { start: 6, end: 11, direction: 'b' },
+			shows: true,
+		};
+		alice.setField( 'title', 'Hello world', 'Oh, Hello world' );
+		alice.setField( 'title', 'Oh, Hello world', 'Oh, Hello world!' );
+		alice.sync();
+		bob.sync();
+
+		// The "!" went in at the end of the range, and is not selected.
+		expect( bob.written.at( -1 )?.selection ).toEqual( {
+			start: 10,
+			end: 15,
+			direction: 'b',
+		} );
+	} );
+
+	it( 'leaves the caret alone when the person is not in the field', async () => {
+		const alice = await openTab();
+		const bob = await openTab();
+
+		alice.setField( 'title', 'Hello world', 'Oh, Hello world' );
+		alice.sync();
+		bob.sync();
+
+		expect( bob.written ).toEqual( [] );
+	} );
+
+	it( 'uses the caret to tell which of two equal letters was typed', async () => {
+		wire = createWireServer(
+			roomBlocks,
+			{},
+			{
+				fields: { title: { text: 'aaa' } },
+				kinds: { title: 'rich' },
+			}
+		);
+
+		const alice = await openTab( { title: { raw: 'aaa' } } );
+		const bob = await openTab( { title: { raw: 'aaa' } } );
+
+		// Bob's caret is in front of the last "a". Alice types an "a"
+		// behind the first one, and her caret is behind it.
+		bob.elements.title = { selection: { start: 2 }, shows: true };
+		alice.elements.title = { selection: { start: 2 }, shows: true };
+		alice.setField( 'title', 'aaa', 'aaaa' );
+		alice.sync();
+		bob.sync();
+
+		// The new letter is at 1, in front of Bob's caret.
+		expect( bob.written.at( -1 )?.selection ).toEqual( { start: 3 } );
+	} );
+} );
+
+describe( 'provider: a text field whose element keeps its own copy', () => {
+	it( 'places a change made in the element on the newer text', async () => {
+		const alice = await openTab();
+		const bob = await openTab();
+
+		// Bob is in the excerpt's box, which writes the post when he
+		// leaves it. Alice's change arrives meanwhile, and the box does
+		// not show it.
+		bob.elements.excerpt = { selection: { start: 0 }, shows: false };
+		alice.setField( 'excerpt', 'An excerpt', 'An excerpt.' );
+		alice.sync();
+		bob.sync();
+
+		// Bob leaves the box. It held his change to the old text.
+		bob.elements.excerpt.selection = null;
+		bob.setField( 'excerpt', 'An excerpt.', 'An old excerpt' );
+		bob.sync();
+		alice.sync();
+
+		expect( wire.doc().entity?.fields.excerpt.text ).toBe(
+			'An old excerpt.'
+		);
+		// His editor holds the box's value, so it is brought up to date.
+		expect( bob.pushed( 'excerpt' ) ).toBe( 'An old excerpt.' );
+		expect( alice.pushed( 'excerpt' ) ).toBe( 'An old excerpt.' );
+	} );
+
+	it( 'does not take the newer text away when the box is left unchanged', async () => {
+		const alice = await openTab();
+		const bob = await openTab();
+
+		bob.elements.excerpt = { selection: { start: 0 }, shows: false };
+		alice.setField( 'excerpt', 'An excerpt', 'An excerpt.' );
+		alice.sync();
+		bob.sync();
+
+		bob.elements.excerpt.selection = null;
+		bob.setField( 'excerpt', 'An excerpt.', 'An excerpt' );
+		bob.sync();
+
+		expect( wire.doc().entity?.fields.excerpt.text ).toBe( 'An excerpt.' );
+		expect( bob.pushed( 'excerpt' ) ).toBe( 'An excerpt.' );
 	} );
 } );
