@@ -32,11 +32,14 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 	 * tests/js/engines/intent-log/simulator.js. It must stay the same as
 	 * that one: the planner vectors are generated against this document.
 	 *
-	 * @param int $post_id     Post ID.
-	 * @param int $revision_id Revision ID.
+	 * @param int   $post_id     Post ID.
+	 * @param int   $revision_id Revision ID.
+	 * @param array $entity      The post's own text fields, as
+	 *                           create_document() takes them. The
+	 *                           simulations use none.
 	 * @return array Document.
 	 */
-	private static function make_genesis_doc( int $post_id, int $revision_id ): array {
+	private static function make_genesis_doc( int $post_id, int $revision_id, array $entity = array() ): array {
 		$id = static function ( array $path ) use ( $post_id, $revision_id ): string {
 			return WP_Intent_Log_Planner::genesis_sync_id( $post_id, $revision_id, $path );
 		};
@@ -77,7 +80,23 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 					'blockType' => 'core/paragraph',
 					'text'      => 'Which swept up the streets.',
 				),
-			)
+			),
+			array(),
+			$entity
+		);
+	}
+
+	/**
+	 * The genesis document of one frozen case.
+	 *
+	 * @param array $frozen The case.
+	 * @return array Document.
+	 */
+	private static function genesis_of( array $frozen ): array {
+		return self::make_genesis_doc(
+			$frozen['genesis']['postId'],
+			$frozen['genesis']['revisionId'],
+			$frozen['genesis']['entity'] ?? array()
 		);
 	}
 
@@ -103,12 +122,7 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 		$this->assertNotEmpty( $vectors['cases'] );
 
 		foreach ( $vectors['cases'] as $case ) {
-			$server = WP_Intent_Log_Planner::create_server(
-				self::make_genesis_doc(
-					$case['genesis']['postId'],
-					$case['genesis']['revisionId']
-				)
-			);
+			$server = WP_Intent_Log_Planner::create_server( self::genesis_of( $case ) );
 
 			foreach ( $case['batches'] as $batch ) {
 				WP_Intent_Log_Planner::server_ingest_batch( $server, $batch );
@@ -153,9 +167,7 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 		$vectors = self::load_vectors( 'planner.json' );
 		$case    = $vectors['cases'][0];
 
-		$server = WP_Intent_Log_Planner::create_server(
-			self::make_genesis_doc( $case['genesis']['postId'], $case['genesis']['revisionId'] )
-		);
+		$server = WP_Intent_Log_Planner::create_server( self::genesis_of( $case ) );
 		foreach ( $case['batches'] as $batch ) {
 			WP_Intent_Log_Planner::server_ingest_batch( $server, $batch );
 		}
@@ -175,10 +187,7 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 		$vectors = self::load_vectors( 'planner.json' );
 
 		foreach ( $vectors['cases'] as $case ) {
-			$genesis = self::make_genesis_doc(
-				$case['genesis']['postId'],
-				$case['genesis']['revisionId']
-			);
+			$genesis = self::genesis_of( $case );
 			$this->assertEquals(
 				$case['expected']['finalDoc'],
 				WP_Intent_Log_Document::canonicalize(
