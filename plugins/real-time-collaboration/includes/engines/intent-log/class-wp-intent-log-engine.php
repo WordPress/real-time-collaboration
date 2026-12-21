@@ -90,6 +90,9 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * renamed row types, fields and verdicts (`held`, `discarded`,
 		 * `decided`, `authorTabId`, `seenVersion`, `set_text`), made a
 		 * format change a step of `edit_text`, and removed `format_text`.
+		 * Version 6 moved the title, the excerpt and the text meta keys a
+		 * plugin names out of the properties and into text fields of the
+		 * document itself (`entity`), which `edit_text` changes.
 		 *
 		 * A room remembers the number it was written with (see
 		 * PROTOCOL_META_KEY). A room written with a lower number is started
@@ -98,7 +101,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @since 7.2.0
 		 * @var int
 		 */
-		const PROTOCOL_VERSION = 5;
+		const PROTOCOL_VERSION = 6;
 
 		/**
 		 * Room-meta key that holds the protocol version a room was written
@@ -2501,6 +2504,44 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		}
 
 		/**
+		 * The post's text fields for the room's first document: the
+		 * properties that merge letter by letter (the title, the excerpt,
+		 * a text meta key a plugin named), each as a text field.
+		 *
+		 * They are kept apart from the other properties, which are
+		 * replaced as a whole.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param WP_Post $post  The room's post.
+		 * @param array   $props The post's properties.
+		 * @return array `fields` ( name => field ) and `kinds` ( name =>
+		 *               `rich` or `plain` ).
+		 */
+		private static function genesis_entity_text( WP_Post $post, array $props ): array {
+			$kinds  = WP_RTC_Post_Genesis_Props::text_fields( $post, $props );
+			$fields = array();
+
+			foreach ( $kinds as $name => $kind ) {
+				if ( WP_RTC_Post_Genesis_Props::TEXT_KIND_RICH === $kind ) {
+					$fields[ $name ] = WP_Intent_Log_Rich_Text::html_to_field( $props[ $name ] );
+				} else {
+					// A text field in the browser holds a line break as
+					// one letter.
+					$fields[ $name ] = array(
+						'text'    => str_replace( "\r\n", "\n", $props[ $name ] ),
+						'formats' => array(),
+					);
+				}
+			}
+
+			return array(
+				'fields' => $fields,
+				'kinds'  => $kinds,
+			);
+		}
+
+		/**
 		 * Builds and stores the room's genesis snapshot.
 		 *
 		 * For a single post-type entity room, genesis derives from the post's
@@ -2530,9 +2571,12 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					// Entity properties are per-name registers on the
 					// document; genesis seeds them from the post so a
 					// joining client sees the current values.
+					$props   = self::genesis_props( $post );
+					$entity  = self::genesis_entity_text( $post, $props );
 					$genesis = WP_Intent_Log_Document::create_document(
 						$specs,
-						self::genesis_props( $post )
+						array_diff_key( $props, $entity['fields'] ),
+						$entity
 					);
 				}
 			}

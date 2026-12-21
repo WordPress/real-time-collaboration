@@ -6,7 +6,7 @@ import Delta from 'quill-delta';
 /**
  * Internal dependencies
  */
-import { getBlock, locateBlock } from './intent-log/document.js';
+import { getBlock, getTextHolder, locateBlock } from './intent-log/document.js';
 import { mintSyncId } from './intent-log/sync-id.js';
 import {
 	isValid as isValidOps,
@@ -93,7 +93,8 @@ export function deriveTextRunInverse(
 		return null;
 	}
 
-	const before = getBlock( docBefore, syncId )?.fields?.[ field ];
+	// A block's text, or one of the post's own text fields.
+	const before = getTextHolder( docBefore, syncId )?.fields?.[ field ];
 
 	if ( ! before ) {
 		return null;
@@ -201,7 +202,7 @@ export function deriveInverse(
 			// The text the edit removed, and the formats it changed, are
 			// read from the document before it. The edit itself does not
 			// carry them.
-			const before = blockBefore( payload.syncId )?.fields?.[
+			const before = getTextHolder( docBefore, payload.syncId )?.fields?.[
 				payload.field
 			];
 			const ops = reverseOps( payload.ops, {
