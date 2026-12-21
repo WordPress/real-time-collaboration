@@ -113,6 +113,18 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		const DEFAULT_FIELD = 'content';
 
 		/**
+		 * The reserved id of the entity's own text fields (the title, the
+		 * excerpt, a text meta key). They are kept outside the block list,
+		 * in `$doc['entity']`, and a text edit finds them by this id. No
+		 * block can have it: a block id is base64url or a UUID, and neither
+		 * holds an `@`.
+		 *
+		 * @since n.e.x.t
+		 * @var string
+		 */
+		const ENTITY_ID = '@entity';
+
+		/**
 		 * Normalizes a field spec.
 		 *
 		 * @since 7.2.0
@@ -204,15 +216,30 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		 *
 		 * @since 7.2.0
 		 *
+		 * @since n.e.x.t Added the `$entity` parameter.
+		 *
 		 * @param array $blocks Root block specs.
 		 * @param array $props  Entity properties ( name => value ).
+		 * @param array $entity The entity's text fields: `fields` ( name =>
+		 *                      field spec ) and `kinds` ( name => how the
+		 *                      field is written ).
 		 * @return array Document.
 		 */
-		public static function create_document( array $blocks = array(), array $props = array() ): array {
+		public static function create_document( array $blocks = array(), array $props = array(), array $entity = array() ): array {
 			$doc = array( 'root' => array_map( array( __CLASS__, 'make_block' ), $blocks ) );
 			if ( count( $props ) > 0 ) {
 				$doc['props']        = $props;
 				$doc['propVersions'] = array();
+			}
+			if ( ! empty( $entity['fields'] ) ) {
+				$fields = array();
+				foreach ( $entity['fields'] as $name => $field ) {
+					$fields[ $name ] = self::make_field( is_array( $field ) ? $field : array() );
+				}
+				$doc['entity'] = array(
+					'fields' => $fields,
+					'kinds'  => $entity['kinds'] ?? array(),
+				);
 			}
 			return $doc;
 		}
@@ -367,27 +394,35 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 				ksort( $prop_versions, SORT_STRING );
 				$canonical['propVersions'] = $prop_versions;
 			}
+			// Like the property maps: only a document that has text fields
+			// of its own says so.
+			if ( isset( $doc['entity'] ) ) {
+				$kinds = $doc['entity']['kinds'];
+				ksort( $kinds, SORT_STRING );
+				$canonical['entity'] = array(
+					'fields' => self::canonical_fields( $doc['entity']['fields'] ),
+					'kinds'  => $kinds,
+				);
+			}
 			return $canonical;
 		}
 
 		/**
-		 * Canonical form of one block.
+		 * Canonical form of a set of text fields: names sorted, and the
+		 * format spans of each field sorted.
 		 *
-		 * @since 7.2.0
+		 * @since n.e.x.t
 		 *
-		 * @param array $block Block.
-		 * @return array Canonical block.
+		 * @param array $source Fields by name.
+		 * @return array Canonical fields.
 		 */
-		private static function canonical_block( array $block ): array {
-			$attrs = $block['attrs'];
-			ksort( $attrs, SORT_STRING );
-			$attr_versions = $block['attrVersions'];
-			ksort( $attr_versions, SORT_STRING );
+		private static function canonical_fields( array $source ): array {
 			$fields = array();
-			$names  = array_keys( $block['fields'] );
+			$names  = array_keys( $source );
 			sort( $names, SORT_STRING );
 			foreach ( $names as $name ) {
-				$formats = array_values( $block['fields'][ $name ]['formats'] );
+				$name    = (string) $name;
+				$formats = array_values( $source[ $name ]['formats'] );
 				usort(
 					$formats,
 					static function ( $a, $b ) {
@@ -405,10 +440,27 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 					}
 				);
 				$fields[ $name ] = array(
-					'text'    => $block['fields'][ $name ]['text'],
+					'text'    => $source[ $name ]['text'],
 					'formats' => $formats,
 				);
 			}
+			return $fields;
+		}
+
+		/**
+		 * Canonical form of one block.
+		 *
+		 * @since 7.2.0
+		 *
+		 * @param array $block Block.
+		 * @return array Canonical block.
+		 */
+		private static function canonical_block( array $block ): array {
+			$attrs = $block['attrs'];
+			ksort( $attrs, SORT_STRING );
+			$attr_versions = $block['attrVersions'];
+			ksort( $attr_versions, SORT_STRING );
+			$fields = self::canonical_fields( $block['fields'] );
 
 			return array(
 				'syncId'       => $block['syncId'],
@@ -685,11 +737,22 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 					return $applied( $next );
 
 				case 'edit_text':
-					$path = self::find_path( $next['root'], $payload['syncId'] );
-					if ( null === $path ) {
-						return $discarded( $next, 'missing-target' );
+					// A block, or the entity's own text fields (the title,
+					// …), which are found by a reserved id.
+					if ( self::ENTITY_ID === $payload['syncId'] ) {
+						// The entity has the text fields its first document
+						// names, and no edit adds one.
+						if ( ! isset( $next['entity']['fields'][ $payload['field'] ] ) ) {
+							return $discarded( $next, 'missing-target' );
+						}
+						$block =& $next['entity'];
+					} else {
+						$path = self::find_path( $next['root'], $payload['syncId'] );
+						if ( null === $path ) {
+							return $discarded( $next, 'missing-target' );
+						}
+						$block =& self::block_at( $next, $path );
 					}
-					$block =& self::block_at( $next, $path );
 					// Steps that do not fit the text change nothing, not
 					// even the list of fields.
 					$field   = $block['fields'][ $payload['field'] ] ?? self::make_field();

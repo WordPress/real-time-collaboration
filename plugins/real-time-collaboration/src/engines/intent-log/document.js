@@ -43,6 +43,16 @@
  */
 
 /**
+ * The entity's own text fields, as createDocument accepts them: the title,
+ * the excerpt and so on, which merge like a block's text and live outside
+ * the blocks.
+ *
+ * @typedef {Object} EntityTextSpec
+ * @property {Record<string, FieldSpec>} [fields] The fields (name → field).
+ * @property {Record<string, string>}    [kinds]  How each is written (name → kind).
+ */
+
+/**
  * Where a block was found in a document: the node, the sibling array that
  * holds it, its index there, and the parent's id (null at the root).
  *
@@ -58,6 +68,14 @@
  * the common case of a single rich-text attribute (`content`).
  */
 export const DEFAULT_FIELD = 'content';
+
+/**
+ * The reserved id of the entity's own text fields (the title, the excerpt,
+ * a text meta key). They are kept outside the block list, in `doc.entity`,
+ * and a text edit finds them by this id. No block can have it: a block id
+ * is base64url or a UUID, and neither holds an `@`.
+ */
+export const ENTITY_ID = '@entity';
 
 /**
  * Creates a field node from a loose spec.
@@ -125,16 +143,42 @@ export function ensureField( block, name ) {
  *
  * @param {BlockSpec[]}             [blocks] Root block specs.
  * @param {Record<string, unknown>} [props]  Entity properties (name → value).
+ * @param {EntityTextSpec}          [entity] The entity's text fields.
  * @return {EngineDocument} Document.
  */
-export function createDocument( blocks = [], props = {} ) {
+export function createDocument( blocks = [], props = {}, entity = {} ) {
 	/** @type {EngineDocument} */
 	const doc = { root: blocks.map( makeBlock ) };
 	if ( Object.keys( props ).length ) {
 		doc.props = { ...props };
 		doc.propVersions = {};
 	}
+	const fieldSpecs = Object.entries( entity.fields ?? {} );
+	if ( fieldSpecs.length ) {
+		/** @type {Record<string, EngineField>} */
+		const fields = {};
+		for ( const [ name, field ] of fieldSpecs ) {
+			fields[ name ] = makeField( field );
+		}
+		doc.entity = { fields, kinds: { ...( entity.kinds ?? {} ) } };
+	}
 	return doc;
+}
+
+/**
+ * What a text edit changes: the block with the id, or the entity's own
+ * text fields when the id is the reserved one.
+ *
+ * @param {EngineDocument} doc    Document.
+ * @param {string}         syncId Block id, or ENTITY_ID.
+ * @return {{ fields: Record<string, EngineField> }|null} The holder of the
+ *         fields, or null when the document has none for the id.
+ */
+export function getTextHolder( doc, syncId ) {
+	if ( syncId === ENTITY_ID ) {
+		return doc.entity ?? null;
+	}
+	return getBlock( doc, syncId );
 }
 
 /**
@@ -302,6 +346,20 @@ export function allSyncIds( doc ) {
 }
 
 /**
+ * @param {EngineField} field Field node.
+ * @return {EngineField} Copy with spans in canonical order.
+ */
+const canonicalField = ( field ) => ( {
+	text: field.text,
+	formats: [ ...field.formats ].sort(
+		( a, b ) =>
+			a.start - b.start ||
+			a.end - b.end ||
+			( a.format < b.format ? -1 : 1 )
+	),
+} );
+
+/**
  * A block with its attrs, versions, fields, and format spans in canonical
  * order (see canonicalJson).
  *
@@ -325,19 +383,6 @@ function canonicalBlock( block ) {
 				.sort( ( [ a ], [ b ] ) => ( a < b ? -1 : 1 ) )
 				.map( ( [ key, value ] ) => [ key, mapValue( value ) ] )
 		);
-	/**
-	 * @param {EngineField} field Field node.
-	 * @return {EngineField} Copy with spans in canonical order.
-	 */
-	const canonicalField = ( field ) => ( {
-		text: field.text,
-		formats: [ ...field.formats ].sort(
-			( a, b ) =>
-				a.start - b.start ||
-				a.end - b.end ||
-				( a.format < b.format ? -1 : 1 )
-		),
-	} );
 	return {
 		syncId: block.syncId,
 		blockType: block.blockType,
@@ -355,7 +400,9 @@ function canonicalBlock( block ) {
  *
  * Entity property maps are emitted ONLY when non-empty, so documents
  * predating the entity family canonicalize byte-identically to their
- * original form (the frozen cross-language vectors depend on this).
+ * original form (the frozen cross-language vectors depend on this). The
+ * entity's text fields are emitted only when the document has them, for
+ * the same reason.
  *
  * @param {EngineDocument} doc Document.
  * @return {string} Canonical JSON.
@@ -377,6 +424,18 @@ export function canonicalJson( doc ) {
 	}
 	if ( doc.propVersions && Object.keys( doc.propVersions ).length ) {
 		canonical.propVersions = sortEntries( doc.propVersions );
+	}
+	// Like the property maps: only a document that has text fields of its
+	// own says so.
+	if ( doc.entity ) {
+		/** @type {Record<string, EngineField>} */
+		const fields = {};
+		for ( const [ name, field ] of Object.entries(
+			sortEntries( doc.entity.fields )
+		) ) {
+			fields[ name ] = canonicalField( field );
+		}
+		canonical.entity = { fields, kinds: sortEntries( doc.entity.kinds ) };
 	}
 	return JSON.stringify( canonical );
 }
