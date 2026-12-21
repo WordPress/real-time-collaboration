@@ -34,7 +34,15 @@ async function holdRequests( page: Page ): Promise< () => Promise< void > > {
 	const pattern = /wp-rtc|autosaves/;
 	const handler = async ( route: { continue: () => Promise< void > } ) => {
 		await held;
-		await route.continue();
+
+		try {
+			await route.continue();
+		} catch {
+			// Taking the handler away lets a request it still holds go.
+			// This call can come after that, and Playwright then refuses
+			// it ("Route is already handled!"). The request is on its way
+			// either way.
+		}
 	};
 
 	await page.route( pattern, handler );
