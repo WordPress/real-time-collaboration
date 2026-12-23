@@ -240,6 +240,9 @@ go stale when git deletes or recreates the file (checking out an older
 commit, rebasing) — if the report says the mu-plugin recorded nothing,
 restart the env.
 
+**Warning:** Set `WP_RTC_DIAGNOSTICS` only on a private test site, for example
+one behind basic auth. These tools are not meant for public sites.
+
 Local wp-env results describe that environment only. Point `WP_BASE_URL`
 (with `WP_USERNAME`/`WP_PASSWORD`) at a staging copy of the real hosting,
 install the mu-plugin, and set the `WP_RTC_DIAGNOSTICS` constant to
