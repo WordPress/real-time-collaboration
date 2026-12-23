@@ -15,6 +15,9 @@
       "@wordpress/plugins": [
         "./gutenberg/packages/plugins/build-types"
       ],
+      "@wordpress/rich-text": [
+        "./gutenberg/packages/rich-text/build-types"
+      ],
       "@wordpress/block-serialization-default-parser": [
         "./gutenberg/packages/block-serialization-default-parser"
       ],
@@ -37,7 +40,7 @@
     "node_modules",
     "build",
     // The Jest specs drive the intent-log core with loose fixtures on
-    // purpose. The core itself (src/engines/intent-log/*.js) and the
+    // purpose. The core itself (plugins/real-time-collaboration/src/engines/intent-log/*.js) and the
     // Node-only harness modules beside the specs (simulator,
     // genesis-sync-id) ARE checked, via checkJs and their JSDoc.
     "tests/js/**/*.test.js",
@@ -45,6 +48,7 @@
     // The conflict review UI's component tests render the (untyped, moved
     // as is) prototype components with Testing Library, which Jest resolves
     // from the subtree; they are not part of the typed program either.
-    "tests/js/review/**/*"
+    "tests/js/review/**/*",
+    "tests/js/**/*.test.jsx"
   ]
 }

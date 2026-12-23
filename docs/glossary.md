@@ -28,7 +28,8 @@ use these terms freely; none of them is standard outside this project
 - **Materialize** — turn the shared document back into ordinary
   `post_content` so WordPress can save it.
 - **Advisory channel** — the link between the tabs editing one post:
-  browser to browser over WebRTC (`webrtc-advisory`). It carries presence and "I landed rows, go and poll" notices, never
+  browser to browser over WebRTC (`webrtc-advisory`). It carries
+  presence, carets and "I landed rows, go and poll" notices, never
   content; nothing on it is trusted for anything but display and a
   decision to poll sooner.
 - **Generation** — the token a room carries that changes whenever the
@@ -60,7 +61,10 @@ use these terms freely; none of them is standard outside this project
   author is not allowed to publish, such as scripts (what `wp_kses_post`
   would strip). Intent-log holds it for review.
 - **Register** — one named field of the post that syncs separately from
-  the body: title, status, a taxonomy, one meta key.
+  the body: status, a taxonomy, one meta key. It is replaced as a whole.
+  The title, the excerpt and the meta keys a plugin names are not
+  registers. They are text that merges letter by letter
+  ([protocol.md](protocol.md#the-posts-text-fields)).
 - **LWW (last writer wins)** — the later change silently replaces the
   earlier one, with nobody told. (Standard CRDT term.)
 - **Sequester** — set aside an edit whose markup the author may not
@@ -90,8 +94,11 @@ use these terms freely; none of them is standard outside this project
   deleted. A client whose cursor is below the floor must start again
   from the latest full copy of the document.
 - **Slow awareness** — the optional mode where editors exchange only the
-  block they are in, once per interval, instead of live cursors. See
-  [transports.md](transports.md).
+  block they are in, once per interval, instead of live carets. See
+  [transports.md](transports.md#carets-and-presence).
+- **Caret**: where a person is in the text, or the text they have
+  selected, shown to the other people in the post. It is passed on and
+  never stored. See [transports.md](transports.md#carets-and-presence).
 - **syncId** — the stable identity stamped on each block
   (`metadata.syncId`) so engines can track a block across edits and
   saves.

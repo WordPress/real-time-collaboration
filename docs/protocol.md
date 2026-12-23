@@ -73,6 +73,98 @@ taken in time, which the client retries.
 
 Over the socket the same envelope travels as `{ "type": "sync", "rooms": [ … ] }`
 frames both ways, plus `type: "error"` frames when the daemon refuses something.
+The daemon's answer to a tab's own `sync` frame also carries `features`,
+the list of other message types the daemon understands. Today that is
+`[ "caret" ]`. A tab sends such a message only after it has seen its
+name in the list, so a tab with newer code sends nothing an older
+daemon would refuse.
+
+## The caret message
+
+A caret says where a person is in the text: their caret or their
+selection. It is passed on and **never stored**. No REST request, no
+`awareness` field and no row carries one. How the two transports carry
+it and how the editor draws it is in
+[transports.md](transports.md#carets-and-presence).
+
+Over the socket, a tab sends:
+
+```json
+{ "type": "caret", "room": "postType/post:123", "client_id": 12345,
+  "state": { "seq": 340, "author": "u1c12345",
+             "start": { "syncId": "b7", "field": "content", "offset": 5 } } }
+```
+
+The daemon sends the same message to the room's other sockets. It
+checks that the socket already syncs the room and that `client_id` is
+the one the socket joined the room with, so no tab can move another
+person's caret. A `state` of `null` takes the tab's caret away. A
+message is at most <!-- const:MAX_CARET_SIZE -->2048<!-- /const --> bytes,
+and a socket may send
+<!-- const:CARET_RATE_LIMIT -->50<!-- /const --> of them in
+<!-- const:MESSAGE_RATE_WINDOW_S -->5<!-- /const --> seconds. A caret
+the daemon will not pass on is dropped with no answer: an `error` frame
+would make the tab leave the socket.
+
+Over polling, the same `state` travels on the advisory channel as the
+`editorState` field of the tab's presence. It is never part of the
+`awareness` a tab sends to the server.
+
+The `state`:
+
+| Field | Meaning |
+| --- | --- |
+| `seq` | The room position the offsets were measured at. The receiver moves them through the edits it holds after it. |
+| `author` | The sender's tab id (`authorTabId`). The caret follows that tab's own edits: it ends up behind text the tab typed at it, and in the new block after the tab pressed Enter. It stays in front of text another tab puts in at the same place. |
+| `start` | The caret, or the first end of a range. |
+| `end` | The last end of a range. Left out when there is no range. |
+| `direction` | Only with `end`: `"f"` when the caret is at the last end of the range, `"b"` when it is at the first. |
+
+Each end is a place in a text, or a whole block such as an image:
+
+| Field | Meaning |
+| --- | --- |
+| `syncId` | The block. `@entity` for one of [the post's text fields](#the-posts-text-fields). |
+| `field` | The block's text field, for example `content`, or the post's, for example `title`. Left out for a whole block. |
+| `offset` | How many UTF-16 units are in front of the place, in the text the server has confirmed. The sender's own unanswered edits are not counted. Left out for a whole block. |
+
+A range from one paragraph into the next:
+
+```json
+{ "seq": 340, "author": "u1c12345", "direction": "f",
+  "start": { "syncId": "b7", "field": "content", "offset": 5 },
+  "end": { "syncId": "b8", "field": "content", "offset": 2 } }
+```
+
+A caret in the title:
+
+```json
+{ "seq": 340, "author": "u1c12345",
+  "start": { "syncId": "@entity", "field": "title", "offset": 5 } }
+```
+
+A caret outside the blocks that is in none of the post's text fields
+names an area instead, such as a panel of the sidebar:
+
+```json
+{ "area": "my-panel", "start": 5, "end": 9, "direction": "f" }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `area` | The area's name. A tab that does not know it draws nothing. |
+| `start` | The caret, or the first end of a range: how many UTF-16 units are in front of it on the sender's screen. Left out when the person is in the area but not in a text. |
+| `end`, `direction` | As above. |
+
+It has no `seq` and no `author`, because no receiver moves it. An older
+tab cannot read it and shows no caret for that person.
+
+A range does not grow around text another tab puts in exactly at one of
+its ends. A tab with nothing selected sends `"state": null`. A tab
+ignores a caret it cannot read (`readCaretState` in
+`plugins/real-time-collaboration/src/engines/intent-log-carets.ts`). Each tab turns the message into the
+shape Gutenberg's overlay reads only when it draws it
+(`overlaySelection` in the same file).
 
 ## Row types
 
@@ -81,7 +173,7 @@ marked "client".
 
 | Engine | Type | Sent by | Holds |
 | --- | --- | --- | --- |
-| intent-log (protocol 5) | `intent` | client | One typed edit, stored after the server adjusted it around newer rows. The server adds `seq` to the stored row: the room's position after this edit, 1 for the room's first. |
+| intent-log (protocol 6) | `intent` | client | One typed edit, stored after the server adjusted it around newer rows. The server adds `seq` to the stored row: the room's position after this edit, 1 for the room's first. |
 | | `snapshot` | server | A full copy of the document: the first version and later checkpoints. |
 | | `held` | server | An edit held for review. |
 | | `discarded` | server | A marker that an edit was thrown away. |
@@ -89,6 +181,11 @@ marked "client".
 | | `cancel` | client, never stored | Cancels edits the server has not accepted yet; all or nothing. |
 
 Protocol 3 added `seq` and made `engine_protocol` required.
+
+Protocol 6 made the title, the excerpt and named meta keys text that
+merges ([the post's text fields](#the-posts-text-fields)). A room's
+first document stores them in another place than before, so a room
+written with a lower number is started again from the saved post.
 
 Protocol 5 gave row types, fields and results the names on this page
 (`held`, `discarded`, `decided`, `authorTabId`, `seenVersion`,
@@ -98,7 +195,7 @@ number is started again from the saved post, and a tab that speaks a
 lower number is refused with the 409 above.
 
 Protocol 4 changed how text edits are sent and combined. The list
-describes them as protocol 5 sends them:
+describes them as protocol 6 sends them:
 
 - **One text edit.** `edit_text { syncId, field, ops }` replaces
   `insert_text`, `delete_text` and `replace_text`. `ops` is a list of
@@ -173,6 +270,92 @@ edits: a room written under an older protocol is reset to the saved
 post the first time it is opened, and what was typed since the last
 save, and its open review items, are lost.
 
+## The post's text fields
+
+A post has fields outside its content: the title, the status, a meta
+key. Most of them are values that are replaced as a whole
+(`set_property`). When two people change one at the same moment, the
+second change goes to review.
+
+The title, the excerpt and the meta keys a plugin names are **text**.
+They merge letter by letter, the way a paragraph does:
+
+```text
+The title is "Hello world".
+Alice types "Oh, " at the start. Bob types "!" at the end.
+Both titles become "Oh, Hello world!".
+```
+
+The room's first document keeps them outside the blocks, beside the
+properties:
+
+```json
+{ "root": [ "…" ],
+  "props": { "status": "draft", "meta.note": "…" },
+  "entity": {
+    "fields": { "title": { "text": "Hello world", "formats": [] },
+                "excerpt": { "text": "", "formats": [] } },
+    "kinds": { "title": "rich", "excerpt": "plain" } } }
+```
+
+A change to one is an ordinary `edit_text` that names the reserved id
+`@entity` where a block's edit names its block. The server combines it
+and sets it aside by the same rules as a block's text:
+
+```json
+{ "type": "edit_text",
+  "payload": { "syncId": "@entity", "field": "title",
+               "ops": [ { "insert": "Oh, " } ] } }
+```
+
+An edit to a field the first document does not name is thrown away
+(`missing-target`). No edit adds a text field.
+
+**The server decides which fields are text**, once, when it builds the
+room's first document. Every tab in the room reads the answer from that
+document, so all of them agree for as long as the room lives. The
+`wp_rtc_text_fields` filter names them. The title and the excerpt are
+there by default. A plugin adds a meta key as `meta.<key>`:
+
+```php
+add_filter(
+	'wp_rtc_text_fields',
+	function ( $fields, $post ) {
+		$fields['meta.subtitle'] = 'plain';
+		return $fields;
+	},
+	10,
+	2
+);
+```
+
+The meta key must be registered with `show_in_rest` and hold a single
+string. A name that is not a property of the post, or whose value is not
+text, is left out.
+
+For an author without `unfiltered_html`, the server checks the full
+`plain` value after each merged edit. If `wp_kses_post()` would change
+the value, the server holds the edit and its transaction for approval.
+A held post text edit carries the author's text and formats in
+`context.proposedField`. Reviewers can still see the proposal after the
+server trims the original document from the log.
+
+A plugin can reset a text meta key by setting it to `null`. The editor
+clears the shared text and records `null` under the same name in `props`.
+When the text is empty, this tells every tab to delete the saved value.
+Setting the key to a string clears the reset marker with `''`.
+
+The kind says how the stored value is written:
+
+| Kind | The value | Used for |
+| --- | --- | --- |
+| `rich` | Markup, as a rich text field holds it. `&amp;` is one letter and a tag is a format. | The title. |
+| `plain` | Taken letter for letter, as an `input` or a `textarea` holds it. A line break is one letter. | The excerpt, a text meta key. |
+
+How the editor shows other people in these fields (a caret in the title,
+an avatar on a field of the sidebar) is in
+[transports.md](transports.md#carets-outside-the-blocks).
+
 ## A writer that is not an editor tab
 
 A server-side agent, a script or a plugin can change a post while
@@ -238,7 +421,10 @@ sending a presence state (`awareness`) to `POST /wp-rtc/v1/updates`, of
 the same shape a tab sends and with no updates if it has none. People
 see its name, and the block it is in (`wpRtcBlock`) when the "Awareness
 interval" setting is on. The answer lists everyone present. An
-application password is enough to sign all of these requests.
+application password is enough to sign all of these requests. Send no
+caret here. A presence state is stored as it comes, and a stored caret
+would show where the writer was and not where they are. The plugin's own
+tabs never send one on this route.
 
 ## Who may do what
 
@@ -266,7 +452,7 @@ No separate transport secret is needed. The daemon checks sessions and room
 permissions every ten seconds; a revoked session closes the socket.
 The browser opens the socket directly without a token request. The Origin
 must match an allowed scheme, host, and port; a missing Origin is refused.
-The socket carries edits and their awareness state.
+The socket carries edits, their awareness state, and carets.
 
 ## Adding an engine or a transport
 

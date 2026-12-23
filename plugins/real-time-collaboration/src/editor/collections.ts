@@ -132,6 +132,8 @@ export function createCollectionRooms(
 				userId,
 				clientId,
 				awareness,
+				// A list of posts has no text to put a caret in.
+				carets: false,
 			} );
 			const room: CollectionRoom = {
 				session,

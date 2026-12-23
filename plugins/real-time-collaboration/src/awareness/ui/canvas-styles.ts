@@ -256,7 +256,80 @@ ${ Array.from(
 	opacity: 1;
 	transition-timing-function: cubic-bezier(0.85, 0, 0.85, 1);
 }
+
+/*
+ * The people outside the blocks (src/editor/areas/). The caret, the
+ * selected text and the place of the avatar above it mirror Gutenberg's
+ * overlay. On an element that is no rich text, the avatars sit in front
+ * of the element's label. Without a label they sit on the element's top
+ * corner, half over its edge, or in that corner.
+ *
+ * The layer itself has no z-index, so each thing in it is in front of the
+ * page by its own number: avatars on a field in a popover have to be in
+ * front of the popover, and the others must stay behind it.
+ */
+.wp-rtc-area-layer {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 0;
+	height: 0;
+	overflow: visible;
+	pointer-events: none;
+	user-select: none;
+}
+.wp-rtc-area-layer > * {
+	position: absolute;
+	z-index: 20000;
+}
+.wp-rtc-area-text {
+	opacity: 0.15;
+	border-radius: 2px;
+}
+.wp-rtc-area-caret {
+	width: 2px;
+	border-radius: 1px;
+	outline: 1px solid ${ WHITE };
+	box-shadow: ${ ELEVATION_X_SMALL };
+	animation: wp-rtc-area-caret-blink 1s infinite;
+}
+@keyframes wp-rtc-area-caret-blink {
+	0%, 45% { opacity: 1; }
+	55%, 95% { opacity: 0; }
+	100% { opacity: 1; }
+}
+.wp-rtc-area-layer > .wp-rtc-area-badge {
+	z-index: 20001;
+	transform: translate(-11px, calc(-100% - 4px));
+	pointer-events: auto;
+	width: max-content;
+}
+.wp-rtc-area-avatars {
+	pointer-events: auto;
+	width: max-content;
+}
+.wp-rtc-area-avatars.is-label {
+	transform: translate(calc(-100% - 6px), -50%);
+}
+.wp-rtc-area-avatars.is-label.is-rtl {
+	transform: translate(6px, -50%);
+}
+.wp-rtc-area-avatars.is-corner {
+	transform: translate(calc(-100% + 8px), -50%);
+}
+.wp-rtc-area-avatars.is-corner.is-rtl {
+	transform: translate(-8px, -50%);
+}
+.wp-rtc-area-avatars.is-inside {
+	transform: translate(-100%, 0);
+}
+.wp-rtc-area-avatars.is-inside.is-rtl {
+	transform: none;
+}
 @media (prefers-reduced-motion: reduce) {
+	.wp-rtc-area-caret {
+		animation: none;
+	}
 	.wp-rtc-avatar-group > .wp-rtc-avatar + .wp-rtc-avatar,
 	.wp-rtc-avatar,
 	.wp-rtc-avatar__name {

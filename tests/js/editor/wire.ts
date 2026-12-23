@@ -10,6 +10,8 @@ import {
 	serverDocAt,
 	serverIngestBatch,
 } from '../../../plugins/real-time-collaboration/src/engines/intent-log/rebase.js';
+import { applyIntent } from '../../../plugins/real-time-collaboration/src/engines/intent-log/reducer.js';
+import { entityTextFieldOf } from '../../../plugins/real-time-collaboration/src/engines/intent-log-entity-text';
 import type { BlockSpec } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 import { createDocument } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 import type {
@@ -47,13 +49,15 @@ export interface WireServer {
  *
  * @param blocks The blocks of the room's first document.
  * @param props  The properties of the room's first document.
+ * @param entity The post's text fields in the room's first document.
  * @return The server.
  */
 export function createWireServer(
 	blocks: BlockSpec[],
-	props: Record< string, unknown > = {}
+	props: Record< string, unknown > = {},
+	entity: Parameters< typeof createDocument >[ 2 ] = {}
 ): WireServer {
-	const initialDoc = createDocument( blocks, props );
+	const initialDoc = createDocument( blocks, props, entity );
 	const server = createServer( initialDoc );
 	const rows: EngineUpdate[] = [
 		{
@@ -139,8 +143,23 @@ export function createWireServer(
 			for ( const proposal of server.proposals.slice(
 				proposalsBefore
 			) ) {
+				// Like PHP, keep the author's field with a held text edit.
+				const name = entityTextFieldOf( proposal.intent );
+				let context;
+				if ( name ) {
+					let doc = serverDocAt( server, proposal.intent.baseSeq );
+					for ( const edit of intents ) {
+						if ( entityTextFieldOf( edit ) === name ) {
+							doc = applyIntent( doc, edit ).doc;
+						}
+						if ( edit.intentId === proposal.intent.intentId ) {
+							break;
+						}
+					}
+					context = { proposedField: doc.entity?.fields[ name ] };
+				}
 				rows.push( {
-					data: JSON.stringify( proposal ),
+					data: JSON.stringify( { ...proposal, context } ),
 					type: INTENT_LOG_UPDATE_TYPES.HELD,
 				} );
 			}

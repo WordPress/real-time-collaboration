@@ -17,9 +17,8 @@ if ( ! class_exists( 'WP_RTC_Rooms_CLI_Command' ) && defined( 'WP_CLI' ) && WP_C
 	 * checkpoints, room meta, awareness).
 	 *
 	 * A development tool, deliberately kept OUT of the production path: the
-	 * plugin only loads this file on local/development sites (or under the
-	 * WP_RTC_DIAGNOSTICS constant) — see
-	 * WP_RTC_Plugin::load().
+	 * plugin only loads this file when the WP_RTC_DIAGNOSTICS constant is
+	 * true — see WP_RTC_Plugin::load().
 	 *
 	 * Reads go through the plugin's table storage, whose lookups never
 	 * create a room (there is no per-room parent row to create), so a

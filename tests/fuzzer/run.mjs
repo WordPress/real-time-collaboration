@@ -7,8 +7,8 @@
  * across every engine × transport combination:
  *
  *   1. Ensures wp-env is running (starts it if not) and derives the tests
- *      site URL from the generated compose file, so autoPort drift or a
- *      FOREIGN wp-env on :8889 cannot silently retarget the run.
+ *      site URL from its container, so autoPort drift or a FOREIGN
+ *      wp-env on :8889 cannot silently retarget the run.
  *   2. Per combo: selects the transport
  *      (`wp_rtc_transport`) on the tests site via wp-cli,
  *      empties every room (room lineage is stamped per engine;
@@ -33,30 +33,31 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+
+/**
+ * Internal dependencies
+ */
+import {
+	findSocketPort,
+	nameForCheckout,
+	runningSitePort,
+	TESTS_CONFIG,
+	wpEnvWorkDirectory,
+} from '../e2e/bin/tests-env.mjs';
 
 const __filename = fileURLToPath( import.meta.url );
 const FUZZER_ROOT = path.dirname( __filename );
 const REPO_ROOT = path.resolve( FUZZER_ROOT, '../..' );
 
 const TRANSPORT_OPTION = 'wp_rtc_transport';
-const WS_PORT = Number.parseInt( process.env.RTC_FUZZ_WS_PORT || '8787', 10 );
-const WS_DAEMON_CONTAINER = 'rtc-fuzz-ws-daemon';
-// The DEV env's afterStart hook auto-starts its own daemon under this name
-// (tests/e2e/bin/rtc-dev.mjs); it serves the DEV database but holds host
-// port 8787, so websocket combos must displace it. `npm run env start` (or
-// `npm run rtc:ws`) brings it back after a fuzz run.
-const DEV_WS_DAEMON_CONTAINER = 'wp-rtc-ws-daemon';
-// The fuzzer targets the TESTS environment (a single-site wp-env: services
-// are plain `cli`/`wordpress`, port from WP_ENV_PORT).
-const TESTS_CONFIG = '.wp-env.tests.json';
+const WS_URL_OPTION = 'wp_rtc_websocket_url';
+const WS_DAEMON_CONTAINER = nameForCheckout( 'rtc-fuzz-ws-daemon' );
 
 const DEFAULT_ENGINES = [ 'intent-log' ];
 
@@ -251,74 +252,6 @@ function runWpCli( wpArgs, options = {} ) {
 	);
 }
 
-/**
- * The wp-env work directory for this checkout, mirroring wp-env's own
- * naming (legacy md5 dir, then descriptive dir, then a compose-file scan).
- */
-function wpEnvWorkDirectory() {
-	// Mirror wp-env's own home derivation (get-cache-directory.js): with
-	// snap installed it uses PUBLIC ~/wp-env, not ~/.wp-env — GitHub's
-	// Ubuntu runners ship snapd, which is how CI ended up looking in the
-	// wrong place while every macOS checkout worked.
-	const home =
-		process.env.WP_ENV_HOME ||
-		path.join( os.homedir(), existsSync( '/snap' ) ? 'wp-env' : '.wp-env' );
-	const configFilePath = path.join( REPO_ROOT, TESTS_CONFIG );
-	const hash = createHash( 'md5' ).update( configFilePath ).digest( 'hex' );
-
-	const legacy = path.join( home, hash );
-	if ( existsSync( legacy ) ) {
-		return legacy;
-	}
-	// wp-env's descriptive naming: wp-env-<project-dir>[-<variant>]-<hash8>,
-	// where the variant comes from the config filename (.wp-env.tests.json
-	// -> "tests").
-	const descriptive = path.join(
-		home,
-		`wp-env-${ path.basename( REPO_ROOT ) }-tests-${ hash.slice( 0, 8 ) }`
-	);
-	if ( existsSync( descriptive ) ) {
-		return descriptive;
-	}
-	const needle = `${ REPO_ROOT }:`;
-	try {
-		for ( const entry of readdirSync( home ) ) {
-			const composeFile = path.join( home, entry, 'docker-compose.yml' );
-			try {
-				if ( readFileSync( composeFile, 'utf8' ).includes( needle ) ) {
-					return path.join( home, entry );
-				}
-			} catch {
-				// Not a work directory; keep scanning.
-			}
-		}
-	} catch {
-		// No wp-env home yet.
-	}
-	return null;
-}
-
-/**
- * The tests site port, read from the compose file's
- * `${WP_ENV_TESTS_PORT:-<port>}` mapping (autoPort bakes the chosen port
- * into the default).
- *
- * @param {string} composeFile Path to docker-compose.yml.
- */
-function testsSitePort( composeFile ) {
-	try {
-		const match = readFileSync( composeFile, 'utf8' ).match(
-			/\$\{WP_ENV_PORT:-(\d+)\}:80/
-		);
-		if ( match ) {
-			return Number.parseInt( match[ 1 ], 10 );
-		}
-	} catch {
-		// Fall through.
-	}
-	return 8889;
-}
-
 async function isEnvRunning( composeFile ) {
 	try {
 		const { stdout } = await runCommand( 'docker', [
@@ -432,27 +365,26 @@ function stopWsDaemon() {
 }
 
 /**
- * Frees host port 8787 for the fuzz daemon: removes a stale fuzz daemon and
- * the DEV env's auto-started daemon (which serves the dev database — wrong
- * DB for the tests site this run targets).
- */
-function clearDaemonPortHolders() {
-	stopWsDaemon();
-	spawnSync( 'docker', [ 'rm', '-f', DEV_WS_DAEMON_CONTAINER ], {
-		stdio: 'ignore',
-	} );
-}
-
-/**
  * Start the plugin's PHP websocket sync daemon against the TESTS site via
  * the generated compose file. `-p` publishes the port to the host and
  * `--host=0.0.0.0` makes the daemon reachable through it; without BOTH the
  * browser's ws://localhost connection is refused and clients retry silently.
  *
+ * The port is RTC_FUZZ_WS_PORT, or the first free one from 8787. The site's
+ * setting tells the browser which.
+ *
  * @param {string} composeFile Path to docker-compose.yml.
+ * @return {Promise<Object>} The daemon's process.
  */
 async function startWsDaemon( composeFile ) {
-	clearDaemonPortHolders();
+	stopWsDaemon();
+
+	const port =
+		Number.parseInt( process.env.RTC_FUZZ_WS_PORT || '', 10 ) ||
+		( await findSocketPort() );
+
+	await setOption( WS_URL_OPTION, `ws://localhost:${ port }` );
+
 	const daemon = spawn(
 		'docker',
 		[
@@ -464,13 +396,13 @@ async function startWsDaemon( composeFile ) {
 			'--name',
 			WS_DAEMON_CONTAINER,
 			'-p',
-			`${ WS_PORT }:${ WS_PORT }`,
+			`${ port }:${ port }`,
 			'cli',
 			'wp',
 			'collaboration',
 			'sync-server',
 			'--host=0.0.0.0',
-			`--port=${ WS_PORT }`,
+			`--port=${ port }`,
 		],
 		{ stdio: [ 'ignore', 'pipe', 'pipe' ] }
 	);
@@ -478,15 +410,17 @@ async function startWsDaemon( composeFile ) {
 	daemon.stderr.on( 'data', () => {} );
 
 	const healthy = await waitForHealth(
-		`http://localhost:${ WS_PORT }/health`,
+		`http://localhost:${ port }/health`,
 		45000
 	);
 	if ( ! healthy ) {
 		stopWsDaemon();
 		throw new Error(
-			`websocket daemon did not answer http://localhost:${ WS_PORT }/health within 45s`
+			`websocket daemon did not answer http://localhost:${ port }/health within 45s`
 		);
 	}
+	log( `Daemon healthy on ws://localhost:${ port }.` );
+
 	return daemon;
 }
 
@@ -776,8 +710,7 @@ async function main() {
 	const composeFile = path.join( workDirectory, 'docker-compose.yml' );
 	COMPOSE_FILE = composeFile;
 	const baseUrl =
-		process.env.WP_BASE_URL ||
-		`http://localhost:${ testsSitePort( composeFile ) }`;
+		process.env.WP_BASE_URL || `http://localhost:${ runningSitePort() }`;
 	log( `Tests site: ${ baseUrl }` );
 
 	const restRoot = await waitForHealth( `${ baseUrl }/wp-json/`, 15000 );
@@ -785,8 +718,9 @@ async function main() {
 		throw new Error( `Tests site REST root unreachable at ${ baseUrl }` );
 	}
 
-	// Remember the site's transport to restore afterwards.
+	// Remember the site's settings to restore afterwards.
 	const previousTransport = await getOption( TRANSPORT_OPTION );
+	const previousUrl = await getOption( WS_URL_OPTION );
 
 	const ndjsonPath = path.join( runDir, 'summary.ndjson' );
 	const comboSummaries = [];
@@ -820,7 +754,6 @@ async function main() {
 			if ( usesDaemon( combo.transport ) ) {
 				log( 'Starting sync daemon…' );
 				daemon = await startWsDaemon( composeFile );
-				log( `Daemon healthy on ws://localhost:${ WS_PORT }.` );
 			}
 
 			let sweep;
@@ -985,6 +918,7 @@ async function main() {
 		await setOption( TRANSPORT_OPTION, previousTransport ).catch(
 			() => {}
 		);
+		await setOption( WS_URL_OPTION, previousUrl ).catch( () => {} );
 	}
 
 	const summaryLines = [

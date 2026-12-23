@@ -17,6 +17,7 @@ import {
 	applyDerivedIntents,
 	deriveIntents,
 	engineDocumentToBlocks,
+	savedSyncId,
 	type BridgeBlock,
 } from '../engines/intent-log-bridge';
 import {
@@ -31,6 +32,8 @@ import { createEntityConflictSource } from '../review/entity-source';
 import { TYPING_HOLD_MAX_MS } from '../review/typing-hold';
 import type { SyncConflictSource } from '../review/types';
 import { createAwarenessDoc } from '../awareness/awareness-sync';
+import type { BlockCaretSource } from './block-caret';
+import { canShowCarets, createRecordCarets, type RecordCarets } from './carets';
 import {
 	caretInFrontOfDelete,
 	createEditorBlockBuilder,
@@ -80,7 +83,18 @@ import {
 	createReviewDecisions,
 	type ReviewDecisions,
 } from './review-decisions';
+import {
+	isSameTextField,
+	moveTextSelection,
+	textFieldEdits,
+	textFieldsOf,
+	toTextValue,
+	type StaleText,
+} from './post-text';
 import { fetchPostTypeTaxonomies } from './taxonomies';
+import type { CaretHint } from './text-change';
+import type { TextSelection } from './text-offset';
+import type { LocalAreaCaret } from './areas/watch';
 import { createUndoHistory } from './undo-history';
 
 /*
@@ -150,6 +164,67 @@ export interface IntentLogProviderOptions {
 	 */
 	readEditorBlock?: ( clientId: string ) => EditorBlock | undefined;
 
+	/**
+	 * Watches for the moment the person leaves the blocks, for example for
+	 * the title. No batch reports it.
+	 */
+	watchDeselect?: ( listener: () => void ) => void;
+
+	/**
+	 * Reads the caret from the page when the editor names a block and no
+	 * letter in it.
+	 */
+	blockCaret?: BlockCaretSource;
+
+	/**
+	 * Reports where the person is outside the blocks of the post they
+	 * edit, in the title for example, each time it changes. The tests
+	 * leave it out.
+	 */
+	watchAreas?: (
+		listener: (
+			objectType: string,
+			objectId: string,
+			area: LocalAreaCaret | null
+		) => void
+	) => void;
+
+	/**
+	 * The person's caret in the element of a post field that is text (the
+	 * title, the excerpt, a field a plugin marked). The tests leave it
+	 * out.
+	 */
+	fieldCaret?: {
+		/**
+		 * Reads the selection in the field's element.
+		 *
+		 * @param field The post field.
+		 * @return The selection, or null when the person is not in the
+		 *         field's element.
+		 */
+		read: ( field: string ) => TextSelection | null;
+
+		/**
+		 * Puts the selection somewhere else once the element shows a
+		 * value the provider wrote.
+		 *
+		 * @param field     The post field.
+		 * @param selection Where to put it.
+		 * @param text      The value that was written.
+		 * @param done      Called with whether the element shows the
+		 *                  value. An element that keeps its own copy
+		 *                  while the person is in it does not.
+		 * @param isCurrent Whether the write is still needed.
+		 */
+		write: (
+			field: string,
+			selection: TextSelection,
+			text: string,
+			done: ( shows: boolean ) => void,
+			isCurrent: () => boolean
+		) => void;
+	};
+
 	/** Looks up the taxonomies of a post type. Tests pass a stand-in. */
 	fetchTaxonomies?: ( postType: string ) => Promise< string[] >;
 
@@ -158,7 +233,20 @@ export interface IntentLogProviderOptions {
 
 	/** Tells the person that unsent changes were lost. */
 	showError?: ( message: string ) => void;
+
+	/**
+	 * Whether people's carets are shared live. False in block presence
+	 * mode, where each tab shares only the block it is in. On when
+	 * omitted.
+	 */
+	liveCarets?: boolean;
 }
+
+/** The selection of a person who left the blocks. */
+const NOTHING_SELECTED: EditorSelection = {
+	selectionStart: {},
+	selectionEnd: {},
+};
 
 /** The document the editor shows, and where it sits in the room's history. */
 interface ShownDocument {
@@ -176,6 +264,8 @@ interface RecordState {
 	handlers: EntitySyncRecordHandlers;
 	providers: ProviderCreatorResult[];
 	awareness?: PresenceObject;
+	/** Live carets, when the record shares them. */
+	carets: RecordCarets | null;
 	unloaded: boolean;
 	ids: BlockIdentityTable;
 	builder: EditorBlockBuilder;
@@ -222,6 +312,8 @@ interface RecordState {
 	rawContentToRefresh: Set< string >;
 	/** When writes started to wait for the person to stop typing. */
 	typingHoldSince: number | null;
+	/** Where the person is outside the blocks, as last reported. */
+	area: LocalAreaCaret | null;
 	counters: CaptureCounters;
 }
 
@@ -403,9 +495,32 @@ export function createIntentLogProvider(
 		state.capturing = true;
 
 		try {
-			return state.session.authorFromEditor( intents, {
-				undoIgnore: authorOptions.undoIgnore,
+			if ( ! intents.some( ( edit ) => undefined !== edit.baseSeq ) ) {
+				return state.session.authorFromEditor( intents, authorOptions );
+			}
+
+			// A field that saves on blur can be behind the rest of the
+			// editor. Only its edit belongs at the older position.
+			const authored: IntentEnvelope[] = [];
+			state.session.together( () => {
+				for ( const edit of intents ) {
+					if ( undefined === edit.baseSeq ) {
+						authored.push(
+							...state.session.authorFromEditor(
+								[ edit ],
+								authorOptions
+							)
+						);
+					} else {
+						authored.push(
+							...state.session.authorAt( [ edit ], {
+								seq: edit.baseSeq,
+							} )
+						);
+					}
+				}
 			} );
+			return authored;
 		} finally {
 			state.capturing = false;
 		}
@@ -435,6 +550,21 @@ export function createIntentLogProvider(
 		} finally {
 			state.capturing = false;
 		}
+	};
+
+	/**
+	 * Keep the rows a focused field may still need, independently of
+	 * the record the editor has already received.
+	 *
+	 * @param state The record.
+	 */
+	const retainFieldHistory = ( state: RecordState ) => {
+		const fields = Object.values( state.fields.stale );
+		state.session.setFieldRetainSeq(
+			fields.length
+				? Math.min( ...fields.map( ( field ) => field.seq ) )
+				: null
+		);
 	};
 
 	/**
@@ -589,6 +719,121 @@ export function createIntentLogProvider(
 	};
 
 	/**
+	 * Whether a text field of the post differs between two documents.
+	 *
+	 * @param before A document.
+	 * @param after  Another document.
+	 * @return Whether one does.
+	 */
+	const hasChangedText = (
+		before: EngineDocument,
+		after: EngineDocument
+	): boolean =>
+		before !== after &&
+		textFieldsOf( after ).some( ( { name, field } ) => {
+			const old = before.entity?.fields[ name ];
+
+			return ! old || ! isSameTextField( old, field );
+		} );
+
+	/**
+	 * The person's caret in the element of a text field the editor is
+	 * about to be given a new value for, moved through the rows that make
+	 * the new value. The browser does not keep a caret at its letter when
+	 * the text in front of it changes.
+	 *
+	 * @param state  The record.
+	 * @param before The document the editor shows.
+	 * @param after  The document it is brought to.
+	 * @return For each such field: where the caret goes, the value the
+	 *         element will show, the text it shows now, and the edits in
+	 *         between.
+	 */
+	const fieldCaretsToMove = (
+		state: RecordState,
+		before: EngineDocument,
+		after: EngineDocument
+	) => {
+		const moves: Array< {
+			name: string;
+			selection: TextSelection;
+			text: string;
+			before: string;
+			rows: ReturnType< typeof textFieldEdits >;
+		} > = [];
+
+		if ( ! options.fieldCaret ) {
+			return moves;
+		}
+
+		const unshown = state.session.getUnshown();
+
+		for ( const { name, kind, field } of textFieldsOf( after ) ) {
+			const old = before.entity?.fields[ name ];
+			const selection =
+				old && ! isSameTextField( old, field )
+					? options.fieldCaret.read( name )
+					: null;
+
+			if ( old && selection ) {
+				// Replacing the value moves the browser caret to the end
+				// until our timer runs. Carry the pending selection forward.
+				const pending = state.fields.stale[ name ]?.pending;
+				moves.push( {
+					name,
+					selection: moveTextSelection(
+						pending ?? selection,
+						unshown,
+						name
+					),
+					text: toTextValue( kind, field ),
+					before: old.text,
+					rows: unshown.flatMap( ( row ) =>
+						textFieldEdits( row, name )
+					),
+				} );
+			}
+		}
+
+		return moves;
+	};
+
+	/**
+	 * What the person's caret says about an edit of a text field: where
+	 * it is after the edit, and what was selected before it.
+	 *
+	 * @param state The record.
+	 * @param name  The post field.
+	 * @return The hint, or undefined when the person is not in the
+	 *         field's element.
+	 */
+	const fieldCaretHint = (
+		state: RecordState,
+		name: string
+	): CaretHint | undefined => {
+		const selection = options.fieldCaret?.read( name );
+
+		if ( ! selection || undefined !== selection.end ) {
+			return undefined;
+		}
+
+		const hint: CaretHint = { after: selection.start };
+		const last = state.area;
+
+		// The place that was reported last is the one before this edit.
+		if (
+			last &&
+			name === last.field &&
+			undefined !== last.start &&
+			undefined !== last.end
+		) {
+			hint.before = { start: last.start, end: last.end };
+		}
+
+		return hint;
+	};
+
+	/**
 	 * Brings the editor to the engine's document.
 	 *
 	 * @param state The record.
@@ -693,6 +938,11 @@ export function createIntentLogProvider(
 				if ( moved && moved !== state.selection ) {
 					edits.selection = moved;
 					state.selection = moved;
+				} else if ( NOTHING_SELECTED === state.selection ) {
+					// The editor keeps the last selection of the post and
+					// puts it back when the blocks change. That would take
+					// the person out of the title they are typing in.
+					edits.selection = NOTHING_SELECTED;
 				}
 			}
 		}
@@ -705,12 +955,54 @@ export function createIntentLogProvider(
 			Object.assign( edits, fieldEdits );
 		}
 
+		// Read before the write: the write moves the caret.
+		const fieldCarets = fieldEdits
+			? fieldCaretsToMove( state, shown.doc, doc )
+			: [];
+		const textChanged = !! edits.blocks || hasChangedText( shown.doc, doc );
+
 		state.resetPending = false;
 		state.cancellationPending = false;
 		setShown( state, doc, session.getSeq() );
 
 		if ( Object.keys( edits ).length > 0 ) {
 			state.handlers.editRecord( edits, { undoIgnore: true } );
+		}
+
+		for ( const { name, selection, text, before, rows } of fieldCarets ) {
+			const previous = state.fields.stale[ name ];
+			const stale: StaleText = {
+				seq: previous?.seq ?? shown.seq,
+				text: previous?.text ?? before,
+				edits: [ ...( previous?.edits ?? [] ), ...rows ],
+				pending: selection,
+			};
+			state.fields.stale[ name ] = stale;
+			retainFieldHistory( state );
+			const isCurrent = () =>
+				! state.unloaded && state.fields.stale[ name ] === stale;
+			options.fieldCaret?.write(
+				name,
+				selection,
+				text,
+				( shows ) => {
+					if ( ! isCurrent() ) {
+						return;
+					}
+					stale.pending = undefined;
+					if ( shows ) {
+						delete state.fields.stale[ name ];
+						retainFieldHistory( state );
+					}
+				},
+				isCurrent
+			);
+		}
+
+		if ( textChanged ) {
+			// Other people's text changed on this screen. The carets
+			// drawn in it have to be placed again.
+			state.carets?.shownChanged( state.selection );
 		}
 
 		if ( builtBlocks ) {
@@ -801,19 +1093,8 @@ export function createIntentLogProvider(
 					return saved;
 				}
 
-				const metadata =
-					options.readEditorBlock?.( clientId )?.attributes.metadata;
-
-				if (
-					metadata &&
-					'object' === typeof metadata &&
-					'syncId' in metadata &&
-					'string' === typeof metadata.syncId
-				) {
-					return metadata.syncId;
-				}
-
-				return undefined;
+				const block = options.readEditorBlock?.( clientId );
+				return block ? savedSyncId( block ) : undefined;
 			},
 		};
 		const captureBlocks = (
@@ -858,11 +1139,23 @@ export function createIntentLogProvider(
 				doc,
 				changes,
 				state.fields,
-				previous
+				previous,
+				( name ) => fieldCaretHint( state, name )
 			);
 
 			intents.push( ...fieldIntents );
-			doc = applyDerivedIntents( doc, fieldIntents );
+			doc = applyDerivedIntents(
+				doc,
+				fieldIntents.filter( ( edit ) => undefined === edit.baseSeq )
+			);
+
+			// A text field's element was behind the document. Its change
+			// was placed on the document's text, which the editor does
+			// not hold.
+			if ( state.fields.editorIsBehind ) {
+				state.fields.editorIsBehind = false;
+				needsCorrection = true;
+			}
 		}
 
 		if ( blockOperations.length > 0 ) {
@@ -919,6 +1212,10 @@ export function createIntentLogProvider(
 			undoIgnore: batch.options.undoIgnore,
 		} );
 
+		if ( fieldOperations.length ) {
+			retainFieldHistory( state );
+		}
+
 		if ( ! batch.options.undoIgnore ) {
 			// `state.selection` still holds the caret from before this batch,
 			// so a forward Delete can be told from a Backspace.
@@ -949,6 +1246,14 @@ export function createIntentLogProvider(
 		if ( needsCorrection || ! wasInStep ) {
 			pushLater( state, needsCorrection );
 		}
+
+		// Core-data reports a caret move without an edit as a batch with
+		// no operations, so every move of the person's caret passes here.
+		// Only a cleared selection does not (see `watchDeselect`).
+		state.carets?.selectionChanged(
+			state.selection,
+			batch.operations.length > 0
+		);
 	};
 
 	/**
@@ -1095,6 +1400,7 @@ export function createIntentLogProvider(
 		}
 
 		undo.detach( state.session );
+		state.carets?.stop();
 		state.providers.forEach( ( provider ) => provider.destroy() );
 		state.awareness?.destroy?.();
 		state.session.destroy();
@@ -1127,6 +1433,43 @@ export function createIntentLogProvider(
 
 			check();
 		} );
+
+	// The person left the blocks. Their old selection is over: nobody is
+	// shown a caret there, and the next push does not bring it back.
+	options.watchDeselect?.( () => {
+		for ( const state of records.values() ) {
+			if ( state.selection ) {
+				state.selection = NOTHING_SELECTED;
+				state.carets?.selectionChanged( NOTHING_SELECTED, false );
+			}
+		}
+	} );
+
+	options.blockCaret?.watch( () => {
+		for ( const state of records.values() ) {
+			state.carets?.pageSelectionChanged();
+		}
+	} );
+
+	options.watchAreas?.( ( objectType, objectId, area ) => {
+		const state = records.get( `${ objectType }:${ objectId }` );
+
+		if ( ! state ) {
+			return;
+		}
+
+		const left = state.area?.field;
+
+		// The person left a text field's element. The next time they are
+		// in it, it shows the editor's value again.
+		if ( undefined !== left && left !== area?.field ) {
+			delete state.fields.stale[ left ];
+			retainFieldHistory( state );
+		}
+
+		state.area = area;
+		state.carets?.areaChanged( area );
+	} );
 
 	return {
 		conflicts: conflicts.source,
@@ -1198,10 +1541,19 @@ export function createIntentLogProvider(
 				createAwarenessDoc( clientId ),
 				objectId
 			);
+			// Carets are drawn by Gutenberg's overlay, from the presence
+			// object of a post. Without one that can, none are shared.
+			const caretAwareness =
+				false !== options.liveCarets &&
+				'postType' === kind &&
+				canShowCarets( awareness )
+					? awareness
+					: null;
 			const session = createIntentLogSession( {
 				userId,
 				clientId,
 				awareness,
+				carets: null !== caretAwareness,
 			} );
 			const ids = createBlockIdentityTable();
 			const loadedBlocks = blocksOf( record );
@@ -1214,6 +1566,7 @@ export function createIntentLogProvider(
 				handlers,
 				providers: [],
 				awareness,
+				carets: null,
 				unloaded: false,
 				ids,
 				builder: createEditorBlockBuilder( {
@@ -1248,6 +1601,7 @@ export function createIntentLogProvider(
 				forcePush: false,
 				rawContentToRefresh: new Set(),
 				typingHoldSince: null,
+				area: null,
 				counters: {
 					stalePreviousValue: 0,
 					caretFallback: 0,
@@ -1255,6 +1609,19 @@ export function createIntentLogProvider(
 					droppedIntents: 0,
 				},
 			};
+
+			if ( caretAwareness ) {
+				state.carets = createRecordCarets( {
+					session,
+					ids,
+					awareness: caretAwareness,
+					getShown: () => state.shown?.doc ?? null,
+					readBlockCaret: options.blockCaret?.read,
+				} );
+				// An answer to this tab's own edit changes where its
+				// caret is in the confirmed document.
+				session.onAcceptedRows( () => state.carets?.rowsStored() );
+			}
 
 			records.set( key, state );
 			registerAwareness( objectType, objectId, awareness );
@@ -1285,6 +1652,8 @@ export function createIntentLogProvider(
 				// The room starts again from a newer copy. Every property
 				// of that copy is compared with the editor afresh.
 				forgetSeenPostFields( state.fields );
+				state.fields.stale = {};
+				retainFieldHistory( state );
 
 				if ( ! session.isInitialized() && state.shown ) {
 					// The server threw the room away. Keep batches until
@@ -1475,7 +1844,9 @@ export function createIntentLogProvider(
 				state.fields
 			);
 
+			state.fields.editorIsBehind = false;
 			author( state, intents );
+			retainFieldHistory( state );
 
 			const doc = state.session.getDocument();
 
@@ -1483,7 +1854,10 @@ export function createIntentLogProvider(
 				setShown( state, doc, state.session.getSeq() );
 			} else {
 				state.shown = {
-					doc: applyDerivedIntents( state.shown.doc, intents ),
+					doc: applyDerivedIntents(
+						state.shown.doc,
+						intents.filter( ( edit ) => undefined === edit.baseSeq )
+					),
 					seq: state.shown.seq,
 				};
 			}

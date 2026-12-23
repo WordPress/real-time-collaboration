@@ -41,8 +41,9 @@ Short polling is the transport every host can run: the editor sends
 `POST /wp-rtc/v1/updates` on a timer with every open room's queued
 edits and gets back the rows it has not seen. Beside it, every editor
 tab opens an **advisory channel** to the other tabs on its post. The
-channel carries presence (who is here) and the sentence "I landed rows,
-go and poll", never content. It uses WebRTC between browsers. WordPress
+channel carries presence (who is here, and where their caret is) and the
+sentence "I landed rows, go and poll", never content. It uses WebRTC
+between browsers. WordPress
 Heartbeat and the polls carry the WebRTC handshake. Select plain Polling
 to disable this channel.
 
@@ -60,9 +61,11 @@ The channel decides how often a tab polls:
 3. **When every peer can be reached, the tab polls only when needed**:
    when it has edits to send, when a peer says it stored new rows, or
    when the heartbeat reports rows it has not seen. No timer.
-4. **The channel is a hint only.** It never changes what a tab shows.
-   The server's presence records say who is in the post; the channel
-   only shows presence faster.
+4. **The channel is a hint only.** It never changes the content a tab
+   shows. The server's presence records say who is in the post; the
+   channel only shows presence faster. Carets are the one thing that
+   travels on the channel alone: see
+   [Carets and presence](#carets-and-presence).
 5. **The channel runs only while a tab is polling.** The websocket
    transport carries everything itself while its socket is open. The
    channel starts when the socket is down and polling takes over.
@@ -98,18 +101,191 @@ Save or publish to update the post itself. Room responses still carry a
 generation token so clients can detect an explicit storage reset or an
 engine change.
 
-## Presence on a slow connection
+## Carets and presence
 
-Live cursors only work when every editor holds the same document and
-updates arrive before the other person moves on. Over polling every few
-seconds they always show a spot someone has left. Intent-log
-has no shared document to place them in at all. The "Awareness
-interval" setting replaces cursors with block presence: once per
-interval each editor names the block its selection is in (`wpRtcBlock`),
-sent only when it changes, and other editors see Gutenberg's block
-outline and an avatar badge on that block. The name travels with
-the sync transport's awareness state. A name for a block the receiver
-does not hold yet shows nothing until the block arrives.
+There are two ways to show where the other people are, and a site uses
+one of them. The "Awareness interval" setting chooses: 0 (the default)
+is live carets, any other value is block presence.
+
+### Live carets
+
+Each person sees the others' carets and selected text in the editor.
+Gutenberg's own overlay draws the ones in the blocks, and the plugin
+draws the ones in the title
+([Carets outside the blocks](#carets-outside-the-blocks)). A caret is sent when it moves, at most
+once every <!-- const:CARET_SEND_INTERVAL_MS -->250<!-- /const --> ms,
+and the last position is always sent.
+
+**A caret is never stored.** It is only useful while it is fresh, so no
+request to the server and no database row ever carries one.
+
+- **On the socket**, a caret travels in a message of its own, `caret`
+  ([protocol.md](protocol.md#the-caret-message)). The daemon passes it
+  on to the room's other sockets and keeps nothing.
+- **On polling**, a caret travels over the advisory channel, with the
+  rest of the presence the channel carries. With plain Polling (no
+  channel), or while the channel to a person is down, that person's
+  caret is not shown. Their name and avatar still are.
+
+Because nothing remembers a caret, each tab sends its own again when a
+new person appears in the room, when its socket opens again, and with
+its presence every <!-- const:AWARENESS_INTERVAL_MS -->10000<!-- /const --> ms.
+The last one is for a person who comes back from polling, for example
+after the daemon restarted. They were on the presence list all along, so
+nobody can tell that they need the carets again. A tab that is alone in
+the post sends none.
+
+**How a caret stays at the right letter.** A caret names a block, a
+text field, an offset, and the room position (`seq`) that offset was
+measured at. The offset is measured in the text the server has
+confirmed, without the sender's own edits that are still unanswered.
+The tab that receives it moves the offset through every edit it holds
+after that position, then through its own unanswered edits. So a caret
+does not slide when someone types in front of it, on either screen:
+
+```text
+The text is "Hello world". Ana's caret is behind "Hello" (offset 5, seq 340).
+Ben types "Oh, " at the start. On Ben's screen, at once: "Oh, Hello| world".
+Ana's caret is drawn at offset 9. No new message from Ana was needed.
+```
+
+A person who types letters or presses Enter sends no caret messages for
+it: the other tabs move the caret with the edits they receive. Backspace
+and Delete can send one or two more.
+
+Each person can also turn on "Outline collaborators' blocks" in the
+editor's Preferences. The block a caret is in then has an outline too.
+
+What live carets do not do:
+
+- The title shows no caret while the post is shown inside its template,
+  because the title is another block there. Its avatar is not a target
+  for the "jump to" click in the list of people either.
+- A caret in a block the receiver does not hold yet shows nothing until
+  the block arrives.
+- A caret in a table cell shows as an outline around the whole table. The
+  engine keeps a table's cells as one value and not as texts.
+- A tab that drops from the socket to polling keeps receiving carets
+  only from the tabs its advisory channel reaches.
+- If a caret message is lost on the socket, the caret stays where it
+  was for up to ten seconds, until its owner's tab sends it again.
+- A Gutenberg whose presence object cannot draw carets for this engine
+  shows none (`canShowCarets` in `plugins/real-time-collaboration/src/editor/carets.ts`). Names and
+  avatars still work.
+
+#### Carets outside the blocks
+
+The title, the excerpt and a field in the sidebar are not blocks. The
+editor keeps no caret for them, so the plugin reads it from the page:
+which element has focus, and where the browser's selection is in it.
+While a person is outside the blocks, no caret of theirs is drawn in the
+blocks.
+
+**In one of the post's text fields**
+([protocol.md](protocol.md#the-posts-text-fields)) the caret works as it
+does in a paragraph. It names the field and a letter, and each receiver
+moves it through the edits it holds. So it stays at its letter when
+someone types in front of it:
+
+```text
+Bob's caret is behind "Hello" in the title "Hello world".
+Alice types "Oh, " at the start.
+Bob's caret is still behind "Hello", in his own editor and on Alice's
+screen.
+```
+
+The same is true for the person's own caret. A browser puts the caret at
+the end of a text field whose value was replaced, so the plugin puts it
+back at its letter after it wrote someone else's change into the field.
+
+What the others see depends on the element. In rich text, as the title
+is, they see the person's caret and the text they selected. In an
+`input` or a `textarea`, as the sidebar has them, they see the person's
+avatar in front of the field's label and no caret: a browser does not
+say where the letters of such a field are on the screen. The avatar is
+enough to tell that someone is in the field. A field that shows no label
+has the avatar on its top corner. Text typed by two people in it merges
+all the same, and each person's own caret still stays at its letter.
+
+```text
+Bob types in the excerpt box.
+Alice's sidebar shows Bob's avatar in front of the label "Excerpt".
+Alice opens the excerpt box too: Bob's avatar is on the corner of the box.
+```
+
+The plugin has to know which element on the page shows which field.
+There are three ways, tried in this order:
+
+1. **Gutenberg's own element is registered** with a way to find it
+   (`registerCaretArea` in
+   `plugins/real-time-collaboration/src/editor/areas/index.ts`). The
+   title is found this way. This needs a class or another handle that
+   Gutenberg keeps (`plugins/real-time-collaboration/src/editor/gutenberg-contract.ts`).
+2. **A plugin marks its own element** with the field it edits. The mark
+   can be on the element or on a box around it, and it needs no script of
+   this plugin:
+
+   ```jsx
+   <TextControl
+       data-wp-rtc-field="meta.subtitle"
+       value={ meta.subtitle }
+       onChange={ ( subtitle ) => editPost( { meta: { subtitle } } ) }
+   />
+   ```
+
+   A field that merges but is not marked shows nobody, and the person's
+   own caret jumps to the end when someone else's change arrives.
+3. **A field of the editor's settings panel is found by its label**
+   (`plugins/real-time-collaboration/src/editor/areas/settings-panel.ts`).
+   The Gutenberg this plugin ships with draws that panel from a list of
+   the post's fields, with one component for every field and no class
+   that names the field. Each field is a row, and a button opens a box
+   to edit it. The row and the box both show the field's label, and the
+   editor says which field has which label. This is how the excerpt is
+   found, and it works for an empty field. A person in the box of any
+   other field of the panel (the slug, the date) is shown on that
+   field's row the same way.
+
+An element that writes the post only when the person leaves it (the
+excerpt box of some Gutenberg versions) does not show someone else's
+change while the person is in it. The plugin remembers what the element
+showed, and reads the person's change against that text when it arrives.
+Nobody's letters are lost.
+
+**Anywhere else**, the caret is an *area* caret: the area's name and an
+offset on the sender's screen. The sender's tab sends it again when it
+moves, and no receiver moves it. An area is a name and a way to find its
+element:
+
+```ts
+registerCaretArea( {
+	name: 'my-panel',
+	find: () => document.querySelector( '.my-panel' ),
+} );
+```
+
+An element of rich text shows the caret and the selected text. Any
+other one, such as a panel, shows the person's avatar in front of its
+label, or on its corner when it has none. A
+tab that does not know an area, or does not show it, draws nothing. An
+area can also say where to show people while its element is not on the
+page (`findClosed`), for example on the button that opens it.
+
+`tests/e2e/plugins/sidebar-text-fields.php` is a small plugin that shows
+all of this: meta fields in the post's own settings panel and in a
+sidebar of its own, three that merge and one that does not.
+
+### Block presence, for a slow connection
+
+Over plain polling every few seconds a caret would always show a spot
+someone has left. The "Awareness interval" setting replaces carets with
+block presence: once per interval each editor names the block its
+selection is in (`wpRtcBlock`), sent only when it changes, and other
+editors see Gutenberg's block outline and an avatar badge on that
+block. The name travels with the sync transport's awareness state, so
+it works on every connection. A name for a block the receiver does not
+hold yet shows nothing until the block arrives. In this mode a tab
+neither sends nor shows carets.
 
 ## What a host must provide
 
@@ -189,6 +365,7 @@ start time); the host measures those.
 | `connection_failures_total` | counter | WebSockets the daemon refused to open, by `reason`. |
 | `room_connections_closed_total` | counter | Rooms a WebSocket left or was refused, by `reason`. |
 | `messages_total`, `message_bytes_total` | counter | Messages received from browsers, and their size. Messages sent are not counted. |
+| `carets_total` | counter | Caret messages received, by `result`: `relayed` (passed on), `refused` (not the socket's room or client id), `invalid` (too large or malformed) or `rate_limited`. |
 | `message_duration_seconds` | histogram | Time to handle one room's part of a received message, by `type`, `room_kind` and `is_collection`. |
 | `loop_busy_seconds_total` | counter | Seconds the daemon spent working instead of waiting for a socket. |
 | `loop_tick_duration_seconds` | histogram | Seconds of work in one pass of the daemon's loop. |

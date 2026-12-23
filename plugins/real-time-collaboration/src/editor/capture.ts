@@ -15,6 +15,7 @@ import {
 	blockToEngineSpec,
 	diffFormats,
 	engineBlockToBlock,
+	savedSyncId,
 	serializeAttribute,
 	type BridgeBlock,
 	type RawContentAdapter,
@@ -78,8 +79,11 @@ import { findTextChange, type CaretHint, type TextChange } from './text-change';
 
 /** One engine edit, before the session stamps it. */
 export interface CapturedIntent {
+	txnId?: string;
 	type: string;
 	payload: Record< string, unknown >;
+	/** A field that saves on blur can still show an earlier document. */
+	baseSeq?: number;
 }
 
 /**
@@ -231,30 +235,6 @@ function isRecord( value: unknown ): value is Record< string, unknown > {
  */
 function sameValue( a: unknown, b: unknown ): boolean {
 	return JSON.stringify( a ) === JSON.stringify( b );
-}
-
-/**
- * The lasting id a block carries in its attributes, if any.
- *
- * @param attributes The block's attributes.
- * @return The saved id.
- */
-function savedSyncId(
-	attributes: Record< string, unknown >
-): string | undefined {
-	const { metadata } = attributes;
-
-	if ( ! isRecord( metadata ) ) {
-		return undefined;
-	}
-
-	const { syncId } = metadata;
-
-	if ( 'string' === typeof syncId && '' !== syncId ) {
-		return syncId;
-	}
-
-	return undefined;
 }
 
 /**
@@ -764,7 +744,7 @@ export function captureBlockOperations(
 	 */
 	const adopt = ( structure: Structure, block: EditorBlock ): string => {
 		const known = ids.getSyncId( block.clientId );
-		const saved = savedSyncId( block.attributes );
+		const saved = savedSyncId( block );
 		let syncId: string;
 		let isNew = true;
 

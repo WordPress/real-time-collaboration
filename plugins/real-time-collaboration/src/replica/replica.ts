@@ -16,6 +16,7 @@ import {
 import { createIntent } from '../engines/intent-log/intents.js';
 import type {
 	EngineDocument,
+	EngineField,
 	IntentVerdict,
 	IntentEnvelope,
 } from '../engines/intent-log/engine-types';
@@ -88,7 +89,7 @@ export interface IntentLogProposal {
 	clashSeq?: number;
 	heldAtSeq?: number;
 	heldAtTime?: number;
-	context?: { excerpt?: string };
+	context?: { excerpt?: string; proposedField?: EngineField };
 }
 
 /** A proposal's terminal state, as received. */
@@ -349,6 +350,7 @@ type CoreClient = ReturnType< typeof createClient >;
 
 /** An edit to queue: its type and payload. */
 export interface AuthoredEdit {
+	txnId?: string;
 	type: string;
 	payload: Record< string, unknown >;
 }
@@ -477,6 +479,7 @@ export interface Replica {
 
 	setShownSeq: ( seq: number ) => void;
 	setUndoRetainSeq: ( seq: number | null ) => void;
+	setFieldRetainSeq: ( seq: number | null ) => void;
 	getBootstrapSeq: () => number | null;
 	getProposals: () => IntentLogProposal[];
 	getOpenProposals: () => IntentLogProposal[];
@@ -514,10 +517,11 @@ export function createReplica(
 	let togetherDepth = 0;
 	let heldAnnouncement: number | null = null;
 	/*
-	 * The undo history's retention pin, kept apart from shownSeq: neither
-	 * can make the replica drop rows the other still needs.
+	 * The undo stack and a field that saves on blur can each need
+	 * history older than the document the editor shows.
 	 */
 	let undoRetainSeq: number | null = null;
+	let fieldRetainSeq: number | null = null;
 
 	/*
 	 * The review items that are open, and the ones this tab decided and
@@ -833,15 +837,18 @@ export function createReplica(
 	/**
 	 * Works out how much history the core must keep beyond what it needs
 	 * itself (the core keeps the rows since the document the editor shows):
-	 * back to the undo history's pin, and to the base of every open review
-	 * item (review rebuilds what the author started from).
+	 * back to the oldest document needed for undo, a field that saves
+	 * on blur, or an open review item.
 	 */
 	const applyRetention = (): void => {
 		if ( ! client ) {
 			return;
 		}
 
-		let floor = undoRetainSeq ?? Infinity;
+		let floor = Math.min(
+			undoRetainSeq ?? Infinity,
+			fieldRetainSeq ?? Infinity
+		);
 
 		for ( const proposal of proposals ) {
 			if ( decidedIds.has( proposal.intent.intentId ) ) {
@@ -1596,7 +1603,7 @@ export function createReplica(
 					const intent = createIntent( entry.type, entry.payload, {
 						authorTabId,
 						baseSeq: current.cursor,
-						txnId: options.txnId,
+						txnId: options.txnId ?? entry.txnId,
 					} );
 
 					// Usually the editor has yet to show this edit.
@@ -1633,7 +1640,7 @@ export function createReplica(
 					createIntent( entry.type, entry.payload, {
 						authorTabId,
 						baseSeq: current.shownSeq,
-						txnId: options.txnId,
+						txnId: options.txnId ?? entry.txnId,
 					} )
 				)
 			);
@@ -1988,6 +1995,11 @@ export function createReplica(
 
 		setUndoRetainSeq: ( seq ) => {
 			undoRetainSeq = seq;
+			applyRetention();
+		},
+
+		setFieldRetainSeq: ( seq ) => {
+			fieldRetainSeq = seq;
 			applyRetention();
 		},
 

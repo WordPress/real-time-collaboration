@@ -7,10 +7,7 @@ import {
 	subtreeContains,
 } from '../engines/intent-log/document.js';
 import { applyIntent } from '../engines/intent-log/reducer.js';
-import {
-	isValid as isValidOps,
-	movePosition,
-} from '../engines/intent-log/text-ops.js';
+import { isValid as isValidOps } from '../engines/intent-log/text-ops.js';
 import { payloadPartIntents } from '../engines/intent-log/text-slices.js';
 import type {
 	EngineBlock,
@@ -23,6 +20,10 @@ import {
 	type RawContentAdapter,
 	type RichTextFieldsResolver,
 } from '../engines/intent-log-bridge';
+import {
+	movePlaceThroughRow,
+	type TextPlace,
+} from '../engines/intent-log-carets';
 import type {
 	EditorBlock,
 	EditorSelection,
@@ -216,15 +217,6 @@ export function createEditorBlockBuilder(
 			built = new Map();
 		},
 	};
-}
-
-/**
- * A place in a text: a block, one of its fields, and a position in it.
- */
-interface TextPlace {
-	syncId: string;
-	field: string;
-	offset: number;
 }
 
 export interface OwnUndoRows {
@@ -634,75 +626,8 @@ function movePlace(
 			};
 		}
 	}
-	const inField = ( syncId: unknown ): boolean =>
-		syncId === place.syncId && payload.field === place.field;
 
-	switch ( row.type ) {
-		case 'edit_text': {
-			if ( ! inField( payload.syncId ) || ! isValidOps( payload.ops ) ) {
-				return place;
-			}
-
-			return {
-				...place,
-				offset: movePosition( payload.ops, place.offset, stayBefore ),
-			};
-		}
-
-		case 'split_block': {
-			const cut = Number( payload.offset );
-
-			// A place exactly at the cut stays at the end of the first
-			// block.
-			if (
-				! inField( payload.syncId ) ||
-				'string' !== typeof payload.newSyncId ||
-				place.offset <= cut
-			) {
-				return place;
-			}
-
-			return {
-				...place,
-				syncId: payload.newSyncId,
-				offset: place.offset - cut,
-			};
-		}
-
-		case 'merge_blocks': {
-			if (
-				! inField( payload.absorbedId ) ||
-				'string' !== typeof payload.survivorId
-			) {
-				return place;
-			}
-
-			return {
-				...place,
-				syncId: payload.survivorId,
-				offset: place.offset + Number( payload.joinOffset ),
-			};
-		}
-
-		case 'set_text': {
-			if (
-				! inField( payload.syncId ) ||
-				'string' !== typeof payload.newText
-			) {
-				return place;
-			}
-
-			// The whole text was replaced. No letter around the place is
-			// left to follow.
-			return {
-				...place,
-				offset: Math.min( place.offset, payload.newText.length ),
-			};
-		}
-
-		default:
-			return place;
-	}
+	return movePlaceThroughRow( place, row, stayBefore );
 }
 
 /**
@@ -865,6 +790,17 @@ export function moveSelection(
 
 	if ( selectionStart === start && selectionEnd === end ) {
 		return selection;
+	}
+
+	// Someone replaced the selected text. What they typed next would push
+	// the first end past the last one. The selection becomes a caret.
+	if (
+		isRange &&
+		selectionStart?.clientId === selectionEnd?.clientId &&
+		selectionStart?.attributeKey === selectionEnd?.attributeKey &&
+		( selectionStart?.offset ?? 0 ) > ( selectionEnd?.offset ?? 0 )
+	) {
+		return { ...selection, selectionStart: selectionEnd, selectionEnd };
 	}
 
 	return { ...selection, selectionStart, selectionEnd };

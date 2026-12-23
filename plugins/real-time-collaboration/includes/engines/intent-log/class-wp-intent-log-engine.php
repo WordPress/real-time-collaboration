@@ -90,6 +90,9 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * renamed row types, fields and verdicts (`held`, `discarded`,
 		 * `decided`, `authorTabId`, `seenVersion`, `set_text`), made a
 		 * format change a step of `edit_text`, and removed `format_text`.
+		 * Version 6 moved the title, the excerpt and the text meta keys a
+		 * plugin names out of the properties and into text fields of the
+		 * document itself (`entity`), which `edit_text` changes.
 		 *
 		 * A room remembers the number it was written with (see
 		 * PROTOCOL_META_KEY). A room written with a lower number is started
@@ -98,7 +101,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @since 7.2.0
 		 * @var int
 		 */
-		const PROTOCOL_VERSION = 5;
+		const PROTOCOL_VERSION = 6;
 
 		/**
 		 * Room-meta key that holds the protocol version a room was written
@@ -538,23 +541,36 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				return $stored;
 			}
 
-			// 4. Markup the author may not publish is held for approval.
-			list( $units, $requires_approval ) = self::split_by_markup_policy( $units );
-			$doc_at                            = self::document_reader( $state );
-			$stored                            = $this->hold_for_approval( $room, $client_id, $requires_approval, $head_seq, $doc_at, $state );
+			// 4. Hold protected markup for approval. Keep the original edits
+			// for review, including earlier edits in the same request.
+			$doc_at            = self::document_reader( $state );
+			$proposal_context  = self::proposal_context_reader( $units, $head_seq, $doc_at );
+			$filter_markup     = ! current_user_can( 'unfiltered_html' );
+			$requires_approval = array();
+			if ( $filter_markup ) {
+				list( $units, $requires_approval ) = self::split_by_markup_policy( $units );
+			}
+
+			// 5. Plain fields are stored verbatim. Check each value after
+			// merging, before storing any row. Removing a unit can change
+			// the positions of later edits, so plan the remaining units again.
+			do {
+				$plan          = WP_Intent_Log_Planner::plan_batch( $units, $state['log'], $doc_at, $base_seq );
+				$protected_ids = $filter_markup ? self::protected_plain_edits( $plan['rows'], $doc_at( $head_seq ) ) : array();
+				if ( $protected_ids ) {
+					list( $units, $held ) = self::split_by_markup_policy( $units, $protected_ids );
+					$requires_approval    = array_merge( $requires_approval, $held );
+				}
+			} while ( $protected_ids );
+
+			$stored = $this->hold_for_approval( $room, $client_id, $requires_approval, $head_seq, $proposal_context, $state );
 			if ( is_wp_error( $stored ) ) {
 				return $stored;
 			}
 
-			// 5. Combine the edits with every row stored after their
-			// position. The server keeps no memory of an author's set-aside
-			// edits between requests: a tab that types on top of one marks
-			// those edits itself (`heldByTab`).
-			$plan = WP_Intent_Log_Planner::plan_batch( $units, $state['log'], $doc_at, $base_seq );
-
 			// 6. Store the result.
 			$told_by_row = array();
-			$stored      = $this->store_plan( $room, $client_id, $plan, $head_seq, $doc_at, $state, $told_by_row );
+			$stored      = $this->store_plan( $room, $client_id, $plan, $head_seq, $proposal_context, $state, $told_by_row );
 			if ( is_wp_error( $stored ) ) {
 				return $stored;
 			}
@@ -801,47 +817,66 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		}
 
 		/**
-		 * Splits the units into those to combine and those to hold for
-		 * approval.
+		 * Checks the complete plain value after each accepted edit. A
+		 * deletion or a merge can form markup without inserting a tag.
+		 * Later edits to the same field depend on the held text.
 		 *
-		 * Capability enforcement (the kses lane): when the authoring user
-		 * lacks `unfiltered_html`, an intent whose payload carries
-		 * protected markup never reaches the planner — its WHOLE unit (a
-		 * batch of edits made together) parks as a `requires-approval`
-		 * proposal instead. This closes the laundering hole where a
-		 * filtered user's markup would otherwise materialize into every
-		 * collaborator's editor and then persist under a privileged
-		 * saver's capability. Restoring the proposal re-authors the
-		 * content as ordinary intents under the RESTORER's capability, so
-		 * approval semantics need no separate machinery.
+		 * @since n.e.x.t
+		 *
+		 * @param array $rows Planned rows, in order.
+		 * @param array $doc  Document before the batch.
+		 * @return array Edit ids that require approval, as a set.
+		 */
+		private static function protected_plain_edits( array $rows, array $doc ): array {
+			$protected_ids = array();
+			$blocked       = array();
+			foreach ( $rows as $row ) {
+				$intent = $row['accepted'];
+				if ( 'edit_text' !== ( $intent['type'] ?? null ) || 'applied' !== $row['verdict']['status'] ) {
+					continue;
+				}
+				$payload = $intent['payload'];
+				$name    = $payload['field'];
+				if ( WP_Intent_Log_Document::ENTITY_ID !== $payload['syncId'] || 'plain' !== ( $doc['entity']['kinds'][ $name ] ?? null ) ) {
+					continue;
+				}
+
+				if ( isset( $blocked[ $name ] ) ) {
+					$protected_ids[ $intent['intentId'] ] = true;
+					continue;
+				}
+				WP_Intent_Log_Text_Ops::apply( $doc['entity']['fields'][ $name ], $payload['ops'] );
+				if ( self::fragment_requires_unfiltered_html( $doc['entity']['fields'][ $name ]['text'] ) ) {
+					$protected_ids[ $intent['intentId'] ] = true;
+					$blocked[ $name ]                     = true;
+				}
+			}
+			return $protected_ids;
+		}
+
+		/**
+		 * Holds a whole unit for approval when any member requires it.
 		 *
 		 * @since 0.0.3
 		 *
-		 * @param array[] $units Units of edits.
+		 * @param array[] $units         Units of edits.
+		 * @param array   $protected_ids Edit ids that produced protected plain text.
 		 * @return array{array[], array[]} Units to combine, units to hold.
 		 */
-		private static function split_by_markup_policy( array $units ): array {
+		private static function split_by_markup_policy( array $units, array $protected_ids = array() ): array {
 			$requires_approval = array();
-			if ( ! current_user_can( 'unfiltered_html' ) ) {
-				$kept = array();
-				foreach ( $units as $unit ) {
-					$protected = false;
-					foreach ( $unit as $intent ) {
-						if ( self::intent_requires_unfiltered_html( $intent ) ) {
-							$protected = true;
-							break;
-						}
-					}
-					if ( $protected ) {
+			$kept              = array();
+			foreach ( $units as $unit ) {
+				foreach ( $unit as $intent ) {
+					if ( isset( $protected_ids[ $intent['intentId'] ] ) || self::intent_requires_unfiltered_html( $intent ) ) {
 						$requires_approval[] = $unit;
-					} else {
-						$kept[] = $unit;
+						continue 2;
 					}
 				}
-				$units = $kept;
+				$kept[] = $unit;
 			}
 
-			return array( $units, $requires_approval );
+			return array( $kept, $requires_approval );
 		}
 
 		/**
@@ -880,6 +915,52 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		}
 
 		/**
+		 * Keeps the author's text and formats with a held edit. A reviewer
+		 * may have joined after the server trimmed the author's base. The
+		 * offsets include the author's earlier edits in this request.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array    $units    Edits in authoring order.
+		 * @param int      $head_seq Room position before these edits.
+		 * @param callable $doc_at   Position => document.
+		 * @return callable Edit => review context.
+		 */
+		private static function proposal_context_reader( array $units, int $head_seq, callable $doc_at ): callable {
+			return static function ( array $intent ) use ( $units, $head_seq, $doc_at ): array {
+				static $proposed = array();
+
+				$context = array( 'excerpt' => self::proposal_excerpt( $doc_at( $head_seq ), $intent ) );
+				$payload = $intent['payload'];
+				if ( 'edit_text' !== $intent['type'] || WP_Intent_Log_Document::ENTITY_ID !== $payload['syncId'] ) {
+					return $context;
+				}
+
+				// Replay each typing burst once, only for a field in review.
+				$name = $payload['field'];
+				$base = $intent['baseSeq'];
+				if ( ! isset( $proposed[ $base ][ $name ] ) ) {
+					$field = $doc_at( $base )['entity']['fields'][ $name ] ?? null;
+					if ( null === $field ) {
+						return $context;
+					}
+					foreach ( $units as $unit ) {
+						foreach ( $unit as $edit ) {
+							$part = $edit['payload'];
+							if ( 'edit_text' !== $edit['type'] || WP_Intent_Log_Document::ENTITY_ID !== $part['syncId'] || $name !== $part['field'] ) {
+								continue;
+							}
+							WP_Intent_Log_Text_Ops::apply( $field, $part['ops'] );
+							$proposed[ $base ][ $name ][ $edit['intentId'] ] = $field;
+						}
+					}
+				}
+				$context['proposedField'] = $proposed[ $base ][ $name ][ $intent['intentId'] ];
+				return $context;
+			};
+		}
+
+		/**
 		 * Stores the units held for approval as review items, in the same
 		 * row shape as the planner's set-aside edits, so replay, retention
 		 * and review decisions treat them alike.
@@ -890,11 +971,11 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @param int      $client_id         Client identifier.
 		 * @param array[]  $requires_approval Units to hold.
 		 * @param int      $head_seq          The newest position before this commit.
-		 * @param callable $doc_at            Position => document.
+		 * @param callable $proposal_context  Edit => review context.
 		 * @param array    $state             Room state. Updated.
 		 * @return true|WP_Error True, or a storage error.
 		 */
-		private function hold_for_approval( string $room, int $client_id, array $requires_approval, int $head_seq, callable $doc_at, array &$state ) {
+		private function hold_for_approval( string $room, int $client_id, array $requires_approval, int $head_seq, callable $proposal_context, array &$state ) {
 			foreach ( $requires_approval as $unit ) {
 				foreach ( $unit as $intent ) {
 					$intent_id = $intent['intentId'];
@@ -908,9 +989,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 							'reason'      => self::HOLD_REQUIRES_APPROVAL,
 							'heldAtSeq'   => $head_seq,
 							'heldAtTime'  => time(),
-							'context'     => array(
-								'excerpt' => self::proposal_excerpt( $doc_at( $head_seq ), $intent ),
-							),
+							'context'     => $proposal_context( $intent ),
 						)
 					);
 					if ( ! $stored ) {
@@ -940,18 +1019,18 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *
 		 * @since 0.0.3
 		 *
-		 * @param string   $room      Room identifier.
-		 * @param int      $client_id Client identifier.
-		 * @param array    $plan      The planner's result.
-		 * @param int      $head_seq  The newest position before this commit.
-		 * @param callable $doc_at    Position => document.
-		 * @param array    $state       Room state. Updated.
-		 * @param array    $told_by_row Edit id => true for each edit whose
-		 *                              stored row tells its verdict in full.
-		 *                              Filled in.
+		 * @param string   $room             Room identifier.
+		 * @param int      $client_id        Client identifier.
+		 * @param array    $plan             The planner's result.
+		 * @param int      $head_seq         The newest position before this commit.
+		 * @param callable $proposal_context Edit => review context.
+		 * @param array    $state            Room state. Updated.
+		 * @param array    $told_by_row      Edit id => true for each edit whose
+		 *                                   stored row tells its verdict in full.
+		 *                                   Filled in.
 		 * @return true|WP_Error True, or a storage error.
 		 */
-		private function store_plan( string $room, int $client_id, array $plan, int $head_seq, callable $doc_at, array &$state, array &$told_by_row ) {
+		private function store_plan( string $room, int $client_id, array $plan, int $head_seq, callable $proposal_context, array &$state, array &$told_by_row ) {
 			$seq = $head_seq;
 			foreach ( $plan['rows'] as $row ) {
 				$intent_id = $row['intent']['intentId'];
@@ -985,9 +1064,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					$proposal               = $row['proposal'];
 					$proposal['heldAtSeq']  = $head_seq;
 					$proposal['heldAtTime'] = time();
-					$proposal['context']    = array(
-						'excerpt' => self::proposal_excerpt( $doc_at( $head_seq ), $row['intent'] ),
-					);
+					$proposal['context']    = $proposal_context( $row['intent'] );
 					$stored                 = $this->add_row( $room, $client_id, self::UPDATE_TYPE_HELD, $proposal );
 					// Same-request decisions can target it.
 					$state['proposals_open'][ $intent_id ] = array(
@@ -1443,6 +1520,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			if (
 				'edit_text' !== $type ||
 				! is_array( $payload ) ||
+				// Only blocks can split. A post field always has one target.
+				WP_Intent_Log_Document::ENTITY_ID === ( $payload['syncId'] ?? null ) ||
 				! is_array( $parts ) ||
 				array_values( $parts ) !== $parts ||
 				count( $parts ) < 2 ||
@@ -1451,7 +1530,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				return false;
 			}
 			foreach ( $parts as $part ) {
-				if ( ! is_array( $part ) || ! WP_Intent_Log_Planner::is_valid_payload( $type, $part ) ) {
+				if ( ! is_array( $part ) || ! WP_Intent_Log_Planner::is_valid_payload( $type, $part ) || WP_Intent_Log_Document::ENTITY_ID === $part['syncId'] ) {
 					return false;
 				}
 			}
@@ -2501,6 +2580,44 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		}
 
 		/**
+		 * The post's text fields for the room's first document: the
+		 * properties that merge letter by letter (the title, the excerpt,
+		 * a text meta key a plugin named), each as a text field.
+		 *
+		 * They are kept apart from the other properties, which are
+		 * replaced as a whole.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param WP_Post $post  The room's post.
+		 * @param array   $props The post's properties.
+		 * @return array `fields` ( name => field ) and `kinds` ( name =>
+		 *               `rich` or `plain` ).
+		 */
+		private static function genesis_entity_text( WP_Post $post, array $props ): array {
+			$kinds  = WP_RTC_Post_Genesis_Props::text_fields( $post, $props );
+			$fields = array();
+
+			foreach ( $kinds as $name => $kind ) {
+				if ( WP_RTC_Post_Genesis_Props::TEXT_KIND_RICH === $kind ) {
+					$fields[ $name ] = WP_Intent_Log_Rich_Text::html_to_field( $props[ $name ] );
+				} else {
+					// A text field in the browser holds a line break as
+					// one letter.
+					$fields[ $name ] = array(
+						'text'    => str_replace( "\r\n", "\n", $props[ $name ] ),
+						'formats' => array(),
+					);
+				}
+			}
+
+			return array(
+				'fields' => $fields,
+				'kinds'  => $kinds,
+			);
+		}
+
+		/**
 		 * Builds and stores the room's genesis snapshot.
 		 *
 		 * For a single post-type entity room, genesis derives from the post's
@@ -2530,9 +2647,12 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					// Entity properties are per-name registers on the
 					// document; genesis seeds them from the post so a
 					// joining client sees the current values.
+					$props   = self::genesis_props( $post );
+					$entity  = self::genesis_entity_text( $post, $props );
 					$genesis = WP_Intent_Log_Document::create_document(
 						$specs,
-						self::genesis_props( $post )
+						array_diff_key( $props, $entity['fields'] ),
+						$entity
 					);
 				}
 			}
@@ -2620,9 +2740,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$attrs      = is_array( $block['attrs'] ) ? $block['attrs'] : array();
 
 				$sync_id = $attrs['metadata']['syncId'] ?? null;
-				if ( ! is_string( $sync_id ) || '' === $sync_id ) {
+				if ( ! WP_Intent_Log_Document::is_block_id( $sync_id ) ) {
 					$sync_id = WP_Intent_Log_Planner::genesis_sync_id( $post_id, 0, $block_path );
-				} else {
+				}
+				if ( isset( $attrs['metadata']['syncId'] ) ) {
 					unset( $attrs['metadata']['syncId'] );
 					if ( array() === $attrs['metadata'] ) {
 						unset( $attrs['metadata'] );

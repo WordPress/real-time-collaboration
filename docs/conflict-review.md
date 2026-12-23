@@ -30,7 +30,8 @@ it together. The code is in `plugins/real-time-collaboration/src/review/`.
   and only such a person or the block's author may dismiss it. Any
   other decision is refused and the card stays open. An ordinary merge
   conflict can be decided by anyone who can edit the post.
-- A change with no block to show it on, such as a post title or a
+- A change with no block to show it on, such as a post's status, two
+  changes to the same words of the title, or a
   proposed new block, is listed in the **"Changes to review"** panel in
   the document sidebar, with "Use proposed" and "Keep current".
 - The card waits while its author is still typing in the block (1.2

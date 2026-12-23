@@ -3,7 +3,7 @@
   "branch": "try/sync-engines-intent",
   "commit": "45a70490a10bb851d3175113272a243973a1f465",
   "trunk": "86264c189101f8468036d2452aa092e91306f604",
-  "tree": "cf8a38031c519fbe1ffe9e1f6052c888718058e1",
+  "tree": "cf8f1ad4a210fe887121c7fc502c4f9091babb94",
   "source": {
     "repository": "https://github.com/WordPress/gutenberg-sync-engines",
     "commit": "9f5267b8914db5c8a72eff19aa9c75c7b8d63bf5"
@@ -12,6 +12,11 @@
     "packages/editor/src/private-apis.js",
     "packages/editor/src/components/post-revisions-preview/block-diff-view.tsx",
     "packages/editor/src/components/post-revisions-preview/revisions-canvas.jsx",
-    "packages/editor/src/components/post-revisions-preview/test/block-diff-view.jsdom.test.tsx"
+    "packages/editor/src/components/post-revisions-preview/test/block-diff-view.jsdom.test.tsx",
+    "packages/editor/src/components/collaborators-overlay/compute-selection.ts",
+    "packages/editor/src/components/collaborators-overlay/cursor-dom-utils.ts",
+    "packages/editor/src/components/collaborators-overlay/test/cursor-dom-utils.jsdom.test.ts",
+    "packages/editor/src/components/collaborators-overlay/use-block-highlighting.ts",
+    "packages/editor/src/components/collaborators-overlay/use-render-cursors.ts"
   ]
 }

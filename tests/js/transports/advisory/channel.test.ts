@@ -300,6 +300,30 @@ describe( 'advisory channel', () => {
 		delete ( window as { wp?: unknown } ).wp;
 	} );
 
+	it( 'refuses presence that is not a set of fields', async () => {
+		const a = createTab( 'tok-a', 1 );
+		const b = createTab( 'tok-b', 2 );
+		tabs = [ a, b ];
+		await connectTabs( a, b );
+
+		let state: unknown = 7;
+
+		a.channel.setPresenceSource( () => [
+			{ room: ROOM, clientId: 999, state },
+		] );
+
+		for ( state of [ 7, 'x', true, [ 'x' ] ] ) {
+			await jest.advanceTimersByTimeAsync( 250 );
+			expect( b.channel.getChannelPresence( ROOM ) ).toEqual( {} );
+		}
+
+		state = { name: 'Ana' };
+		await jest.advanceTimersByTimeAsync( 250 );
+		expect( b.channel.getChannelPresence( ROOM ) ).toEqual( {
+			999: { name: 'Ana' },
+		} );
+	} );
+
 	it( 'connects two tabs in two heartbeat hops and exchanges hello, presence, and announcements', async () => {
 		const a = createTab( 'tok-a', 1 );
 		const b = createTab( 'tok-b', 2 );

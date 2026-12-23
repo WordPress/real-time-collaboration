@@ -274,7 +274,10 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 		 */
 		public static function is_valid_payload( string $type, array $payload ): bool {
 			$is_sync_id         = static function ( $value ): bool {
-				return is_string( $value ) && '' !== $value && false === strpos( $value, '::' );
+				return WP_Intent_Log_Document::is_block_id( $value ) && false === strpos( $value, '::' );
+			};
+			$is_text_target     = static function ( $value ) use ( $is_sync_id ): bool {
+				return WP_Intent_Log_Document::ENTITY_ID === $value || $is_sync_id( $value );
 			};
 			$is_sync_id_or_null = static function ( $value ) use ( $is_sync_id ): bool {
 				return null === $value || $is_sync_id( $value );
@@ -360,7 +363,7 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 					'newBlockType' => $is_block_type,
 				),
 				'edit_text'       => array(
-					'syncId' => $is_sync_id,
+					'syncId' => $is_text_target,
 					'field'  => $is_nonempty_string,
 					'ops'    => array( 'WP_Intent_Log_Text_Ops', 'is_valid' ),
 				),

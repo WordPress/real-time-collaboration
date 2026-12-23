@@ -193,7 +193,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document_Diff' ) ) {
 				}
 				$attrs   = is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array();
 				$sync_id = $attrs['metadata']['syncId'] ?? null;
-				if ( ! is_string( $sync_id ) || '' === $sync_id ) {
+				if ( ! WP_Intent_Log_Document::is_block_id( $sync_id ) ) {
 					$attrs['metadata']           = is_array( $attrs['metadata'] ?? null ) ? $attrs['metadata'] : array();
 					$attrs['metadata']['syncId'] = wp_generate_uuid4();
 				}

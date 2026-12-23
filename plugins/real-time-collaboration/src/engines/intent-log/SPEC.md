@@ -106,7 +106,7 @@ Map family:
 - `set_attr { syncId, key, value, seenVersion }`
 - `remove_attr { syncId, key, seenVersion }`
 
-Entity family (document-level properties — title, excerpt, … — as per-name
+Entity family (document-level properties — status, slug, … — as per-name
 registers on the document itself, the entity analog of the block attr map;
 carried as `props`/`propVersions` on the document, present only once
 written so pre-entity documents canonicalize unchanged):
@@ -117,6 +117,18 @@ Concurrent writes to the SAME property hold (`property-conflict`, the
 rule-3 analog); different properties, and property-vs-block edits, always
 merge clean. Whole-value registers, not text merging: entity properties are
 short scalars where "review the loser" beats character interleaving.
+
+Entity text (the title, the excerpt, named text meta keys) is the
+exception: these are text fields of the document itself, carried as
+`entity: { fields, kinds }` and present only when the genesis document
+names them. They are edited with the text family's `edit_text`, addressed
+by the reserved id `@entity` in place of a block's `syncId`, and they
+merge and hold by the text rules. The planner works from the payloads and
+needs no rule of its own for them: the frame key is `@entity::<field>`.
+The reducer finds the holder of the text by that id, and discards an edit
+to a field the document does not name (`missing-target`). Only `edit_text`
+accepts `@entity` as its target. Block operations reject this id, and a
+saved block with this id is treated as a block with no id.
 
 Structure family:
 

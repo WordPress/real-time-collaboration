@@ -448,8 +448,8 @@ async function main() {
 		summary.serverReport = report.data.text;
 	} else {
 		console.log(
-			'  (no server-side request log — the site is not local/development ' +
-				'or lacks WP_RTC_DIAGNOSTICS)'
+			'  (no server-side request log — the site does not set ' +
+				'WP_RTC_DIAGNOSTICS to true)'
 		);
 		summary.serverReport = null;
 	}

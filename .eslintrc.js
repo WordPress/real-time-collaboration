@@ -103,7 +103,7 @@ module.exports = {
 			// packages and Testing Library, which Jest resolves from the
 			// vendored subtree (see jest.config.js), not from this
 			// package's own dependencies.
-			files: [ 'tests/js/review/**/*.{js,jsx}' ],
+			files: [ 'tests/js/review/**/*.{js,jsx}', 'tests/js/**/*.jsx' ],
 			rules: {
 				'import/no-extraneous-dependencies': 'off',
 				'import/no-unresolved': 'off',

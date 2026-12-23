@@ -1,0 +1,4 @@
+# The engine's test vectors are generator output (tests/tools/), kept in
+# two copies. GitHub folds generated files in a diff.
+tests/js/engines/intent-log/test-vectors/*.json linguist-generated=true
+tests/phpunit/test-vectors/*.json linguist-generated=true

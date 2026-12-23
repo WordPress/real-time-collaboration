@@ -100,6 +100,16 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_genesis_replaces_the_reserved_entity_id_and_preserves_other_metadata() {
+		$content = '<!-- wp:paragraph {"metadata":{"syncId":"@entity","name":"Keep me"}} --><p>Hi</p><!-- /wp:paragraph -->';
+		$post_id = self::factory()->post->create( array( 'post_content' => $content ) );
+		$doc     = self::snapshot_doc( self::engine(), 'postType/post:' . $post_id );
+		$block   = $doc['root'][0];
+
+		$this->assertSame( WP_Intent_Log_Planner::genesis_sync_id( $post_id, 0, array( 0 ) ), $block['syncId'] );
+		$this->assertSame( array( 'name' => 'Keep me' ), $block['attrs']['metadata'] );
+	}
+
 	public function test_genesis_honors_existing_sync_id_and_preserves_other_metadata() {
 		$content = '<!-- wp:paragraph {"metadata":{"syncId":"authored-id","name":"Keep me"},"align":"wide"} -->' . "\n<p>Hi</p>\n<!-- /wp:paragraph -->";
 		$post_id = self::factory()->post->create( array( 'post_content' => $content ) );
@@ -134,8 +144,12 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 		$doc   = self::snapshot_doc( self::engine(), 'postType/post:' . $post_id );
 		$props = $doc['props'];
 
-		$this->assertSame( 'Seeded title', $props['title'] );
-		$this->assertSame( 'Seeded excerpt', $props['excerpt'] );
+		// The title and the excerpt are text fields of the document, not
+		// properties (see wpIntentLogEntityText.php).
+		$this->assertArrayNotHasKey( 'title', $props );
+		$this->assertArrayNotHasKey( 'excerpt', $props );
+		$this->assertSame( 'Seeded title', $doc['entity']['fields']['title']['text'] );
+		$this->assertSame( 'Seeded excerpt', $doc['entity']['fields']['excerpt']['text'] );
 		$this->assertSame( 'publish', $props['status'] );
 		$this->assertSame( $post->post_name, $props['slug'] );
 		$this->assertSame( $post->comment_status, $props['comment_status'] );
@@ -255,7 +269,7 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 		$props = $doc['props'];
 
 		// The stored placeholder title never reaches collaborators.
-		$this->assertSame( '', $props['title'] );
+		$this->assertSame( '', $doc['entity']['fields']['title']['text'] );
 		// An auto-draft status is invalid in the editor and never syncs.
 		$this->assertArrayNotHasKey( 'status', $props );
 		// An empty slug means the auto-generated default.
@@ -282,8 +296,9 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 		$this->assertArrayNotHasKey( 'format', $props );
 		$this->assertArrayNotHasKey( 'sticky', $props );
 		$this->assertArrayNotHasKey( 'excerpt', $props );
+		$this->assertArrayNotHasKey( 'excerpt', $doc['entity']['fields'] );
 		// Pages support title, and template is universal.
-		$this->assertSame( 'A page', $props['title'] );
+		$this->assertSame( 'A page', $doc['entity']['fields']['title']['text'] );
 		$this->assertSame( '', $props['template'] );
 	}
 

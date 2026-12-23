@@ -38,6 +38,28 @@ export interface TransportSessionExtensions {
 	 * omit this are re-bootstrapped blindly.
 	 */
 	onRoomRestart?: ( updates: EngineUpdate[] ) => RoomRestartDecision;
+
+	/*
+	 * Carets: where this person is in the text. A caret is never stored.
+	 * A transport that can carry one hands it straight to the other tabs
+	 * of the room, and never reads it. A session without the three
+	 * members below has no carets.
+	 */
+
+	/** This tab's caret as it is now, or null when it has none to share. */
+	getCaretToSend?: () => object | null;
+
+	/**
+	 * Subscribes to "the caret changed and should be sent", replacing any
+	 * earlier listener. Null detaches.
+	 */
+	onCaretWaiting?: ( listener: ( () => void ) | null ) => void;
+
+	/**
+	 * Hands over another tab's caret. Null removes that tab's caret. The
+	 * session checks the content itself.
+	 */
+	receiveCaret?: ( clientId: number, state: object | null ) => void;
 }
 
 export type TransportSessionCodec = EngineSessionCodec &

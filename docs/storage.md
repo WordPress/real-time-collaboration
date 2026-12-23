@@ -117,5 +117,5 @@ be created, the post-meta default stays and an admin notice says to run
 registered under WP-CLI (`reset` deletes every room and keeps the
 tables). `wp collaboration rooms list` and
 `wp collaboration rooms inspect <room> [--rows=N] [--materialize]`
-dump room state read-only, on local or development sites or with the
-`WP_RTC_DIAGNOSTICS` constant.
+dump room state read-only, when the `WP_RTC_DIAGNOSTICS` constant is
+true.

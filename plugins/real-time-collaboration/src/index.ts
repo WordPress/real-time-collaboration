@@ -17,11 +17,14 @@
 /**
  * Internal dependencies
  */
+import { fieldCaret, showAreaCarets, watchAreas } from './editor/areas';
+import { blockCaret } from './editor/block-caret';
 import {
 	isComposing,
 	isTypingIn,
 	readEditorBlock,
 	watchComposition,
+	watchDeselect,
 } from './editor/editor-state';
 import { createIntentLogProvider } from './editor/provider';
 import { registerEngineWithEditor } from './editor/register';
@@ -33,8 +36,11 @@ import { registerConflictSource } from './review';
 import { createHttpPollingProvider } from './transports/http-polling/http-polling-provider';
 import { createWebSocketProvider } from './transports/websocket/websocket-provider';
 import { bootstrapSlowAwareness } from './awareness';
+import { readSlowAwarenessSettings } from './awareness/settings';
 import { registerSyncEngine } from './registry/engines';
 import { registerSyncTransport } from './registry/transports';
+
+const liveCarets = 0 === readSlowAwarenessSettings().intervalMs;
 
 // The engine: how edits from several people are combined.
 registerSyncEngine( {
@@ -45,6 +51,13 @@ registerSyncEngine( {
 			isComposing,
 			isTypingIn,
 			readEditorBlock,
+			watchDeselect,
+			watchAreas,
+			fieldCaret,
+			blockCaret,
+			// The two kinds of presence are exclusive: live carets, or
+			// (with an awareness interval set) the block each person is in.
+			liveCarets,
 		} );
 
 		// The review screens show the edits this engine set aside.
@@ -75,3 +88,8 @@ registerEngineWithEditor();
 // Slow awareness (block presence on a slow cadence), when the site has
 // turned it on. See src/awareness/.
 bootstrapSlowAwareness();
+
+// The carets Gutenberg's overlay cannot draw: the ones outside the blocks.
+if ( liveCarets ) {
+	showAreaCarets();
+}

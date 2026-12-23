@@ -6,7 +6,7 @@
 /**
  * WordPress dependencies
  */
-import { dispatch, select, subscribe } from '@wordpress/data';
+import { dispatch } from '@wordpress/data';
 
 /**
  * Internal dependencies
@@ -18,30 +18,13 @@ import {
 } from './channels/sync-channel';
 import type { AwarenessHost } from './channels/sync-channel';
 import { createPresencePublisher } from './publisher';
-import { getRegisteredAwareness, onAwarenessRegistered } from './registry';
+import { selectStore, withPostAwareness } from './post-awareness';
 import { store } from './store';
 import type { SlowAwarenessSettings } from './types';
 
-interface EditorStoreSelectors {
-	getCurrentPostId: () => number | null | undefined;
-	getCurrentPostType: () => string | null | undefined;
-}
-
 /**
- * A registered store's selectors, narrowed to the slice this module reads
- * (`select` types a store named by string as an open record).
- *
- * @param name Store name.
- * @return The selectors, or undefined before the store is registered.
- */
-function selectStore< Selectors >( name: string ): Selectors | undefined {
-	return select( name ) as Selectors | undefined;
-}
-
-/**
- * Starts slow awareness for the editor on this page. Waits for the editor
- * to know its post and for the engine to have created the post's awareness
- * instance, then runs until stopped.
+ * Starts slow awareness for the editor on this page, as soon as the post's
+ * presence object is there, and runs until stopped.
  *
  * @param settings The mode settings (interval).
  * @return A stop function.
@@ -49,44 +32,15 @@ function selectStore< Selectors >( name: string ): Selectors | undefined {
 export function startSlowAwareness(
 	settings: SlowAwarenessSettings
 ): () => void {
-	let stopped = false;
-	let stopSession: ( () => void ) | null = null;
-
-	function tryStart(): void {
-		if ( stopped || stopSession ) {
-			return;
-		}
-		const editor = selectStore< EditorStoreSelectors >( 'core/editor' );
+	return withPostAwareness( ( awareness ) => {
 		const reader = selectStore< BlockTreeReader >( 'core/block-editor' );
-		if ( ! editor || ! reader ) {
-			return;
-		}
-		const postId = editor.getCurrentPostId();
-		const postType = editor.getCurrentPostType();
-		if ( ! postId || ! postType ) {
-			return;
-		}
-		const awareness = getRegisteredAwareness(
-			`postType/${ postType }`,
-			String( postId )
-		);
-		if ( ! awareness ) {
-			return;
-		}
-		stopSession = startSession( settings, awareness, reader );
-	}
 
-	const unsubscribeEditor = subscribe( tryStart, 'core/editor' );
-	const unsubscribeRegistry = onAwarenessRegistered( tryStart );
-	tryStart();
+		if ( ! reader ) {
+			return () => {};
+		}
 
-	return () => {
-		stopped = true;
-		unsubscribeEditor();
-		unsubscribeRegistry();
-		stopSession?.();
-		stopSession = null;
-	};
+		return startSession( settings, awareness, reader );
+	} );
 }
 
 function startSession(

@@ -7,6 +7,7 @@
  * are invertible from the document before them; atomic groups via txnId.
  */
 
+import { isBlockId } from './document.js';
 import { isValid as isValidOps } from './text-ops.js';
 
 /** @typedef {import('./engine-types').IntentEnvelope} IntentEnvelope */
@@ -52,7 +53,7 @@ export const IntentTypes = {
 /** @type {PayloadPredicate} */
 const isString = ( v ) => typeof v === 'string' && v.length > 0;
 /** @type {PayloadPredicate} */
-const isStringOrNull = ( v ) => v === null || isString( v );
+const isBlockIdOrNull = ( v ) => v === null || isBlockId( v );
 /** @type {PayloadPredicate} */
 const isNonNegativeInt = ( v ) =>
 	Number.isInteger( v ) && /** @type {number} */ ( v ) >= 0;
@@ -72,7 +73,7 @@ function isBlockPayload( block ) {
 	if ( ! block || typeof block !== 'object' ) {
 		return false;
 	}
-	if ( ! isString( block.syncId ) || ! isString( block.blockType ) ) {
+	if ( ! isBlockId( block.syncId ) || ! isString( block.blockType ) ) {
 		return false;
 	}
 	if ( block.children && ! block.children.every( isBlockPayload ) ) {
@@ -84,13 +85,13 @@ function isBlockPayload( block ) {
 /** @type {Record<string, Record<string, PayloadPredicate>>} */
 const PAYLOAD_SCHEMAS = {
 	[ IntentTypes.SET_ATTR ]: {
-		syncId: isString,
+		syncId: isBlockId,
 		key: isString,
 		value: isAny,
 		seenVersion: isNonNegativeInt,
 	},
 	[ IntentTypes.REMOVE_ATTR ]: {
-		syncId: isString,
+		syncId: isBlockId,
 		key: isString,
 		seenVersion: isNonNegativeInt,
 	},
@@ -101,31 +102,31 @@ const PAYLOAD_SCHEMAS = {
 	},
 	[ IntentTypes.INSERT_BLOCK ]: {
 		block: isBlockPayload,
-		parentId: isStringOrNull,
-		afterSiblingId: isStringOrNull,
+		parentId: isBlockIdOrNull,
+		afterSiblingId: isBlockIdOrNull,
 	},
 	[ IntentTypes.REMOVE_BLOCK ]: {
-		syncId: isString,
+		syncId: isBlockId,
 	},
 	[ IntentTypes.MOVE_BLOCK ]: {
-		syncId: isString,
-		newParentId: isStringOrNull,
-		afterSiblingId: isStringOrNull,
+		syncId: isBlockId,
+		newParentId: isBlockIdOrNull,
+		afterSiblingId: isBlockIdOrNull,
 	},
 	[ IntentTypes.SPLIT_BLOCK ]: {
-		syncId: isString,
+		syncId: isBlockId,
 		field: isString,
 		offset: isNonNegativeInt,
-		newSyncId: isString,
+		newSyncId: isBlockId,
 	},
 	[ IntentTypes.MERGE_BLOCKS ]: {
-		survivorId: isString,
-		absorbedId: isString,
+		survivorId: isBlockId,
+		absorbedId: isBlockId,
 		field: isString,
 		joinOffset: isNonNegativeInt,
 	},
 	[ IntentTypes.TRANSFORM_BLOCK ]: {
-		syncId: isString,
+		syncId: isBlockId,
 		newBlockType: isString,
 	},
 	[ IntentTypes.EDIT_TEXT ]: {
@@ -134,7 +135,7 @@ const PAYLOAD_SCHEMAS = {
 		ops: isValidOps,
 	},
 	[ IntentTypes.SET_TEXT ]: {
-		syncId: isString,
+		syncId: isBlockId,
 		field: isString,
 		newText: isText,
 		seenVersion: isNonNegativeInt,

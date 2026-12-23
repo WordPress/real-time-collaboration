@@ -40,10 +40,13 @@ describe( 'frozen planner vectors (JS replay)', () => {
 	for ( const vectorCase of vectors.cases ) {
 		it( `reproduces: ${ vectorCase.name }`, () => {
 			const server = createServer(
-				makeGenesisDoc( {
-					postId: vectorCase.genesis.postId,
-					revisionId: vectorCase.genesis.revisionId,
-				} )
+				makeGenesisDoc(
+					{
+						postId: vectorCase.genesis.postId,
+						revisionId: vectorCase.genesis.revisionId,
+					},
+					vectorCase.genesis.entity
+				)
 			);
 			for ( const batch of vectorCase.batches ) {
 				serverIngestBatch( server, batch );
