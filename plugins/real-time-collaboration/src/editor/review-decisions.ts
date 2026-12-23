@@ -576,7 +576,7 @@ export function createReviewDecisions(
 					// A text field of the post is brought to the chosen
 					// text by the edits that change the current text into
 					// it.
-					const intents = captureTextField(
+					const { intents } = captureTextField(
 						doc,
 						record.property,
 						kind,

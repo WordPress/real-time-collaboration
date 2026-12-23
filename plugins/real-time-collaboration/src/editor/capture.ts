@@ -82,6 +82,8 @@ export interface CapturedIntent {
 	txnId?: string;
 	type: string;
 	payload: Record< string, unknown >;
+	/** A field that saves on blur can still show an earlier document. */
+	baseSeq?: number;
 }
 
 /**

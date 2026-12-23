@@ -173,7 +173,7 @@ export interface IntentLogSession extends EngineSessionCodec {
 
 	/**
 	 * Queues edits worked out on the stored document at an older
-	 * position: the reverse of an accepted edit, for undo. Each is moved
+	 * position, for undo or a field that saves on blur. Each is moved
 	 * past everything stored since, and past this tab's unanswered edits.
 	 * `seq` is clamped into the history the replica still holds.
 	 */
@@ -215,10 +215,12 @@ export interface IntentLogSession extends EngineSessionCodec {
 	/**
 	 * Pins the replica's log retention at (or below) a seq the undo stack
 	 * may still derive inverses from, independent of the shown seq.
-	 * `null` releases the pin. The effective retention floor is the MINIMUM
-	 * of the shown seq and this pin.
+	 * `null` releases the pin.
 	 */
 	setUndoRetainSeq: ( seq: number | null ) => void;
+
+	/** Keep the history needed to merge a field that saves on blur. */
+	setFieldRetainSeq: ( seq: number | null ) => void;
 
 	/**
 	 * The document at an absolute log position within the retained window —
@@ -775,6 +777,8 @@ export function createIntentLogSession(
 		setUndoRetainSeq: ( seq ) => {
 			replica.setUndoRetainSeq( seq );
 		},
+
+		setFieldRetainSeq: ( seq ) => replica.setFieldRetainSeq( seq ),
 
 		getDocumentAt: ( seq ) => {
 			const client = replica.getClient();

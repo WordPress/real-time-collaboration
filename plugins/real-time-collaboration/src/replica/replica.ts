@@ -479,6 +479,7 @@ export interface Replica {
 
 	setShownSeq: ( seq: number ) => void;
 	setUndoRetainSeq: ( seq: number | null ) => void;
+	setFieldRetainSeq: ( seq: number | null ) => void;
 	getBootstrapSeq: () => number | null;
 	getProposals: () => IntentLogProposal[];
 	getOpenProposals: () => IntentLogProposal[];
@@ -516,10 +517,11 @@ export function createReplica(
 	let togetherDepth = 0;
 	let heldAnnouncement: number | null = null;
 	/*
-	 * The undo history's retention pin, kept apart from shownSeq: neither
-	 * can make the replica drop rows the other still needs.
+	 * The undo stack and a field that saves on blur can each need
+	 * history older than the document the editor shows.
 	 */
 	let undoRetainSeq: number | null = null;
+	let fieldRetainSeq: number | null = null;
 
 	/*
 	 * The review items that are open, and the ones this tab decided and
@@ -835,15 +837,18 @@ export function createReplica(
 	/**
 	 * Works out how much history the core must keep beyond what it needs
 	 * itself (the core keeps the rows since the document the editor shows):
-	 * back to the undo history's pin, and to the base of every open review
-	 * item (review rebuilds what the author started from).
+	 * back to the oldest document needed for undo, a field that saves
+	 * on blur, or an open review item.
 	 */
 	const applyRetention = (): void => {
 		if ( ! client ) {
 			return;
 		}
 
-		let floor = undoRetainSeq ?? Infinity;
+		let floor = Math.min(
+			undoRetainSeq ?? Infinity,
+			fieldRetainSeq ?? Infinity
+		);
 
 		for ( const proposal of proposals ) {
 			if ( decidedIds.has( proposal.intent.intentId ) ) {
@@ -1990,6 +1995,11 @@ export function createReplica(
 
 		setUndoRetainSeq: ( seq ) => {
 			undoRetainSeq = seq;
+			applyRetention();
+		},
+
+		setFieldRetainSeq: ( seq ) => {
+			fieldRetainSeq = seq;
 			applyRetention();
 		},
 
