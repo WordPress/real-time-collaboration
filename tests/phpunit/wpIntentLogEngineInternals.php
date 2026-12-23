@@ -100,6 +100,16 @@ class Tests_Collaboration_WpIntentLogEngineInternals extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_genesis_replaces_the_reserved_entity_id_and_preserves_other_metadata() {
+		$content = '<!-- wp:paragraph {"metadata":{"syncId":"@entity","name":"Keep me"}} --><p>Hi</p><!-- /wp:paragraph -->';
+		$post_id = self::factory()->post->create( array( 'post_content' => $content ) );
+		$doc     = self::snapshot_doc( self::engine(), 'postType/post:' . $post_id );
+		$block   = $doc['root'][0];
+
+		$this->assertSame( WP_Intent_Log_Planner::genesis_sync_id( $post_id, 0, array( 0 ) ), $block['syncId'] );
+		$this->assertSame( array( 'name' => 'Keep me' ), $block['attrs']['metadata'] );
+	}
+
 	public function test_genesis_honors_existing_sync_id_and_preserves_other_metadata() {
 		$content = '<!-- wp:paragraph {"metadata":{"syncId":"authored-id","name":"Keep me"},"align":"wide"} -->' . "\n<p>Hi</p>\n<!-- /wp:paragraph -->";
 		$post_id = self::factory()->post->create( array( 'post_content' => $content ) );

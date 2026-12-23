@@ -126,8 +126,9 @@ by the reserved id `@entity` in place of a block's `syncId`, and they
 merge and hold by the text rules. The planner works from the payloads and
 needs no rule of its own for them: the frame key is `@entity::<field>`.
 The reducer finds the holder of the text by that id, and discards an edit
-to a field the document does not name (`missing-target`). No structure
-intent reaches entity text: it is never split, merged, moved or removed.
+to a field the document does not name (`missing-target`). Only `edit_text`
+accepts `@entity` as its target. Block operations reject this id, and a
+saved block with this id is treated as a block with no id.
 
 Structure family:
 

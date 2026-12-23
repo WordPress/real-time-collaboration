@@ -117,6 +117,45 @@ class Tests_Collaboration_WpIntentLogPlanner extends WP_UnitTestCase {
 		}
 	}
 
+	public function test_only_edit_text_can_address_the_entity() {
+		$reserved = array(
+			'syncId'    => '@entity',
+			'blockType' => 'core/paragraph',
+		);
+		$insert   = array(
+			'block'          => $reserved,
+			'parentId'       => null,
+			'afterSiblingId' => null,
+		);
+		$this->assertFalse( WP_Intent_Log_Planner::is_valid_payload( 'insert_block', $insert ) );
+
+		$insert['block']['syncId'] = 'block@site';
+		$this->assertTrue( WP_Intent_Log_Planner::is_valid_payload( 'insert_block', $insert ) );
+
+		$insert['block']['children'] = array( $reserved );
+		$this->assertFalse( WP_Intent_Log_Planner::is_valid_payload( 'insert_block', $insert ) );
+
+		unset( $insert['block']['children'] );
+		$insert['parentId'] = '@entity';
+		$this->assertFalse( WP_Intent_Log_Planner::is_valid_payload( 'insert_block', $insert ) );
+
+		$split = array(
+			'syncId'    => 'p1',
+			'field'     => 'content',
+			'offset'    => 1,
+			'newSyncId' => '@entity',
+		);
+		$this->assertFalse( WP_Intent_Log_Planner::is_valid_payload( 'split_block', $split ) );
+		$this->assertFalse( WP_Intent_Log_Planner::is_valid_payload( 'remove_block', array( 'syncId' => '@entity' ) ) );
+
+		$edit = array(
+			'syncId' => '@entity',
+			'field'  => 'title',
+			'ops'    => array( array( 'insert' => 'Hello' ) ),
+		);
+		$this->assertTrue( WP_Intent_Log_Planner::is_valid_payload( 'edit_text', $edit ) );
+	}
+
 	public function test_planner_reproduces_every_frozen_transcript() {
 		$vectors = self::load_vectors( 'planner.json' );
 		$this->assertNotEmpty( $vectors['cases'] );

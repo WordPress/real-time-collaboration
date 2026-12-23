@@ -290,6 +290,12 @@ class Tests_Collaboration_WpIntentLogDocumentDiff extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<p>Hello world, this is the first graf, typed by a person</p>', $result['content'] );
 	}
 
+	public function test_a_new_block_with_the_reserved_entity_id_gets_a_fresh_id() {
+		$content = '<!-- wp:paragraph {"metadata":{"syncId":"@entity"}} --><p>Hi</p><!-- /wp:paragraph -->';
+		$blocks  = WP_Intent_Log_Document_Diff::name_new_blocks( parse_blocks( $content ) );
+		$this->assertTrue( wp_is_uuid( $blocks[0]['attrs']['metadata']['syncId'], 4 ) );
+	}
+
 	public function test_a_block_without_an_id_is_inserted_and_its_neighbours_stay() {
 		list( $post_id, $room ) = $this->make_room();
 		$read                   = self::read( $post_id );

@@ -115,14 +115,24 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		/**
 		 * The reserved id of the entity's own text fields (the title, the
 		 * excerpt, a text meta key). They are kept outside the block list,
-		 * in `$doc['entity']`, and a text edit finds them by this id. No
-		 * block can have it: a block id is base64url or a UUID, and neither
-		 * holds an `@`.
+		 * in `$doc['entity']`, and only `edit_text` can address them by this id.
 		 *
 		 * @since n.e.x.t
 		 * @var string
 		 */
 		const ENTITY_ID = '@entity';
+
+		/**
+		 * Checks a block id from a payload or saved block.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param mixed $value Candidate block id.
+		 * @return bool Whether the id belongs to a block.
+		 */
+		public static function is_block_id( $value ): bool {
+			return is_string( $value ) && '' !== $value && self::ENTITY_ID !== $value;
+		}
 
 		/**
 		 * Normalizes a field spec.

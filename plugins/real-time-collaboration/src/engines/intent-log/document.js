@@ -72,10 +72,17 @@ export const DEFAULT_FIELD = 'content';
 /**
  * The reserved id of the entity's own text fields (the title, the excerpt,
  * a text meta key). They are kept outside the block list, in `doc.entity`,
- * and a text edit finds them by this id. No block can have it: a block id
- * is base64url or a UUID, and neither holds an `@`.
+ * and only `edit_text` can address them by this id.
  */
 export const ENTITY_ID = '@entity';
+
+/**
+ * @param {unknown} value Candidate block id from a payload or saved block.
+ * @return {value is string} Whether the id belongs to a block.
+ */
+export function isBlockId( value ) {
+	return typeof value === 'string' && value.length > 0 && value !== ENTITY_ID;
+}
 
 /**
  * Creates a field node from a loose spec.

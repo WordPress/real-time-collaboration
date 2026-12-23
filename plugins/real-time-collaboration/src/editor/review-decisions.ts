@@ -24,6 +24,7 @@ import type {
 import {
 	deriveIntents,
 	engineDocumentToBlocks,
+	savedSyncId,
 	type BridgeBlock,
 	type RawContentAdapter,
 	type RichTextFieldsResolver,
@@ -79,28 +80,6 @@ export interface ReviewDecisions extends EntityConflicts {
 }
 
 /**
- * The lasting id a block carries in its attributes, if any.
- *
- * @param block The block.
- * @return The id.
- */
-function syncIdOf( block: BridgeBlock ): string | undefined {
-	const { metadata } = block.attributes;
-
-	if ( ! metadata || 'object' !== typeof metadata ) {
-		return undefined;
-	}
-
-	const syncId = 'syncId' in metadata ? metadata.syncId : undefined;
-
-	if ( 'string' === typeof syncId ) {
-		return syncId;
-	}
-
-	return undefined;
-}
-
-/**
  * The blocks that carry the given ids, at any depth, in the order of the
  * ids.
  *
@@ -112,7 +91,7 @@ function pickBlocksById( blocks: BridgeBlock[], ids: string[] ): BridgeBlock[] {
 	const found = new Map< string, BridgeBlock >();
 	const walk = ( list: BridgeBlock[] ) => {
 		for ( const block of list ) {
-			const syncId = syncIdOf( block );
+			const syncId = savedSyncId( block );
 
 			if ( syncId && ids.includes( syncId ) && ! found.has( syncId ) ) {
 				found.set( syncId, block );
@@ -188,7 +167,7 @@ function replaceBlocksInTree(
 		const out: BridgeBlock[] = [];
 
 		for ( const block of list ) {
-			const syncId = syncIdOf( block );
+			const syncId = savedSyncId( block );
 
 			if ( syncId && ids.includes( syncId ) ) {
 				if ( ! placed ) {
@@ -224,7 +203,7 @@ function replaceBlocksInTree(
 
 	const intoParent = ( list: BridgeBlock[] ): BridgeBlock[] =>
 		list.map( ( block ) => {
-			if ( syncIdOf( block ) === slot.parentId ) {
+			if ( savedSyncId( block ) === slot.parentId ) {
 				return {
 					...block,
 					innerBlocks: insertInto( block.innerBlocks ),

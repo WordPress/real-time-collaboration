@@ -17,6 +17,7 @@ import {
 	applyDerivedIntents,
 	deriveIntents,
 	engineDocumentToBlocks,
+	savedSyncId,
 	type BridgeBlock,
 } from '../engines/intent-log-bridge';
 import {
@@ -855,19 +856,8 @@ export function createIntentLogProvider(
 					return saved;
 				}
 
-				const metadata =
-					options.readEditorBlock?.( clientId )?.attributes.metadata;
-
-				if (
-					metadata &&
-					'object' === typeof metadata &&
-					'syncId' in metadata &&
-					'string' === typeof metadata.syncId
-				) {
-					return metadata.syncId;
-				}
-
-				return undefined;
+				const block = options.readEditorBlock?.( clientId );
+				return block ? savedSyncId( block ) : undefined;
 			},
 		};
 		const captureBlocks = (

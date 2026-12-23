@@ -104,6 +104,18 @@ describe( 'intent-log bridge', () => {
 			} );
 		} );
 
+		it( 'replaces the reserved entity id when importing a block', () => {
+			const minted = new Set< string >();
+			const spec = blockToEngineSpec(
+				paragraph( '@entity', 'Hello' ),
+				undefined,
+				minted
+			);
+
+			expect( spec.syncId ).not.toBe( '@entity' );
+			expect( minted.has( spec.syncId ) ).toBe( true );
+		} );
+
 		it( 'converts rich-text values through the codec and mints ids for new blocks', () => {
 			const spec = blockToEngineSpec( {
 				name: 'core/paragraph',

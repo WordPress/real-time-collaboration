@@ -2620,9 +2620,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$attrs      = is_array( $block['attrs'] ) ? $block['attrs'] : array();
 
 				$sync_id = $attrs['metadata']['syncId'] ?? null;
-				if ( ! is_string( $sync_id ) || '' === $sync_id ) {
+				if ( ! WP_Intent_Log_Document::is_block_id( $sync_id ) ) {
 					$sync_id = WP_Intent_Log_Planner::genesis_sync_id( $post_id, 0, $block_path );
-				} else {
+				}
+				if ( isset( $attrs['metadata']['syncId'] ) ) {
 					unset( $attrs['metadata']['syncId'] );
 					if ( array() === $attrs['metadata'] ) {
 						unset( $attrs['metadata'] );
