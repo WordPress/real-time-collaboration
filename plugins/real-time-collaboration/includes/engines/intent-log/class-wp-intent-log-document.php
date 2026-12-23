@@ -117,7 +117,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		 * excerpt, a text meta key). They are kept outside the block list,
 		 * in `$doc['entity']`, and only `edit_text` can address them by this id.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.3.0
 		 * @var string
 		 */
 		const ENTITY_ID = '@entity';
@@ -125,7 +125,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		/**
 		 * Checks a block id from a payload or saved block.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.3.0
 		 *
 		 * @param mixed $value Candidate block id.
 		 * @return bool Whether the id belongs to a block.
@@ -226,7 +226,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		 *
 		 * @since 7.2.0
 		 *
-		 * @since n.e.x.t Added the `$entity` parameter.
+		 * @since 0.3.0 Added the `$entity` parameter.
 		 *
 		 * @param array $blocks Root block specs.
 		 * @param array $props  Entity properties ( name => value ).
@@ -421,7 +421,7 @@ if ( ! class_exists( 'WP_Intent_Log_Document' ) ) {
 		 * Canonical form of a set of text fields: names sorted, and the
 		 * format spans of each field sorted.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.3.0
 		 *
 		 * @param array $source Fields by name.
 		 * @return array Canonical fields.

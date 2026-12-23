@@ -821,7 +821,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * deletion or a merge can form markup without inserting a tag.
 		 * Later edits to the same field depend on the held text.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.3.0
 		 *
 		 * @param array $rows Planned rows, in order.
 		 * @param array $doc  Document before the batch.
@@ -919,7 +919,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * may have joined after the server trimmed the author's base. The
 		 * offsets include the author's earlier edits in this request.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.3.0
 		 *
 		 * @param array    $units    Edits in authoring order.
 		 * @param int      $head_seq Room position before these edits.
@@ -2587,7 +2587,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * They are kept apart from the other properties, which are
 		 * replaced as a whole.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.3.0
 		 *
 		 * @param WP_Post $post  The room's post.
 		 * @param array   $props The post's properties.
