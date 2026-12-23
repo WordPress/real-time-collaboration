@@ -166,17 +166,16 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 
 			/*
 			 * Diagnostics are development tools, deliberately kept OUT of the
-			 * production path: these files only load on local/development
-			 * sites (wp-env reports 'local'), or when a site opts in
-			 * explicitly by defining the WP_RTC_DIAGNOSTICS
-			 * constant. The room CLI is WP-CLI-only; session capture and the
-			 * per-request benchmark log hook web requests too (both are
-			 * no-ops until a capture session is started / a request carries
-			 * the X-RTC-Test tag).
+			 * production path: these files only load when a site sets the
+			 * WP_RTC_DIAGNOSTICS constant to true, as this repo's wp-env
+			 * configs do. The environment type does not count, because hosted
+			 * sites can report 'development' too. The room CLI is WP-CLI-only;
+			 * session capture and the per-request benchmark log hook web
+			 * requests too (both are no-ops until a capture session is
+			 * started / a request carries the X-RTC-Test tag). The check is
+			 * strict, so the string 'false' does not turn them on.
 			 */
-			$diagnostics_allowed = in_array( wp_get_environment_type(), array( 'local', 'development' ), true )
-				|| ( defined( 'WP_RTC_DIAGNOSTICS' ) && WP_RTC_DIAGNOSTICS );
-			if ( $diagnostics_allowed ) {
+			if ( defined( 'WP_RTC_DIAGNOSTICS' ) && true === WP_RTC_DIAGNOSTICS ) {
 				$diagnostics = WP_RTC_PATH . 'includes/diagnostics/';
 				require_once $diagnostics . 'class-wp-rtc-request-log.php';
 				require_once $diagnostics . 'class-wp-rtc-session-capture.php';

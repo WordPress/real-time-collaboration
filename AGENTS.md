@@ -184,7 +184,8 @@ Test traps:
   `wp collaboration capture start|stop|list|export|drop` records real
   sessions for `tests/debugging/replay/`, and requests tagged
   `X-RTC-Test: 1` get per-request server metrics
-  (`wp collaboration bench-log report`).
+  (`wp collaboration bench-log report`). All but `storage status` need
+  the `WP_RTC_DIAGNOSTICS` constant, which both wp-env configs set.
 - The fuzzer writes `summary.md` with failure signatures and replay
   commands; `--shrink` bisects a failure; `RTC_FUZZ_LOG_SYNC=1` captures
   wire summaries. `tests/tools/observe-two-tab-sync.mjs` is the manual
