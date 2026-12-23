@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.3.0](https://github.com/WordPress/real-time-collaboration/compare/v0.2.1...v0.3.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* Treat post title, excerpt and named meta fields as mergeable text ([#218](https://github.com/WordPress/real-time-collaboration/issues/218))
+* Implement live cursors for intent-log ([#213](https://github.com/WordPress/real-time-collaboration/issues/213))
+
+### Features
+
+* Implement live cursors for intent-log ([#213](https://github.com/WordPress/real-time-collaboration/issues/213)) ([19abefe](https://github.com/WordPress/real-time-collaboration/commit/19abefeb8fa6cac4515b02a19e1729251971d30b))
+* Keep caret position, show who is editing in post text fields ([#219](https://github.com/WordPress/real-time-collaboration/issues/219)) ([2952896](https://github.com/WordPress/real-time-collaboration/commit/2952896d60883ddae115f108ee71110d3fbaebb4))
+* Support text fields outside blocks ([#217](https://github.com/WordPress/real-time-collaboration/issues/217)) ([6067d0c](https://github.com/WordPress/real-time-collaboration/commit/6067d0cbae8592e2f7bd0d596e6e6d9f707183d5))
+* Treat post title, excerpt and named meta fields as mergeable text ([#218](https://github.com/WordPress/real-time-collaboration/issues/218)) ([bd18e62](https://github.com/WordPress/real-time-collaboration/commit/bd18e62f1ed9b5ef360c75a176b4e222b258d7c9))
+
+
+### Bug Fixes
+
+* load diagnostics only when WP_RTC_DIAGNOSTICS is true ([#221](https://github.com/WordPress/real-time-collaboration/issues/221)) ([0bf1a0f](https://github.com/WordPress/real-time-collaboration/commit/0bf1a0fa3248bb7f05fa7977109c134d6ecf3b83))
+
+
+### Code Refactoring
+
+* render conflict diffs with the editor's diff hook and resources component ([#211](https://github.com/WordPress/real-time-collaboration/issues/211)) ([25d1310](https://github.com/WordPress/real-time-collaboration/commit/25d1310a9dc40d1853bc33e2dbf19abd00235464))
+
 ## [0.2.1](https://github.com/WordPress/real-time-collaboration/compare/v0.2.0...v0.2.1) (2026-12-15)
 
 

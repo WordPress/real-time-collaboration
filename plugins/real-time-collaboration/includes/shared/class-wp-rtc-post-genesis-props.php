@@ -154,7 +154,7 @@ if ( ! class_exists( 'WP_RTC_Post_Genesis_Props' ) ) {
 		 * A text field whose value is markup: `&amp;` is one letter and a
 		 * tag is a format. The title is one.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.3.0
 		 * @var string
 		 */
 		const TEXT_KIND_RICH = 'rich';
@@ -163,7 +163,7 @@ if ( ! class_exists( 'WP_RTC_Post_Genesis_Props' ) ) {
 		 * A text field whose value is taken letter for letter. The excerpt
 		 * is one.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.3.0
 		 * @var string
 		 */
 		const TEXT_KIND_PLAIN = 'plain';
@@ -179,7 +179,7 @@ if ( ! class_exists( 'WP_RTC_Post_Genesis_Props' ) ) {
 		 * The answer is stored in the room's first document, so every
 		 * browser in the room agrees on it for as long as the room lives.
 		 *
-		 * @since n.e.x.t
+		 * @since 0.3.0
 		 *
 		 * @param WP_Post $post  The room's post.
 		 * @param array   $props The post's properties, from for_post().
@@ -213,7 +213,7 @@ if ( ! class_exists( 'WP_RTC_Post_Genesis_Props' ) ) {
 			 * letter for letter, as an `input` or a `textarea` holds it.
 			 * `rich` reads it as markup, as a rich text field holds it.
 			 *
-			 * @since n.e.x.t
+			 * @since 0.3.0
 			 *
 			 * @param array   $fields Property name => kind.
 			 * @param WP_Post $post   The room's post.
