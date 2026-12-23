@@ -149,5 +149,90 @@ if ( ! class_exists( 'WP_RTC_Post_Genesis_Props' ) ) {
 
 			return $props;
 		}
+
+		/**
+		 * A text field whose value is markup: `&amp;` is one letter and a
+		 * tag is a format. The title is one.
+		 *
+		 * @since n.e.x.t
+		 * @var string
+		 */
+		const TEXT_KIND_RICH = 'rich';
+
+		/**
+		 * A text field whose value is taken letter for letter. The excerpt
+		 * is one.
+		 *
+		 * @since n.e.x.t
+		 * @var string
+		 */
+		const TEXT_KIND_PLAIN = 'plain';
+
+		/**
+		 * Says which of a post's properties are text that merges letter by
+		 * letter, the way a paragraph does, and how each is written.
+		 *
+		 * Two people who change different parts of such a field both keep
+		 * their change. Every other property is replaced as a whole, and a
+		 * second change made at the same time goes to review.
+		 *
+		 * The answer is stored in the room's first document, so every
+		 * browser in the room agrees on it for as long as the room lives.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param WP_Post $post  The room's post.
+		 * @param array   $props The post's properties, from for_post().
+		 * @return array Property name => kind (`rich` or `plain`). Only
+		 *               properties that are there and hold text.
+		 */
+		public static function text_fields( WP_Post $post, array $props ): array {
+			$fields = array(
+				'title'   => self::TEXT_KIND_RICH,
+				'excerpt' => self::TEXT_KIND_PLAIN,
+			);
+
+			/**
+			 * Filters which properties of a post merge as text.
+			 *
+			 * The title and the excerpt do. To add a text meta key, name it
+			 * `meta.<key>`. The key must be registered with `show_in_rest`
+			 * and hold a single string.
+			 *
+			 *     add_filter(
+			 *         'wp_rtc_text_fields',
+			 *         function ( $fields, $post ) {
+			 *             $fields['meta.subtitle'] = 'plain';
+			 *             return $fields;
+			 *         },
+			 *         10,
+			 *         2
+			 *     );
+			 *
+			 * The kind says how the value is written. `plain` takes it
+			 * letter for letter, as an `input` or a `textarea` holds it.
+			 * `rich` reads it as markup, as a rich text field holds it.
+			 *
+			 * @since n.e.x.t
+			 *
+			 * @param array   $fields Property name => kind.
+			 * @param WP_Post $post   The room's post.
+			 */
+			$fields = apply_filters( 'wp_rtc_text_fields', $fields, $post );
+			$chosen = array();
+
+			foreach ( (array) $fields as $name => $kind ) {
+				if (
+					is_string( $name )
+					&& isset( $props[ $name ] )
+					&& is_string( $props[ $name ] )
+					&& in_array( $kind, array( self::TEXT_KIND_RICH, self::TEXT_KIND_PLAIN ), true )
+				) {
+					$chosen[ $name ] = $kind;
+				}
+			}
+
+			return $chosen;
+		}
 	}
 }

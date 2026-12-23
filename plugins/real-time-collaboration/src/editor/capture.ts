@@ -79,6 +79,7 @@ import { findTextChange, type CaretHint, type TextChange } from './text-change';
 
 /** One engine edit, before the session stamps it. */
 export interface CapturedIntent {
+	txnId?: string;
 	type: string;
 	payload: Record< string, unknown >;
 }

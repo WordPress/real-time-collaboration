@@ -16,6 +16,7 @@ import {
 import { createIntent } from '../engines/intent-log/intents.js';
 import type {
 	EngineDocument,
+	EngineField,
 	IntentVerdict,
 	IntentEnvelope,
 } from '../engines/intent-log/engine-types';
@@ -88,7 +89,7 @@ export interface IntentLogProposal {
 	clashSeq?: number;
 	heldAtSeq?: number;
 	heldAtTime?: number;
-	context?: { excerpt?: string };
+	context?: { excerpt?: string; proposedField?: EngineField };
 }
 
 /** A proposal's terminal state, as received. */
@@ -349,6 +350,7 @@ type CoreClient = ReturnType< typeof createClient >;
 
 /** An edit to queue: its type and payload. */
 export interface AuthoredEdit {
+	txnId?: string;
 	type: string;
 	payload: Record< string, unknown >;
 }
@@ -1596,7 +1598,7 @@ export function createReplica(
 					const intent = createIntent( entry.type, entry.payload, {
 						authorTabId,
 						baseSeq: current.cursor,
-						txnId: options.txnId,
+						txnId: options.txnId ?? entry.txnId,
 					} );
 
 					// Usually the editor has yet to show this edit.
@@ -1633,7 +1635,7 @@ export function createReplica(
 					createIntent( entry.type, entry.payload, {
 						authorTabId,
 						baseSeq: current.shownSeq,
-						txnId: options.txnId,
+						txnId: options.txnId ?? entry.txnId,
 					} )
 				)
 			);

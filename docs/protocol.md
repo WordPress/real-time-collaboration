@@ -166,7 +166,7 @@ marked "client".
 
 | Engine | Type | Sent by | Holds |
 | --- | --- | --- | --- |
-| intent-log (protocol 5) | `intent` | client | One typed edit, stored after the server adjusted it around newer rows. The server adds `seq` to the stored row: the room's position after this edit, 1 for the room's first. |
+| intent-log (protocol 6) | `intent` | client | One typed edit, stored after the server adjusted it around newer rows. The server adds `seq` to the stored row: the room's position after this edit, 1 for the room's first. |
 | | `snapshot` | server | A full copy of the document: the first version and later checkpoints. |
 | | `held` | server | An edit held for review. |
 | | `discarded` | server | A marker that an edit was thrown away. |
@@ -174,6 +174,11 @@ marked "client".
 | | `cancel` | client, never stored | Cancels edits the server has not accepted yet; all or nothing. |
 
 Protocol 3 added `seq` and made `engine_protocol` required.
+
+Protocol 6 made the title, the excerpt and named meta keys text that
+merges ([the post's text fields](#the-posts-text-fields)). A room's
+first document stores them in another place than before, so a room
+written with a lower number is started again from the saved post.
 
 Protocol 5 gave row types, fields and results the names on this page
 (`held`, `discarded`, `decided`, `authorTabId`, `seenVersion`,
@@ -183,7 +188,7 @@ number is started again from the saved post, and a tab that speaks a
 lower number is refused with the 409 above.
 
 Protocol 4 changed how text edits are sent and combined. The list
-describes them as protocol 5 sends them:
+describes them as protocol 6 sends them:
 
 - **One text edit.** `edit_text { syncId, field, ops }` replaces
   `insert_text`, `delete_text` and `replace_text`. `ops` is a list of
@@ -257,6 +262,88 @@ the post lock until it is reloaded. There is no conversion of stored
 edits: a room written under an older protocol is reset to the saved
 post the first time it is opened, and what was typed since the last
 save, and its open review items, are lost.
+
+## The post's text fields
+
+A post has fields outside its content: the title, the status, a meta
+key. Most of them are values that are replaced as a whole
+(`set_property`). When two people change one at the same moment, the
+second change goes to review.
+
+The title, the excerpt and the meta keys a plugin names are **text**.
+They merge letter by letter, the way a paragraph does:
+
+```text
+The title is "Hello world".
+Alice types "Oh, " at the start. Bob types "!" at the end.
+Both titles become "Oh, Hello world!".
+```
+
+The room's first document keeps them outside the blocks, beside the
+properties:
+
+```json
+{ "root": [ "…" ],
+  "props": { "status": "draft", "meta.note": "…" },
+  "entity": {
+    "fields": { "title": { "text": "Hello world", "formats": [] },
+                "excerpt": { "text": "", "formats": [] } },
+    "kinds": { "title": "rich", "excerpt": "plain" } } }
+```
+
+A change to one is an ordinary `edit_text` that names the reserved id
+`@entity` where a block's edit names its block. The server combines it
+and sets it aside by the same rules as a block's text:
+
+```json
+{ "type": "edit_text",
+  "payload": { "syncId": "@entity", "field": "title",
+               "ops": [ { "insert": "Oh, " } ] } }
+```
+
+An edit to a field the first document does not name is thrown away
+(`missing-target`). No edit adds a text field.
+
+**The server decides which fields are text**, once, when it builds the
+room's first document. Every tab in the room reads the answer from that
+document, so all of them agree for as long as the room lives. The
+`wp_rtc_text_fields` filter names them. The title and the excerpt are
+there by default. A plugin adds a meta key as `meta.<key>`:
+
+```php
+add_filter(
+	'wp_rtc_text_fields',
+	function ( $fields, $post ) {
+		$fields['meta.subtitle'] = 'plain';
+		return $fields;
+	},
+	10,
+	2
+);
+```
+
+The meta key must be registered with `show_in_rest` and hold a single
+string. A name that is not a property of the post, or whose value is not
+text, is left out.
+
+For an author without `unfiltered_html`, the server checks the full
+`plain` value after each merged edit. If `wp_kses_post()` would change
+the value, the server holds the edit and its transaction for approval.
+A held post text edit carries the author's text and formats in
+`context.proposedField`. Reviewers can still see the proposal after the
+server trims the original document from the log.
+
+A plugin can reset a text meta key by setting it to `null`. The editor
+clears the shared text and records `null` under the same name in `props`.
+When the text is empty, this tells every tab to delete the saved value.
+Setting the key to a string clears the reset marker with `''`.
+
+The kind says how the stored value is written:
+
+| Kind | The value | Used for |
+| --- | --- | --- |
+| `rich` | Markup, as a rich text field holds it. `&amp;` is one letter and a tag is a format. | The title. |
+| `plain` | Taken letter for letter, as an `input` or a `textarea` holds it. A line break is one letter. | The excerpt, a text meta key. |
 
 ## A writer that is not an editor tab
 

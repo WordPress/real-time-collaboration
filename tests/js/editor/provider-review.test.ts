@@ -1312,6 +1312,66 @@ describe( 'provider: review records and decisions', () => {
 		expect( session.getPendingCount() ).toBe( 0 );
 	} );
 
+	it( 'approves the complete plain field shown in review after the base was trimmed', async () => {
+		const { manager, transport } = await loadManagedEntity( {
+			excerpt: { raw: 'Start end' },
+		} );
+		const session = transport.captured.session as IntentLogSession;
+		const doc = createDocument(
+			[],
+			{},
+			{
+				fields: { excerpt: { text: 'Start end' } },
+				kinds: { excerpt: 'plain' },
+			}
+		);
+		session.receiveUpdate( {
+			type: INTENT_LOG_UPDATE_TYPES.SNAPSHOT,
+			data: JSON.stringify( { doc, seq: 500 } ),
+		} );
+		const proposed = 'Start <iframe></iframe> end';
+		session.receiveUpdate( {
+			type: INTENT_LOG_UPDATE_TYPES.HELD,
+			data: JSON.stringify( {
+				authorTabId: 'u8c8',
+				reason: 'requires-approval',
+				context: { proposedField: { text: proposed, formats: [] } },
+				intent: {
+					intentId: 'held-excerpt',
+					authorTabId: 'u8c8',
+					baseSeq: 0,
+					txnId: null,
+					type: 'edit_text',
+					payload: {
+						syncId: '@entity',
+						field: 'excerpt',
+						ops: changeOps( 6, 0, '<iframe></iframe> ' ),
+					},
+				},
+			} ),
+		} );
+		await settle();
+		const [ conflict ] = manager.conflicts.getOpenConflicts(
+			'postType/post',
+			'1'
+		);
+		expect( conflict.proposed ).toBe( proposed );
+		manager.conflicts.resolveConflict( 'postType/post', '1', conflict.id, {
+			action: 'accept',
+			content: conflict.proposed,
+			current: conflict.current,
+		} );
+		expect( session.getDocument()?.entity?.fields.excerpt.text ).toBe(
+			proposed
+		);
+		expect(
+			JSON.parse( transport.captured.sent.at( -1 )!.data )
+		).toMatchObject( {
+			heldEditId: 'held-excerpt',
+			decision: 'accepted',
+		} );
+	} );
+
 	it( 'accept of a post-field record authors one set_property at the observed version, then closes the record', async () => {
 		const { manager, handlers, transport } = await loadManagedEntity( {
 			title: { raw: 'Original' },

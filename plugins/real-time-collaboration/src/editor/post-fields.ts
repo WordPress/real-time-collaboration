@@ -4,6 +4,15 @@
 import type { EngineDocument } from '../engines/intent-log/engine-types';
 import type { CapturedIntent } from './capture';
 import type { SetFieldOperation } from './gutenberg-contract';
+import {
+	captureTextField,
+	isSameTextField,
+	textFieldsOf,
+	textKindOf,
+	toTextField,
+	toTextValue,
+	type TextKind,
+} from './post-text';
 
 /*
  * Post fields: the title, the excerpt, the status, the terms, the meta,
@@ -14,10 +23,14 @@ import type { SetFieldOperation } from './gutenberg-contract';
  * two who change the same field are caught for that field only. Meta is
  * kept one key at a time, under the names `meta.<key>`.
  *
+ * The fields the server named as text (the title, the excerpt, a text meta
+ * key) are kept as text instead, and two people who change different parts
+ * of one both keep their change (src/editor/post-text.ts).
+ *
  * This module does both directions:
  *
- * - editor to document: a changed field becomes a `set_property` edit
- *   (capturePostFields);
+ * - editor to document: a changed field becomes a `set_property` edit, or
+ *   an `edit_text` edit when it is text (capturePostFields);
  * - document to editor: the properties the editor has not seen yet become
  *   one edits object for `editRecord` (postFieldEditsToPush).
  *
@@ -433,6 +446,42 @@ export function fieldChangesFrom( operations: SetFieldOperation[] ): {
 }
 
 /**
+ * A text meta key can be reset (null) or saved empty (''). The text
+ * edits alone cannot distinguish the two. Send the reset marker in
+ * the same transaction so a conflict holds both changes together.
+ *
+ * @param doc   Document before the edit.
+ * @param name  Meta property name.
+ * @param reset Whether the editor requests deletion.
+ * @param edits Text edits for this key.
+ * @return Edits to send for this key.
+ */
+export function withMetaReset(
+	doc: EngineDocument,
+	name: string,
+	reset: boolean,
+	edits: CapturedIntent[]
+): CapturedIntent[] {
+	if ( reset === ( null === doc.props?.[ name ] ) ) {
+		return edits;
+	}
+
+	const txnId = globalThis.crypto.randomUUID();
+	return [
+		{
+			type: 'set_property',
+			txnId,
+			payload: {
+				name,
+				value: reset ? null : '',
+				seenVersion: doc.propVersions?.[ name ] ?? 0,
+			},
+		},
+		...edits.map( ( edit ) => ( { ...edit, txnId } ) ),
+	];
+}
+
+/**
  * Turns changed fields into `set_property` edits.
  *
  * A field is in `changes` only when it changed, so every field in it is
@@ -455,6 +504,10 @@ export function capturePostFields(
 	previous: Record< string, unknown > = {}
 ): CapturedIntent[] {
 	const intents: CapturedIntent[] = [];
+	const editText = ( name: string, kind: TextKind, value: string ) => {
+		state.lastSeen[ name ] = value;
+		intents.push( ...captureTextField( doc, name, kind, value ) );
+	};
 	const setProperty = ( name: string, value: unknown ) => {
 		state.lastSeen[ name ] = value;
 		intents.push( {
@@ -480,14 +533,22 @@ export function capturePostFields(
 
 		value = canonicalValue( value );
 
+		const kind = textKindOf( doc, name );
+
 		// The placeholder title of a new post never replaces an empty
 		// shared title.
 		if (
 			'title' === name &&
 			'Auto Draft' === value &&
-			! doc.props?.title
+			! doc.props?.title &&
+			! doc.entity?.fields.title?.text
 		) {
 			value = '';
+		}
+
+		if ( kind && 'string' === typeof value ) {
+			editText( name, kind, value );
+			continue;
 		}
 
 		// A status the editor cannot show, and an empty slug (the server
@@ -534,6 +595,18 @@ export function capturePostFields(
 			}
 
 			const name = META_PROPERTY_PREFIX + key;
+			const kind = textKindOf( doc, name );
+
+			if ( kind && ( 'string' === typeof value || null === value ) ) {
+				const start = intents.length;
+				editText( name, kind, value ?? '' );
+				const edits = intents.splice( start );
+				intents.push(
+					...withMetaReset( doc, name, null === value, edits )
+				);
+				state.lastSeen[ name ] = value;
+				continue;
+			}
 
 			if ( sameJson( doc.props?.[ name ], value ) ) {
 				continue;
@@ -560,8 +633,61 @@ export function postFieldEditsToPush(
 ): Record< string, unknown > | null {
 	const props = doc.props ?? {};
 	const edits: Record< string, unknown > = {};
+	const metaEdits: Record< string, unknown > = {};
+
+	for ( const { name, kind, field } of textFieldsOf( doc ) ) {
+		const isMeta = name.startsWith( META_PROPERTY_PREFIX );
+		const key = name.slice( META_PROPERTY_PREFIX.length );
+
+		// The same rules as for a property: a field this record syncs, or
+		// a meta key this post has.
+		if ( isMeta ) {
+			if (
+				DISALLOWED_META_KEYS.has( key ) ||
+				! ( key in state.knownMeta )
+			) {
+				continue;
+			}
+		} else if ( ! state.syncedFields.includes( name ) ) {
+			continue;
+		}
+
+		const seen = state.lastSeen[ name ];
+		if ( isMeta && null === props[ name ] && '' === field.text ) {
+			if ( null !== seen ) {
+				state.lastSeen[ name ] = null;
+				metaEdits[ key ] = null;
+			}
+			continue;
+		}
+
+		// The editor can write the same text another way (`&` for
+		// `&amp;`), so the texts are compared, not the values.
+		if (
+			'string' === typeof seen &&
+			isSameTextField( toTextField( kind, seen ), field )
+		) {
+			continue;
+		}
+
+		const value = toTextValue( kind, field );
+
+		state.lastSeen[ name ] = value;
+
+		if ( isMeta ) {
+			metaEdits[ key ] = value;
+		} else {
+			edits[ name ] = value;
+		}
+	}
 
 	for ( const name of state.syncedFields ) {
+		// A text field is in the document as text. A property of the same
+		// name is not the field.
+		if ( textKindOf( doc, name ) ) {
+			continue;
+		}
+
 		const value = canonicalValue( props[ name ] );
 
 		// A property can hold anything another tab sent. Only values a
@@ -582,10 +708,11 @@ export function postFieldEditsToPush(
 		edits[ name ] = value;
 	}
 
-	const metaEdits: Record< string, unknown > = {};
-
 	for ( const [ name, value ] of Object.entries( props ) ) {
-		if ( ! name.startsWith( META_PROPERTY_PREFIX ) ) {
+		if (
+			! name.startsWith( META_PROPERTY_PREFIX ) ||
+			textKindOf( doc, name )
+		) {
 			continue;
 		}
 

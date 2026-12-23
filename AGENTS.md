@@ -297,6 +297,15 @@ before a big change. A durable lesson from an issue goes here.
   per-request caches refreshed only by `get_updates_after_cursor()`**,
   kept that way from the fallback storage on purpose. Do
   not decide anything from them before a read has run.
+- **The title, the excerpt and named text meta keys are not in
+  `doc.props`.** They are text outside the blocks (`doc.entity`), edited
+  with `edit_text` under the reserved id `@entity`, so they merge letter
+  by letter. The server names them once, in the room's first document
+  (the `wp_rtc_text_fields` filter), and every other post field is
+  still a `set_property` value. Code that walks the blocks never meets
+  them, and code that reads a post field must look in both places
+  (`textValueOf` in `plugins/real-time-collaboration/src/engines/intent-log-entity-text.ts`).
+  The rules: `docs/protocol.md` (The post's text fields).
 - **The first copy of a post's blocks the server builds (genesis) must
   set `isValid: true`** on every block, or the editor renders them as
   invalid-content recovery blocks.
@@ -345,6 +354,12 @@ before a big change. A durable lesson from an issue goes here.
   because it makes no HTTP request. Run `npm run env:tests:stop`, then
   `WP_ENV_PORT=8889 npm run env:tests start`. A changed constant in the
   config needs the same restart.
+- **The Home and End keys do not move the caret in an `input` on
+  macOS.** A browser test that presses Home and types passes on Linux
+  (CI) and types at the wrong place on a Mac. Walk the caret with the
+  arrow keys (`caretInInput` in
+  `tests/e2e/specs/collaboration-text-fields.spec.ts`). Rich text, such
+  as a paragraph or the title, takes Home on both.
 - **A benchmark needs the machine awake.** A laptop that sleeps in the
   middle of `npm run bench` gives wrong per-minute numbers and no
   error. The sign is a run that took far longer than its settings say.

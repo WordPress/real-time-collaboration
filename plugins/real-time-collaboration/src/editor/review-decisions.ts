@@ -7,7 +7,7 @@ import { parse, serialize, serializeRawBlock } from '@wordpress/blocks';
 /**
  * Internal dependencies
  */
-import { getBlock } from '../engines/intent-log/document.js';
+import { getBlock, getTextHolder } from '../engines/intent-log/document.js';
 import { mintSyncId } from '../engines/intent-log/sync-id.js';
 import {
 	changeOps,
@@ -35,8 +35,11 @@ import {
 	type ConflictRecord,
 } from '../engines/intent-log-conflicts';
 import type { IntentLogSession } from '../engines/intent-log-session';
+import { ENTITY_ID } from '../engines/intent-log-entity-text';
 import type { EntityConflicts } from '../review/entity-source';
 import { toEditorBlock } from './block-types';
+import { META_PROPERTY_PREFIX, withMetaReset } from './post-fields';
+import { captureTextField, textKindOf } from './post-text';
 
 /*
  * Review decisions: what happens to an edit the engine set aside for a
@@ -420,6 +423,9 @@ export function createReviewDecisions(
 		const syncId = textOf( payload.syncId ) ?? '';
 		const field = textOf( payload.field ) ?? 'content';
 		const block = doc ? getBlock( doc, syncId ) : null;
+		// The holder of the edit's text: the block, or the post's own
+		// text fields.
+		const holder = doc ? getTextHolder( doc, syncId ) : null;
 		let restoredText: string | undefined;
 
 		let restoredFormats: ReturnType< typeof formatStepsWithin > = [];
@@ -435,10 +441,10 @@ export function createReviewDecisions(
 			 * markup is held. Apply it again over the same range, cut to
 			 * the text's length.
 			 */
-			if ( block ) {
+			if ( holder ) {
 				restoredFormats = formatStepsWithin(
 					payload.ops,
-					( block.fields[ field ]?.text ?? '' ).length
+					( holder.fields[ field ]?.text ?? '' ).length
 				);
 			}
 		} else if ( 'set_text' === type ) {
@@ -446,17 +452,20 @@ export function createReviewDecisions(
 		}
 
 		if ( restoredText ) {
-			if ( block ) {
+			if ( holder ) {
 				session.author( 'edit_text', {
 					syncId,
 					field,
 					ops: changeOps(
-						( block.fields[ field ]?.text ?? '' ).length,
+						( holder.fields[ field ]?.text ?? '' ).length,
 						0,
 						restoredText
 					),
 				} );
-			} else {
+			} else if ( ENTITY_ID !== syncId ) {
+				// The block is gone, so the text gets a paragraph of its
+				// own. A text field of the post that the room does not
+				// have has no place to put the text.
 				session.author( 'insert_block', {
 					block: {
 						syncId: mintSyncId(),
@@ -543,13 +552,19 @@ export function createReviewDecisions(
 				( member ) => member.intent.intentId
 			);
 
+			const approve =
+				'accept' === decision.action &&
+				'sequestration' === record.conflict.kind &&
+				decision.content === record.conflict.proposed;
 			if ( 'accept' === decision.action ) {
-				if (
-					'sequestration' === record.conflict.kind &&
-					decision.content === record.conflict.proposed
-				) {
-					// The held markup is approved as it is: each held edit
-					// is made again under the reviewer's account.
+				const doc = session.getDocument();
+				const kind =
+					doc && undefined !== record.property
+						? textKindOf( doc, record.property )
+						: null;
+
+				if ( approve && ! kind ) {
+					// Re-author the approved markup under the reviewer's account.
 					for ( const id of memberIds ) {
 						restoreProposal( id );
 					}
@@ -557,7 +572,34 @@ export function createReviewDecisions(
 					return 'resolved';
 				}
 
-				if ( undefined !== record.property ) {
+				if ( doc && kind && undefined !== record.property ) {
+					// A text field of the post is brought to the chosen
+					// text by the edits that change the current text into
+					// it.
+					const intents = captureTextField(
+						doc,
+						record.property,
+						kind,
+						decision.content
+					);
+
+					let edits = intents;
+					if ( record.property.startsWith( META_PROPERTY_PREFIX ) ) {
+						const marker = record.members.findLast(
+							( { intent } ) => 'set_property' === intent.type
+						);
+						const reset =
+							'' === decision.content &&
+							null === marker?.intent.payload.value;
+						edits = withMetaReset(
+							doc,
+							record.property,
+							reset,
+							intents
+						);
+					}
+					session.authorHead( edits );
+				} else if ( undefined !== record.property ) {
 					const original =
 						record.members.at( -1 )?.intent.payload.value;
 					let value: unknown = decision.content;
@@ -589,7 +631,10 @@ export function createReviewDecisions(
 			// behind them, so a record never closes ahead of the edit that
 			// settles it.
 			for ( const id of memberIds ) {
-				session.resolveProposal( id, 'dismissed' );
+				session.resolveProposal(
+					id,
+					approve ? 'accepted' : 'dismissed'
+				);
 			}
 
 			return 'resolved';
