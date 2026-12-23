@@ -5,6 +5,7 @@ import type {
 	EngineBlock,
 	EngineDocument,
 } from '../engines/intent-log/engine-types';
+import { savedSyncId } from '../engines/intent-log-bridge';
 import type { EditorBlock } from './gutenberg-contract';
 import type { BlockIdentityTable } from './identity';
 
@@ -29,28 +30,6 @@ export interface LoadMatch {
 	byPosition: number;
 	/** Editor blocks with no counterpart in the document. */
 	unmatched: number;
-}
-
-/**
- * The lasting id an editor block carries in its attributes, if any.
- *
- * @param block The editor block.
- * @return The saved id.
- */
-function savedSyncId( block: EditorBlock ): string | undefined {
-	const { metadata } = block.attributes;
-
-	if ( ! metadata || 'object' !== typeof metadata ) {
-		return undefined;
-	}
-
-	const syncId = 'syncId' in metadata ? metadata.syncId : undefined;
-
-	if ( 'string' === typeof syncId && '' !== syncId ) {
-		return syncId;
-	}
-
-	return undefined;
 }
 
 /**

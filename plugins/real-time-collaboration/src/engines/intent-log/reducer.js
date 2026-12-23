@@ -15,9 +15,11 @@
 
 import {
 	cloneDocument,
+	ENTITY_ID,
 	ensureField,
 	ensureProps,
 	getBlock,
+	getTextHolder,
 	locateBlock,
 	makeBlock,
 	subtreeContains,
@@ -295,8 +297,21 @@ export function applyIntent( doc, intent ) {
 		}
 
 		case IntentTypes.EDIT_TEXT: {
-			const block = getBlock( next, payload.syncId );
+			// A block, or the entity's own text fields (the title, …),
+			// which are found by a reserved id.
+			const block = getTextHolder( next, payload.syncId );
 			if ( ! block ) {
+				return discarded( next, 'missing-target' );
+			}
+			// The entity has the text fields its first document names,
+			// and no edit adds one.
+			if (
+				payload.syncId === ENTITY_ID &&
+				! Object.prototype.hasOwnProperty.call(
+					block.fields,
+					payload.field
+				)
+			) {
 				return discarded( next, 'missing-target' );
 			}
 			// Steps that do not fit the text change nothing, not even

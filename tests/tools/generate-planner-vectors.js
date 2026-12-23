@@ -756,6 +756,203 @@ for ( const perRequest of [ false, true ] ) {
 	);
 }
 
+/*
+ * Hand-authored: the post's own text fields. The title and the excerpt
+ * are text outside the blocks, and an edit names them with the reserved
+ * id. Two people who change different parts of the title both keep their
+ * change, and overlapping changes are set aside, as in a paragraph. The
+ * case also pins what the reserved id does not do: it adds no field.
+ */
+{
+	// Multibyte text, so a twin that counts bytes cannot pass.
+	const genesis = {
+		postId: 10,
+		revisionId: 100,
+		entity: {
+			fields: {
+				title: { text: 'Hello wörld' },
+				excerpt: { text: 'An excerpt' },
+			},
+			kinds: { title: 'rich', excerpt: 'plain' },
+		},
+	};
+
+	const recorder = [];
+	const server = createServer( makeGenesisDoc( genesis, genesis.entity ) );
+	server.recorder = recorder;
+	const p1 = genesisSyncId( genesis, [ 0 ] );
+	let counter = 0;
+	const make = ( authorTabId, type, payload, baseSeq, txnId ) =>
+		createIntent( type, payload, {
+			authorTabId,
+			baseSeq,
+			intentId: `entity-on-${ counter++ }`,
+			txnId,
+		} );
+	const send = (
+		authorTabId,
+		type,
+		payload,
+		baseSeq = server.log.length
+	) => {
+		const edit = make( authorTabId, type, payload, baseSeq );
+		serverIngestBatch( server, [ edit ] );
+		return edit;
+	};
+	const title = ( ops ) => ( { syncId: '@entity', field: 'title', ops } );
+	const excerpt = ( ops ) => ( {
+		syncId: '@entity',
+		field: 'excerpt',
+		ops,
+	} );
+
+	// Two ends of the title at the same moment: both are kept.
+	const start = server.log.length;
+	send( 'alice', IntentTypes.EDIT_TEXT, title( textOps( 0, 0, 'Oh, ' ) ) );
+	send( 'bob', IntentTypes.EDIT_TEXT, title( textOps( 11, 0, '!' ) ), start );
+
+	// The excerpt is a field of its own: a change to it made at the same
+	// moment clashes with nothing in the title.
+	send(
+		'carol',
+		IntentTypes.EDIT_TEXT,
+		excerpt( textOps( 0, 2, 'The' ) ),
+		start
+	);
+
+	// A block's field of the same name is another text.
+	send(
+		'cora',
+		IntentTypes.EDIT_TEXT,
+		{ syncId: p1, field: 'title', ops: textOps( 0, 0, 'x' ) },
+		start
+	);
+
+	// Two rewrites of the same word: the second is set aside.
+	const beforeRewrite = server.log.length;
+	send( 'dan', IntentTypes.EDIT_TEXT, title( textOps( 10, 5, 'planet' ) ) );
+	send(
+		'erin',
+		IntentTypes.EDIT_TEXT,
+		title( textOps( 11, 3, 'XYZ' ) ),
+		beforeRewrite
+	);
+
+	// A format on the title, and typing in front of it at the same moment.
+	const beforeFormat = server.log.length;
+	send( 'frank', IntentTypes.EDIT_TEXT, title( textOps( 0, 0, '😀 ' ) ) );
+	send(
+		'grace',
+		IntentTypes.EDIT_TEXT,
+		title( formatOps( 4, 9, 'core/italic', true ) ),
+		beforeFormat
+	);
+
+	// Typing inside text that was removed at the same moment is set aside.
+	const beforeDelete = server.log.length;
+	send( 'henry', IntentTypes.EDIT_TEXT, excerpt( textOps( 4, 7, '' ) ) );
+	send(
+		'ivy',
+		IntentTypes.EDIT_TEXT,
+		excerpt( textOps( 7, 0, 'x' ) ),
+		beforeDelete
+	);
+
+	// One unit of two edits, one in the title and one in a paragraph. The
+	// title edit clashes, so the unit is set aside as a whole.
+	const beforeUnit = server.log.length;
+	send( 'jack', IntentTypes.EDIT_TEXT, title( textOps( 0, 2, '' ) ) );
+	serverIngestBatch( server, [
+		make(
+			'kate',
+			IntentTypes.EDIT_TEXT,
+			title( textOps( 1, 0, 'k' ) ),
+			beforeUnit,
+			'unit-1'
+		),
+		make(
+			'kate',
+			IntentTypes.EDIT_TEXT,
+			{ syncId: p1, field: 'content', ops: textOps( 0, 0, 'K' ) },
+			beforeUnit,
+			'unit-1'
+		),
+	] );
+
+	// The same edit sent twice is stored once.
+	const twice = make(
+		'liam',
+		IntentTypes.EDIT_TEXT,
+		excerpt( textOps( 0, 0, '>' ) ),
+		server.log.length
+	);
+	serverIngestBatch( server, [ twice ] );
+	serverIngestBatch( server, [ twice ] );
+
+	// The reserved id adds no field, and steps that do not fit the text
+	// change nothing.
+	send( 'mia', IntentTypes.EDIT_TEXT, {
+		syncId: '@entity',
+		field: 'slug',
+		ops: textOps( 0, 0, 'x' ),
+	} );
+	send( 'mia', IntentTypes.EDIT_TEXT, title( textOps( 400, 0, 'x' ) ) );
+
+	// A property of the same name is still a value that is replaced whole.
+	send( 'noah', IntentTypes.SET_PROPERTY, {
+		name: 'status',
+		value: 'pending',
+		seenVersion: 0,
+	} );
+
+	pushCase(
+		'the post’s text fields, in a document that has them',
+		genesis,
+		recorder,
+		server
+	);
+}
+
+/*
+ * Hand-authored: a document without text fields of its own, as every
+ * room is whose first document names none. The reserved id finds nothing
+ * there, so an edit to the title changes nothing, and a block's field of
+ * the same name is edited as before.
+ */
+{
+	const genesis = { postId: 10, revisionId: 100 };
+	const recorder = [];
+	const server = createServer( makeGenesisDoc( genesis ) );
+	server.recorder = recorder;
+	let counter = 0;
+	const send = ( authorTabId, payload ) =>
+		serverIngestBatch( server, [
+			createIntent( IntentTypes.EDIT_TEXT, payload, {
+				authorTabId,
+				baseSeq: server.log.length,
+				intentId: `entity-off-${ counter++ }`,
+			} ),
+		] );
+
+	send( 'alice', {
+		syncId: '@entity',
+		field: 'title',
+		ops: textOps( 0, 0, 'Oh, ' ),
+	} );
+	send( 'bob', {
+		syncId: genesisSyncId( genesis, [ 0 ] ),
+		field: 'title',
+		ops: textOps( 0, 0, 'x' ),
+	} );
+
+	pushCase(
+		'the post’s text fields, in a document without',
+		genesis,
+		recorder,
+		server
+	);
+}
+
 process.stdout.write(
 	JSON.stringify(
 		{
