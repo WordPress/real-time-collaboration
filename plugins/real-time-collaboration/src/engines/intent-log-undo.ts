@@ -273,7 +273,16 @@ export function deriveInverse(
 		}
 
 		case 'set_property': {
-			const prior = ( docBefore.props ?? {} )[ payload.name as string ];
+			const name = payload.name as string;
+			let prior = docBefore.props?.[ name ];
+			if (
+				undefined === prior &&
+				docBefore.entity?.fields[ name ] &&
+				name.startsWith( 'meta.' )
+			) {
+				// Before the first reset an empty meta field saves as ''.
+				prior = '';
+			}
 			if ( undefined === prior ) {
 				return null; // First write: nothing to restore it to.
 			}

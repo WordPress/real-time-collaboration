@@ -326,6 +326,18 @@ The meta key must be registered with `show_in_rest` and hold a single
 string. A name that is not a property of the post, or whose value is not
 text, is left out.
 
+For an author without `unfiltered_html`, the server checks the full
+`plain` value after each merged edit. If `wp_kses_post()` would change
+the value, the server holds the edit and its transaction for approval.
+A held post text edit carries the author's text and formats in
+`context.proposedField`. Reviewers can still see the proposal after the
+server trims the original document from the log.
+
+A plugin can reset a text meta key by setting it to `null`. The editor
+clears the shared text and records `null` under the same name in `props`.
+When the text is empty, this tells every tab to delete the saved value.
+Setting the key to a string clears the reset marker with `''`.
+
 The kind says how the stored value is written:
 
 | Kind | The value | Used for |

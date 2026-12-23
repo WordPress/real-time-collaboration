@@ -446,6 +446,42 @@ export function fieldChangesFrom( operations: SetFieldOperation[] ): {
 }
 
 /**
+ * A text meta key can be reset (null) or saved empty (''). The text
+ * edits alone cannot distinguish the two. Send the reset marker in
+ * the same transaction so a conflict holds both changes together.
+ *
+ * @param doc   Document before the edit.
+ * @param name  Meta property name.
+ * @param reset Whether the editor requests deletion.
+ * @param edits Text edits for this key.
+ * @return Edits to send for this key.
+ */
+export function withMetaReset(
+	doc: EngineDocument,
+	name: string,
+	reset: boolean,
+	edits: CapturedIntent[]
+): CapturedIntent[] {
+	if ( reset === ( null === doc.props?.[ name ] ) ) {
+		return edits;
+	}
+
+	const txnId = globalThis.crypto.randomUUID();
+	return [
+		{
+			type: 'set_property',
+			txnId,
+			payload: {
+				name,
+				value: reset ? null : '',
+				seenVersion: doc.propVersions?.[ name ] ?? 0,
+			},
+		},
+		...edits.map( ( edit ) => ( { ...edit, txnId } ) ),
+	];
+}
+
+/**
  * Turns changed fields into `set_property` edits.
  *
  * A field is in `changes` only when it changed, so every field in it is
@@ -561,8 +597,14 @@ export function capturePostFields(
 			const name = META_PROPERTY_PREFIX + key;
 			const kind = textKindOf( doc, name );
 
-			if ( kind && 'string' === typeof value ) {
-				editText( name, kind, value );
+			if ( kind && ( 'string' === typeof value || null === value ) ) {
+				const start = intents.length;
+				editText( name, kind, value ?? '' );
+				const edits = intents.splice( start );
+				intents.push(
+					...withMetaReset( doc, name, null === value, edits )
+				);
+				state.lastSeen[ name ] = value;
 				continue;
 			}
 
@@ -611,6 +653,13 @@ export function postFieldEditsToPush(
 		}
 
 		const seen = state.lastSeen[ name ];
+		if ( isMeta && null === props[ name ] && '' === field.text ) {
+			if ( null !== seen ) {
+				state.lastSeen[ name ] = null;
+				metaEdits[ key ] = null;
+			}
+			continue;
+		}
 
 		// The editor can write the same text another way (`&` for
 		// `&amp;`), so the texts are compared, not the values.

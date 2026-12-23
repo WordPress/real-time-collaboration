@@ -334,6 +334,40 @@ describe( 'provider: the title merges', () => {
 		).toEqual( [] );
 	} );
 
+	it( 'keeps the proposed title when a third tab has dropped the base', async () => {
+		const alice = await openTab();
+		const bob = await openTab();
+		const carol = await openTab();
+
+		alice.setField( 'title', 'Hello world', 'Hello planet' );
+		bob.setField( 'title', 'Hello world', 'Hello globe' );
+		alice.sync();
+		carol.sync();
+		alice.setField( 'excerpt', 'An excerpt', 'Another excerpt' );
+		alice.sync();
+		carol.sync();
+		bob.sync();
+		carol.sync();
+
+		const [ conflict ] = carol.provider.conflicts.getOpenConflicts(
+			'postType/post',
+			'1'
+		);
+		expect( conflict.proposed ).toBe( 'Hello globe' );
+		carol.provider.conflicts.resolveConflict(
+			'postType/post',
+			'1',
+			conflict.id,
+			{
+				action: 'accept',
+				content: conflict.proposed,
+				current: conflict.current,
+			}
+		);
+		carol.sync();
+		expect( titleOnServer() ).toBe( 'Hello globe' );
+	} );
+
 	it( 'undoes a title change', async () => {
 		const alice = await openTab();
 
@@ -383,6 +417,87 @@ describe( 'provider: the excerpt and meta', () => {
 		expect( bob.pushed( 'excerpt' ) ).toBe(
 			'An <b>excerpt</b> &amp; more'
 		);
+	} );
+
+	it( 'propagates a text meta reset and lets the next edit start from empty text', async () => {
+		const alice = await openTab();
+		const bob = await openTab();
+
+		alice.setField( 'meta', { subtitle: 'Sub' }, { subtitle: null } );
+		alice.sync();
+		bob.sync();
+
+		expect( alice.pushed( 'meta' ) ).toBeUndefined();
+		expect( bob.pushed( 'meta' ) ).toEqual( {
+			subtitle: null,
+			note: 'Note',
+		} );
+		expect( wire.doc().entity?.fields[ 'meta.subtitle' ].text ).toBe( '' );
+
+		bob.setField( 'meta', { subtitle: null }, { subtitle: 'New' } );
+		bob.sync();
+		alice.sync();
+		expect( alice.pushed( 'meta' ) ).toEqual( {
+			subtitle: 'New',
+			note: 'Note',
+		} );
+
+		alice.setField( 'meta', { subtitle: 'New' }, { subtitle: '' } );
+		alice.sync();
+		bob.sync();
+		expect( bob.pushed( 'meta' ) ).toEqual( {
+			subtitle: '',
+			note: 'Note',
+		} );
+	} );
+
+	it( 'undoes a reset of an already empty text meta value', async () => {
+		const alice = await openTab();
+		const bob = await openTab();
+		alice.setField( 'meta', { subtitle: 'Sub' }, { subtitle: '' } );
+		alice.sync();
+		bob.sync();
+		alice.setField( 'meta', { subtitle: '' }, { subtitle: null } );
+		alice.sync();
+		bob.sync();
+		expect( bob.pushed( 'meta' ) ).toMatchObject( { subtitle: null } );
+
+		alice.provider.undoHistory?.undo( 'postType', 'post', 1 );
+		alice.sync();
+		bob.sync();
+		expect( bob.pushed( 'meta' ) ).toMatchObject( { subtitle: '' } );
+	} );
+
+	it( 'holds the reset marker with a conflicting text deletion', async () => {
+		const alice = await openTab();
+		const bob = await openTab();
+		alice.setField( 'meta', { subtitle: 'Sub' }, { subtitle: 'Other' } );
+		bob.setField( 'meta', { subtitle: 'Sub' }, { subtitle: null } );
+		alice.sync();
+		bob.sync();
+		alice.sync();
+		expect( wire.doc().props?.[ 'meta.subtitle' ] ).toBeUndefined();
+		expect( wire.doc().entity?.fields[ 'meta.subtitle' ].text ).toBe(
+			'Other'
+		);
+		const [ conflict ] = alice.provider.conflicts.getOpenConflicts(
+			'postType/post',
+			'1'
+		);
+		expect( conflict.proposed ).toBe( '' );
+		alice.provider.conflicts.resolveConflict(
+			'postType/post',
+			'1',
+			conflict.id,
+			{
+				action: 'accept',
+				content: conflict.proposed,
+				current: conflict.current,
+			}
+		);
+		alice.sync();
+		bob.sync();
+		expect( bob.pushed( 'meta' ) ).toMatchObject( { subtitle: null } );
 	} );
 
 	it( 'merges a meta key the server named as text', async () => {

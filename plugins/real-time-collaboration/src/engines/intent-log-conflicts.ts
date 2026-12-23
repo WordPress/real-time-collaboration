@@ -63,7 +63,9 @@ import type { IntentLogProposal } from './intent-log-session';
 import {
 	ENTITY_ID,
 	entityTextFieldOf,
+	textKindOf,
 	textValueOf,
+	toTextValue,
 } from './intent-log-entity-text';
 
 export interface ConflictDeps {
@@ -836,7 +838,7 @@ export function buildConflictRecords(
 		// Without the base, the members apply onto the current document
 		// (which holds the author's accepted edits already): the closest
 		// reading of the author's intent still available.
-		const proposedDoc =
+		const proposedDocument = () =>
 			( baseDoc ? authorsDocument( draft, deps ) : null ) ??
 			applyIntents(
 				current,
@@ -857,10 +859,16 @@ export function buildConflictRecords(
 				base = sideOf( baseDoc );
 			}
 
+			const field = last?.context?.proposedField;
+			const kind = textKindOf( current, name );
 			if ( 'set_property' === last?.intent.type ) {
 				proposed = propertyText( last.intent.payload.value );
+			} else if ( field && kind ) {
+				// Offsets against the author's base cannot be applied to
+				// today's text when that base has left the replica.
+				proposed = toTextValue( kind, field );
 			} else {
-				proposed = sideOf( proposedDoc );
+				proposed = sideOf( proposedDocument() );
 			}
 			currentSide = sideOf( current );
 		} else {
@@ -872,7 +880,7 @@ export function buildConflictRecords(
 			}
 			const proposedSide = proposedBlocks(
 				draft.blockIds,
-				proposedDoc,
+				proposedDocument(),
 				current
 			);
 			proposed = deps.serializeBlocks(

@@ -38,6 +38,7 @@ import type { IntentLogSession } from '../engines/intent-log-session';
 import { ENTITY_ID } from '../engines/intent-log-entity-text';
 import type { EntityConflicts } from '../review/entity-source';
 import { toEditorBlock } from './block-types';
+import { META_PROPERTY_PREFIX, withMetaReset } from './post-fields';
 import { captureTextField, textKindOf } from './post-text';
 
 /*
@@ -551,25 +552,25 @@ export function createReviewDecisions(
 				( member ) => member.intent.intentId
 			);
 
+			const approve =
+				'accept' === decision.action &&
+				'sequestration' === record.conflict.kind &&
+				decision.content === record.conflict.proposed;
 			if ( 'accept' === decision.action ) {
-				if (
-					'sequestration' === record.conflict.kind &&
-					decision.content === record.conflict.proposed
-				) {
-					// The held markup is approved as it is: each held edit
-					// is made again under the reviewer's account.
+				const doc = session.getDocument();
+				const kind =
+					doc && undefined !== record.property
+						? textKindOf( doc, record.property )
+						: null;
+
+				if ( approve && ! kind ) {
+					// Re-author the approved markup under the reviewer's account.
 					for ( const id of memberIds ) {
 						restoreProposal( id );
 					}
 
 					return 'resolved';
 				}
-
-				const doc = session.getDocument();
-				const kind =
-					doc && undefined !== record.property
-						? textKindOf( doc, record.property )
-						: null;
 
 				if ( doc && kind && undefined !== record.property ) {
 					// A text field of the post is brought to the chosen
@@ -582,9 +583,22 @@ export function createReviewDecisions(
 						decision.content
 					);
 
-					for ( const intent of intents ) {
-						session.author( intent.type, intent.payload );
+					let edits = intents;
+					if ( record.property.startsWith( META_PROPERTY_PREFIX ) ) {
+						const marker = record.members.findLast(
+							( { intent } ) => 'set_property' === intent.type
+						);
+						const reset =
+							'' === decision.content &&
+							null === marker?.intent.payload.value;
+						edits = withMetaReset(
+							doc,
+							record.property,
+							reset,
+							intents
+						);
 					}
+					session.authorHead( edits );
 				} else if ( undefined !== record.property ) {
 					const original =
 						record.members.at( -1 )?.intent.payload.value;
@@ -617,7 +631,10 @@ export function createReviewDecisions(
 			// behind them, so a record never closes ahead of the edit that
 			// settles it.
 			for ( const id of memberIds ) {
-				session.resolveProposal( id, 'dismissed' );
+				session.resolveProposal(
+					id,
+					approve ? 'accepted' : 'dismissed'
+				);
 			}
 
 			return 'resolved';

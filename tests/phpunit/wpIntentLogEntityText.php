@@ -294,6 +294,143 @@ class Tests_Collaboration_WpIntentLogEntityText extends WP_UnitTestCase {
 		$this->assertSame( 'Hello planet', self::head( $room )['entity']['fields']['title']['text'] );
 	}
 
+	public function test_held_title_includes_the_authors_field_after_prior_edits() {
+		list( $room ) = self::open_room( array( 'post_title' => 'Hello world' ) );
+		self::engine()->handle_updates(
+			$room,
+			201,
+			0,
+			array( self::text_edit( 'a', 'title', WP_Intent_Log_Text_Ops::change_ops( 6, 5, 'planet' ) ) ),
+			array()
+		);
+		self::engine()->handle_updates(
+			$room,
+			202,
+			0,
+			array(
+				self::text_edit( 'b1', 'title', WP_Intent_Log_Text_Ops::change_ops( 0, 0, 'Oh, ' ) ),
+				self::text_edit( 'b2', 'title', WP_Intent_Log_Text_Ops::change_ops( 10, 5, 'globe' ) ),
+			),
+			array()
+		);
+		$response = self::engine()->get_updates_since( $room, 303, 0, array() );
+		foreach ( $response['updates'] as $update ) {
+			if ( WP_Intent_Log_Engine::UPDATE_TYPE_HELD === $update['type'] ) {
+				$held = json_decode( $update['data'], true );
+				$this->assertSame( 'Oh, Hello globe', $held['context']['proposedField']['text'] );
+				return;
+			}
+		}
+		self::fail( 'The overlapping title edit must be held.' );
+	}
+
+	public function test_plain_text_requires_approval_for_protected_markup_after_merging() {
+		add_filter(
+			'wp_rtc_text_fields',
+			static function ( $fields ) {
+				$fields[ 'meta.' . self::META_KEY ] = 'plain';
+				return $fields;
+			}
+		);
+		list( $room ) = self::open_room( array( 'post_excerpt' => 'Text' ) );
+		$meta         = 'meta.' . self::META_KEY;
+		$markup       = '<script>example</script>';
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
+		$this->assertFalse( current_user_can( 'unfiltered_html' ) );
+
+		$answer = self::engine()->handle_updates(
+			$room,
+			201,
+			0,
+			array(
+				self::text_edit( 'excerpt', 'excerpt', WP_Intent_Log_Text_Ops::change_ops( 4, 0, $markup ) ),
+				self::text_edit( 'meta', $meta, WP_Intent_Log_Text_Ops::change_ops( 0, 0, $markup ) ),
+				self::text_edit( 'safe', 'title', WP_Intent_Log_Text_Ops::change_ops( 0, 0, $markup ) ),
+			),
+			array()
+		);
+		foreach ( array( 'excerpt', 'meta' ) as $id ) {
+			$this->assertSame( 'requires-approval', self::verdict( $answer, $id )['reason'] ?? null );
+		}
+		$this->assertSame( 'applied', self::verdict( $answer, 'safe' )['status'] );
+		$fields = self::head( $room )['entity']['fields'];
+		$this->assertSame( 'Text', $fields['excerpt']['text'] );
+		$this->assertSame( '', $fields[ $meta ]['text'] );
+	}
+
+	public function test_plain_text_checks_the_rebased_value_even_when_the_insert_is_safe() {
+		list( $room ) = self::open_room( array( 'post_excerpt' => '<em>Text</em>' ) );
+		self::engine()->handle_updates(
+			$room,
+			201,
+			0,
+			array( self::text_edit( 'prefix', 'excerpt', WP_Intent_Log_Text_Ops::change_ops( 0, 0, 'Intro ' ) ) ),
+			array()
+		);
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
+		$answer = self::engine()->handle_updates(
+			$room,
+			202,
+			0,
+			array( self::text_edit( 'tag', 'excerpt', WP_Intent_Log_Text_Ops::change_ops( 1, 2, 'script' ) ) ),
+			array()
+		);
+		$this->assertSame( 'requires-approval', self::verdict( $answer, 'tag' )['reason'] ?? null );
+		$this->assertSame( 'Intro <em>Text</em>', self::head( $room )['entity']['fields']['excerpt']['text'] );
+	}
+
+	public function test_a_protected_plain_edit_holds_its_whole_transaction() {
+		list( $room ) = self::open_room( array( 'post_excerpt' => 'Text' ) );
+		$updates      = array(
+			self::text_edit( 'safe', 'excerpt', WP_Intent_Log_Text_Ops::change_ops( 4, 0, ' more' ) ),
+			self::text_edit( 'unsafe', 'excerpt', WP_Intent_Log_Text_Ops::change_ops( 9, 0, '<iframe></iframe>' ) ),
+		);
+		foreach ( $updates as $index => $update ) {
+			$edit                      = json_decode( $update['data'], true );
+			$edit['txnId']             = 'paste';
+			$updates[ $index ]['data'] = wp_json_encode( $edit );
+		}
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
+		$answer = self::engine()->handle_updates( $room, 201, 0, $updates, array() );
+
+		foreach ( array( 'safe', 'unsafe' ) as $id ) {
+			$this->assertSame( 'requires-approval', self::verdict( $answer, $id )['reason'] ?? null );
+		}
+		$this->assertSame( 'Text', self::head( $room )['entity']['fields']['excerpt']['text'] );
+	}
+
+	public function test_plain_text_allows_safe_edits_and_respects_unfiltered_html() {
+		list( $room ) = self::open_room( array( 'post_excerpt' => 'Text' ) );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
+		$safe   = self::text_edit( 'safe', 'excerpt', WP_Intent_Log_Text_Ops::change_ops( 4, 0, ' <em>more</em>' ) );
+		$answer = self::engine()->handle_updates( $room, 201, 0, array( $safe ), array() );
+		$this->assertSame( 'applied', self::verdict( $answer, 'safe' )['status'] );
+
+		wp_set_current_user( self::$editor_id );
+		$this->assertTrue( current_user_can( 'unfiltered_html' ) );
+		$allowed = self::text_edit( 'allowed', 'excerpt', WP_Intent_Log_Text_Ops::change_ops( 0, 0, '<iframe></iframe>' ), 1 );
+		$answer  = self::engine()->handle_updates( $room, 202, 0, array( $allowed ), array() );
+		$this->assertSame( 'applied', self::verdict( $answer, 'allowed' )['status'] );
+		$this->assertSame( '<iframe></iframe>Text <em>more</em>', self::head( $room )['entity']['fields']['excerpt']['text'] );
+	}
+
+	public function test_a_split_block_edit_cannot_contain_an_entity_field() {
+		list( $room, $doc )   = self::open_room( array( 'post_excerpt' => 'Text' ) );
+		$update               = self::text_edit( 'split', 'excerpt', WP_Intent_Log_Text_Ops::change_ops( 0, 0, 'Added' ) );
+		$edit                 = json_decode( $update['data'], true );
+		$part                 = $edit['payload'];
+		$edit['payload']      = array(
+			'syncId' => $doc['root'][0]['syncId'],
+			'field'  => 'content',
+			'ops'    => WP_Intent_Log_Text_Ops::change_ops( 0, 0, 'Body' ),
+		);
+		$edit['payloadParts'] = array( $edit['payload'], $part );
+		$update['data']       = wp_json_encode( $edit );
+		$answer               = self::engine()->handle_updates( $room, 201, 0, array( $update ), array() );
+		$this->assertSame( 'invalid-payload', self::verdict( $answer, 'split' )['reason'] );
+		$this->assertSame( 'Text', self::head( $room )['entity']['fields']['excerpt']['text'] );
+	}
+
 	public function test_an_edit_adds_no_text_field() {
 		list( $room ) = self::open_room( array( 'post_title' => 'Hello world' ) );
 
