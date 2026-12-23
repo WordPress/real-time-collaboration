@@ -18,6 +18,7 @@ import { addFilter, removeFilter } from '@wordpress/hooks';
 /**
  * Internal dependencies
  */
+import type { IntentLogSession } from '../../../plugins/real-time-collaboration/src/engines/intent-log-session';
 import type { BlockSpec } from '../../../plugins/real-time-collaboration/src/engines/intent-log/document.js';
 import type {
 	EditOperation,
@@ -30,6 +31,7 @@ import {
 	createIntentLogProvider,
 	type IntentLogProviderOptions,
 } from '../../../plugins/real-time-collaboration/src/editor/provider';
+import { fieldCaret } from '../../../plugins/real-time-collaboration/src/editor/areas';
 import type { TextSelection } from '../../../plugins/real-time-collaboration/src/editor/text-offset';
 import { resetProviderCreatorsForTesting } from '../../../plugins/real-time-collaboration/src/registry/transports';
 import type {
@@ -131,15 +133,22 @@ interface Tab {
  * Opens the post in a new tab.
  *
  * @param record The record the editor loaded.
+ * @param box    A real excerpt control, for testing the deferred caret write.
  * @return The tab.
  */
-async function openTab( record: EntitySyncRecord = {} ): Promise< Tab > {
+async function openTab(
+	record: EntitySyncRecord = {},
+	box?: HTMLTextAreaElement
+): Promise< Tab > {
 	const pushes: EntitySyncRecord[] = [];
 	const elements: Record< string, FieldElement > = {};
 	const written: Tab[ 'written' ] = [];
 	const handlers: EntitySyncRecordHandlers = {
 		editRecord: ( edits ) => {
 			pushes.push( edits );
+			if ( box && 'string' === typeof edits.excerpt ) {
+				box.value = edits.excerpt;
+			}
 		},
 		getEditedRecord: async () => ( {} ),
 		refetchRecord: async () => {},
@@ -148,23 +157,25 @@ async function openTab( record: EntitySyncRecord = {} ): Promise< Tab > {
 	const options: IntentLogProviderOptions = {
 		fetchTaxonomies: async () => [],
 		flushBeforeSave: async () => {},
-		fieldCaret: {
-			read: ( field ) => elements[ field ]?.selection ?? null,
-			write: ( field, selection, _text, done ) => {
-				const element = elements[ field ];
+		fieldCaret: box
+			? fieldCaret
+			: {
+					read: ( field ) => elements[ field ]?.selection ?? null,
+					write: ( field, selection, _text, done ) => {
+						const element = elements[ field ];
 
-				if ( ! element ) {
-					return;
-				}
+						if ( ! element ) {
+							return;
+						}
 
-				if ( element.shows ) {
-					element.selection = selection;
-					written.push( { field, selection } );
-				}
+						if ( element.shows ) {
+							element.selection = selection;
+							written.push( { field, selection } );
+						}
 
-				done( element.shows );
-			},
-		},
+						done( element.shows );
+					},
+			  },
 	};
 	const provider = createIntentLogProvider( context, options );
 	const before = links.length;
@@ -247,6 +258,7 @@ beforeEach( () => {
 afterEach( () => {
 	removeFilter( FILTER, NAMESPACE );
 	resetProviderCreatorsForTesting();
+	document.body.replaceChildren();
 	jest.useRealTimers();
 } );
 
@@ -606,6 +618,17 @@ describe( 'provider: the excerpt and meta', () => {
 } );
 
 describe( 'provider: the caret in a text field', () => {
+	async function openExcerpt() {
+		const box = document.createElement( 'textarea' );
+		box.dataset.wpRtcField = 'excerpt';
+		box.value = 'An excerpt';
+		document.body.append( box );
+		const bob = await openTab( {}, box );
+		box.focus();
+		box.setSelectionRange( 2, 2 );
+		return { bob, box };
+	}
+
 	it( 'keeps the caret at its letter when someone types in front of it', async () => {
 		const alice = await openTab();
 		const bob = await openTab();
@@ -619,6 +642,50 @@ describe( 'provider: the caret in a text field', () => {
 		expect( bob.written ).toEqual( [
 			{ field: 'title', selection: { start: 9 } },
 		] );
+	} );
+
+	it( 'moves the caret through two deliveries before the first timer runs', async () => {
+		const alice = await openTab();
+		const { bob, box } = await openExcerpt();
+		const write = jest.spyOn( box, 'setSelectionRange' );
+
+		alice.setField( 'excerpt', 'An excerpt', 'XAn excerpt' );
+		links[ 0 ].link.settle();
+		links[ 1 ].link.settle();
+		expect( box.value ).toBe( 'XAn excerpt' );
+		alice.setField( 'excerpt', 'XAn excerpt', 'YXAn excerpt' );
+		links[ 0 ].link.settle();
+		links[ 1 ].link.settle();
+		expect( box.value ).toBe( 'YXAn excerpt' );
+		expect( write ).not.toHaveBeenCalled();
+
+		jest.runOnlyPendingTimers();
+		expect( box.selectionStart ).toBe( 4 );
+		expect( box.selectionEnd ).toBe( 4 );
+		expect( write ).toHaveBeenCalledTimes( 1 );
+		expect( bob.pushed( 'excerpt' ) ).toBe( box.value );
+	} );
+
+	it( 'uses the new value when the person types before the caret timer runs', async () => {
+		const alice = await openTab();
+		const { bob, box } = await openExcerpt();
+
+		alice.setField( 'excerpt', 'An excerpt', 'An introduction' );
+		links[ 0 ].link.settle();
+		links[ 1 ].link.settle();
+		expect( box.value ).toBe( 'An introduction' );
+
+		box.value += '!';
+		bob.setField( 'excerpt', 'An introduction', box.value );
+		bob.sync();
+
+		expect( wire.doc().entity?.fields.excerpt.text ).toBe(
+			'An introduction!'
+		);
+		expect( box.selectionStart ).toBe( box.value.length );
+		expect(
+			bob.provider.conflicts.getOpenConflicts( 'postType/post', '1' )
+		).toEqual( [] );
 	} );
 
 	it( 'keeps selected text selected', async () => {
@@ -681,6 +748,38 @@ describe( 'provider: the caret in a text field', () => {
 } );
 
 describe( 'provider: a text field whose element keeps its own copy', () => {
+	it( 'sends overlapping edits on blur to review even after another delivery', async () => {
+		const alice = await openTab();
+		const bob = await openTab();
+		bob.elements.excerpt = { selection: { start: 3 }, shows: false };
+		alice.setField( 'excerpt', 'An excerpt', 'An introduction' );
+		alice.sync();
+		bob.sync();
+
+		// The editor has moved on, but Bob's textarea still shows the original.
+		alice.setField( 'title', 'Hello world', 'New title' );
+		alice.sync();
+		bob.sync();
+		bob.elements.excerpt.selection = null;
+		bob.setField( 'excerpt', 'An introduction', 'An abstract' );
+		bob.sync();
+		alice.sync();
+
+		expect( wire.doc().entity?.fields.excerpt.text ).toBe(
+			'An introduction'
+		);
+		expect( bob.pushed( 'excerpt' ) ).toBe( 'An introduction' );
+		expect(
+			bob.provider.conflicts.getOpenConflicts( 'postType/post', '1' )
+		).toMatchObject( [
+			{
+				target: { type: 'property', name: 'excerpt' },
+				current: 'An introduction',
+				proposed: 'An abstract',
+			},
+		] );
+	} );
+
 	it( 'places a change made in the element on the newer text', async () => {
 		const alice = await openTab();
 		const bob = await openTab();
@@ -722,5 +821,12 @@ describe( 'provider: a text field whose element keeps its own copy', () => {
 
 		expect( wire.doc().entity?.fields.excerpt.text ).toBe( 'An excerpt.' );
 		expect( bob.pushed( 'excerpt' ) ).toBe( 'An excerpt.' );
+
+		// A no-op blur must release the old document as well.
+		alice.setField( 'title', 'Hello world', 'Another title' );
+		alice.sync();
+		bob.sync();
+		const session = links[ 1 ].session as IntentLogSession;
+		expect( session.getRetainedFloor() ).toBeGreaterThan( 0 );
 	} );
 } );

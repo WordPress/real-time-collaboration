@@ -89,6 +89,7 @@ import {
 	textFieldEdits,
 	textFieldsOf,
 	toTextValue,
+	type StaleText,
 } from './post-text';
 import { fetchPostTypeTaxonomies } from './taxonomies';
 import type { CaretHint } from './text-change';
@@ -213,12 +214,14 @@ export interface IntentLogProviderOptions {
 		 * @param done      Called with whether the element shows the
 		 *                  value. An element that keeps its own copy
 		 *                  while the person is in it does not.
+		 * @param isCurrent Whether the write is still needed.
 		 */
 		write: (
 			field: string,
 			selection: TextSelection,
 			text: string,
-			done: ( shows: boolean ) => void
+			done: ( shows: boolean ) => void,
+			isCurrent: () => boolean
 		) => void;
 	};
 
@@ -492,9 +495,32 @@ export function createIntentLogProvider(
 		state.capturing = true;
 
 		try {
-			return state.session.authorFromEditor( intents, {
-				undoIgnore: authorOptions.undoIgnore,
+			if ( ! intents.some( ( edit ) => undefined !== edit.baseSeq ) ) {
+				return state.session.authorFromEditor( intents, authorOptions );
+			}
+
+			// A field that saves on blur can be behind the rest of the
+			// editor. Only its edit belongs at the older position.
+			const authored: IntentEnvelope[] = [];
+			state.session.together( () => {
+				for ( const edit of intents ) {
+					if ( undefined === edit.baseSeq ) {
+						authored.push(
+							...state.session.authorFromEditor(
+								[ edit ],
+								authorOptions
+							)
+						);
+					} else {
+						authored.push(
+							...state.session.authorAt( [ edit ], {
+								seq: edit.baseSeq,
+							} )
+						);
+					}
+				}
 			} );
+			return authored;
 		} finally {
 			state.capturing = false;
 		}
@@ -524,6 +550,21 @@ export function createIntentLogProvider(
 		} finally {
 			state.capturing = false;
 		}
+	};
+
+	/**
+	 * Keep the rows a focused field may still need, independently of
+	 * the record the editor has already received.
+	 *
+	 * @param state The record.
+	 */
+	const retainFieldHistory = ( state: RecordState ) => {
+		const fields = Object.values( state.fields.stale );
+		state.session.setFieldRetainSeq(
+			fields.length
+				? Math.min( ...fields.map( ( field ) => field.seq ) )
+				: null
+		);
 	};
 
 	/**
@@ -735,9 +776,16 @@ export function createIntentLogProvider(
 					: null;
 
 			if ( old && selection ) {
+				// Replacing the value moves the browser caret to the end
+				// until our timer runs. Carry the pending selection forward.
+				const pending = state.fields.stale[ name ]?.pending;
 				moves.push( {
 					name,
-					selection: moveTextSelection( selection, unshown, name ),
+					selection: moveTextSelection(
+						pending ?? selection,
+						unshown,
+						name
+					),
 					text: toTextValue( kind, field ),
 					before: old.text,
 					rows: unshown.flatMap( ( row ) =>
@@ -922,23 +970,33 @@ export function createIntentLogProvider(
 		}
 
 		for ( const { name, selection, text, before, rows } of fieldCarets ) {
-			options.fieldCaret?.write( name, selection, text, ( shows ) => {
-				if ( shows ) {
-					delete state.fields.stale[ name ];
-
-					return;
-				}
-
-				// The element keeps its own copy of the value. What the
-				// person does in it is a change to the text it shows.
-				const stale = state.fields.stale[ name ] ?? {
-					text: before,
-					edits: [],
-				};
-
-				stale.edits.push( ...rows );
-				state.fields.stale[ name ] = stale;
-			} );
+			const previous = state.fields.stale[ name ];
+			const stale: StaleText = {
+				seq: previous?.seq ?? shown.seq,
+				text: previous?.text ?? before,
+				edits: [ ...( previous?.edits ?? [] ), ...rows ],
+				pending: selection,
+			};
+			state.fields.stale[ name ] = stale;
+			retainFieldHistory( state );
+			const isCurrent = () =>
+				! state.unloaded && state.fields.stale[ name ] === stale;
+			options.fieldCaret?.write(
+				name,
+				selection,
+				text,
+				( shows ) => {
+					if ( ! isCurrent() ) {
+						return;
+					}
+					stale.pending = undefined;
+					if ( shows ) {
+						delete state.fields.stale[ name ];
+						retainFieldHistory( state );
+					}
+				},
+				isCurrent
+			);
 		}
 
 		if ( textChanged ) {
@@ -1086,7 +1144,10 @@ export function createIntentLogProvider(
 			);
 
 			intents.push( ...fieldIntents );
-			doc = applyDerivedIntents( doc, fieldIntents );
+			doc = applyDerivedIntents(
+				doc,
+				fieldIntents.filter( ( edit ) => undefined === edit.baseSeq )
+			);
 
 			// A text field's element was behind the document. Its change
 			// was placed on the document's text, which the editor does
@@ -1150,6 +1211,10 @@ export function createIntentLogProvider(
 		const envelopes = author( state, intents, {
 			undoIgnore: batch.options.undoIgnore,
 		} );
+
+		if ( fieldOperations.length ) {
+			retainFieldHistory( state );
+		}
 
 		if ( ! batch.options.undoIgnore ) {
 			// `state.selection` still holds the caret from before this batch,
@@ -1399,6 +1464,7 @@ export function createIntentLogProvider(
 		// in it, it shows the editor's value again.
 		if ( undefined !== left && left !== area?.field ) {
 			delete state.fields.stale[ left ];
+			retainFieldHistory( state );
 		}
 
 		state.area = area;
@@ -1586,6 +1652,8 @@ export function createIntentLogProvider(
 				// The room starts again from a newer copy. Every property
 				// of that copy is compared with the editor afresh.
 				forgetSeenPostFields( state.fields );
+				state.fields.stale = {};
+				retainFieldHistory( state );
 
 				if ( ! session.isInitialized() && state.shown ) {
 					// The server threw the room away. Keep batches until
@@ -1778,6 +1846,7 @@ export function createIntentLogProvider(
 
 			state.fields.editorIsBehind = false;
 			author( state, intents );
+			retainFieldHistory( state );
 
 			const doc = state.session.getDocument();
 
@@ -1785,7 +1854,10 @@ export function createIntentLogProvider(
 				setShown( state, doc, state.session.getSeq() );
 			} else {
 				state.shown = {
-					doc: applyDerivedIntents( state.shown.doc, intents ),
+					doc: applyDerivedIntents(
+						state.shown.doc,
+						intents.filter( ( edit ) => undefined === edit.baseSeq )
+					),
 					seq: state.shown.seq,
 				};
 			}

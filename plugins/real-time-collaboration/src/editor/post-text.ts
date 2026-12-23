@@ -42,6 +42,10 @@ export {
  * (the excerpt's box writes the post only when the person leaves it).
  */
 export interface StaleText {
+	/** The document the element last showed. */
+	seq: number;
+	/** Where the selection will be once the pending write runs. */
+	pending?: TextSelection;
 	/** The text the element shows. */
 	text: string;
 	/**
@@ -112,30 +116,18 @@ function changeSize( change: TextChange | null ): number {
  * Comparing the document's text with the element's value would read the
  * missing "!" as removed by this person.
  *
- * @param stale   What the element showed.
- * @param current The document's field.
- * @param next    The element's new value, as a field.
- * @param hint    What the selection says about the edit.
- * @return The steps on the document's text. Null when the change cannot be
- *         placed: it touches text someone else changed.
+ * @param stale    What the element showed.
+ * @param current  The document's field.
+ * @param original The steps on the text the element showed.
+ * @return The steps on the document's text, or null if they cannot be
+ *         placed safely. The engine must then work from the old document.
  */
 function staleChangeOps(
 	stale: StaleText,
 	current: EngineField,
-	next: EngineField,
-	hint: CaretHint
+	original: TextOp[]
 ): TextOp[] | null {
-	const { change } = findTextChange( stale.text, next.text, hint );
-
-	if ( ! change ) {
-		return [];
-	}
-
-	let ops: TextOp[] = changeOps(
-		change.start,
-		change.removed.length,
-		change.inserted
-	);
+	let ops = original;
 
 	for ( const theirs of stale.edits ) {
 		if ( overlaps( ops, theirs ) ) {
@@ -208,9 +200,30 @@ export function captureTextField(
 	};
 	const { change } = findTextChange( current.text, next.text, hint );
 
-	if ( stale && stale.text !== current.text ) {
-		const ops = staleChangeOps( stale, current, next, hint );
+	// Before the caret timer runs, a keystroke in the focused field
+	// edits the new value. A field saving on blur has no caret.
+	const typingBeforeWrite = stale?.pending && undefined !== hint.after;
+	if ( stale && ! typingBeforeWrite && stale.text !== current.text ) {
 		const fromStale = findTextChange( stale.text, next.text, hint ).change;
+		const original = fromStale
+			? changeOps(
+					fromStale.start,
+					fromStale.removed.length,
+					fromStale.inserted
+			  )
+			: [];
+		const ops = staleChangeOps( stale, current, original );
+
+		if ( ! ops && change ) {
+			// The edit overlaps a row the element never showed. Give the
+			// engine the original offsets so it can hold the edit for review.
+			intents.push( {
+				type: 'edit_text',
+				baseSeq: stale.seq,
+				payload: { syncId: ENTITY_ID, field: name, ops: original },
+			} );
+			return { intents, editorIsBehind: true };
+		}
 
 		// The smaller change is the one the person made. An element that
 		// shows the document's text after all gives the smaller change

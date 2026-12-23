@@ -236,6 +236,7 @@ describe( 'a value from an element that was behind the document', () => {
 	// The element showed "Hello world". Someone added the "!" meanwhile.
 	const doc = documentWith( 'plain', 'Hello world!' );
 	const stale = {
+		seq: 7,
 		text: 'Hello world',
 		edits: [ [ { retain: 11 }, { insert: '!' } ] ],
 	};
@@ -284,7 +285,7 @@ describe( 'a value from an element that was behind the document', () => {
 		expect( editorIsBehind ).toBe( false );
 	} );
 
-	it( 'replaces the text when the change touches what someone else changed', () => {
+	it( 'keeps the original edit and its base when two changes overlap', () => {
 		// Someone rewrote "world". The person did too, in the old text.
 		const rewritten = documentWith( 'plain', 'Hello planet' );
 		const { intents, editorIsBehind } = captureTextField(
@@ -294,6 +295,7 @@ describe( 'a value from an element that was behind the document', () => {
 			'Hello globe',
 			{
 				stale: {
+					seq: 7,
 					text: 'Hello world',
 					edits: [
 						[ { retain: 6 }, { delete: 5 }, { insert: 'planet' } ],
@@ -302,10 +304,12 @@ describe( 'a value from an element that was behind the document', () => {
 			}
 		);
 
-		expect( applyTo( rewritten, intents ).entity?.fields.title.text ).toBe(
+		expect( intents[ 0 ].baseSeq ).toBe( 7 );
+		const original = documentWith( 'plain', 'Hello world' );
+		expect( applyTo( original, intents ).entity?.fields.title.text ).toBe(
 			'Hello globe'
 		);
-		expect( editorIsBehind ).toBe( false );
+		expect( editorIsBehind ).toBe( true );
 	} );
 } );
 

@@ -119,10 +119,11 @@ export const fieldCaret: NonNullable<
 		return readTextSelection( found.text );
 	},
 
-	write: ( field, selection, text, done ) => {
+	write: ( field, selection, text, done, isCurrent ) => {
 		const found = focusedTextOf( field );
 
 		if ( ! found ) {
+			done( true );
 			return;
 		}
 
@@ -130,7 +131,11 @@ export const fieldCaret: NonNullable<
 		// the caret at the end of a text field whose value was replaced,
 		// and rich text puts it back at the number it had.
 		setTimeout( () => {
+			if ( ! isCurrent() ) {
+				return;
+			}
 			if ( getFocusedElement() !== found.focused ) {
+				done( true );
 				return;
 			}
 
