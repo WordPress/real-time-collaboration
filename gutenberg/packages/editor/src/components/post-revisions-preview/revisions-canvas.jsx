@@ -1,14 +1,9 @@
 import { Spinner as WCSpinner } from '@wordpress/components';
 import { privateApis as blockEditorPrivateApis } from '@wordpress/block-editor';
 import { useSelect } from '@wordpress/data';
-import { useEffect } from '@wordpress/element';
 import { unlock } from '../../lock-unlock';
 import { store as editorStore } from '../../store';
 import VisualEditor from '../visual-editor';
-import {
-	registerDiffFormatTypes,
-	unregisterDiffFormatTypes,
-} from './diff-format-types';
 import { useDiffMarkers } from './diff-markers';
 // The diff CSS, the removed-block SVG filter, the accessible descriptions,
 // and the BlockListBlock filter that stamps diff classes live in
@@ -17,6 +12,7 @@ import {
 	DiffDescriptions,
 	REVISION_DIFF_STYLES,
 	REVISION_REMOVED_FILTER_SVG,
+	useDiffFormatTypes,
 } from './block-diff-view';
 
 const { usePrivateStyleOverride } = unlock( blockEditorPrivateApis );
@@ -57,12 +53,7 @@ function CanvasContent( { showDiff } ) {
  * @return {React.JSX.Element} The revisions canvas component.
  */
 export default function RevisionsCanvas() {
-	useEffect( () => {
-		registerDiffFormatTypes();
-		return () => {
-			unregisterDiffFormatTypes();
-		};
-	}, [] );
+	useDiffFormatTypes();
 
 	const { revision, showDiff } = useSelect( ( select ) => {
 		const { getShownVersion, isShowingRevisionDiff } = unlock(

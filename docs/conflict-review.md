@@ -135,8 +135,10 @@ survived.
 6. The dialogs mount block editors whose blocks carry the same ids as
    the document, so everything inside a dialog is wrapped in
    `ReviewSurface`, or cards would render inside the dialog.
-7. The bundled Gutenberg differs from its pin by one thing only: the
-   editor package exports its revision comparison. A standalone
+7. The bundled Gutenberg's editor package exports its revision
+   comparison as a hook and a component, in the shape proposed in
+   WordPress/gutenberg#88584 and listed under `local_changes` in
+   `gutenberg-pin.json`. A standalone
    Gutenberg does not have it, so the dialogs check `hasBlockDiff` and
    `hasCodeDiff` and fall back to a text comparison. A new use of those
    names needs the same check.
