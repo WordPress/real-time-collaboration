@@ -242,8 +242,8 @@ restart the env.
 
 Local wp-env results describe that environment only. Point `WP_BASE_URL`
 (with `WP_USERNAME`/`WP_PASSWORD`) at a staging copy of the real hosting,
-install the mu-plugin, and define `WP_RTC_DIAGNOSTICS` to
-measure that environment. The baseline temporarily deactivates the plugin;
+install the mu-plugin, and set the `WP_RTC_DIAGNOSTICS` constant to
+`true` to measure that environment. The baseline temporarily deactivates the plugin;
 use a disposable site or staging copy.
 
 The editors-per-worker line is an estimate from measured request duration.
