@@ -91,7 +91,7 @@ function rtc_demo_keep_present( $actor, array $client ) {
 				array(
 					'room'            => $room,
 					'client_id'       => 1000 + $user->ID,
-					'after'           => 0,
+					'afterRowId'      => 0,
 					'engine'          => $engine->get_slug(),
 					'engine_protocol' => $engine->get_protocol_version(),
 					'awareness'       => array(
