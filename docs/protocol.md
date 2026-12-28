@@ -264,13 +264,32 @@ describes them as protocol 5 sends them:
 
   `accepts` is a list of 1 to 64 edit ids. One that is not such a list
   makes the edit `invalid-payload`. The server checks that every id is
-  an open review item and that one user wrote all of them. Then it adds
-  `creditTo`, that user's id, to the stored row. An edit that fails the
-  check is stored as the sender's own, with no `creditTo`. A tab never
-  sends `creditTo`: an edit that carries one is `invalid-payload`. The
-  field changes nothing in the document. It is read only for the record
-  of who wrote what ([attribution.md](attribution.md)). Both fields are
-  optional, so the protocol number did not change.
+  an open review item, that one other user wrote all of them, and that
+  the sender may accept them. Then it compares the edit with those
+  set-aside edits and adds `credit` to the stored row: that user's id,
+  and what of theirs the edit holds.
+
+  ```json
+  { "credit": { "by": 12, "texts": [ "red cat" ] } }
+  { "credit": { "by": 12, "whole": true } }
+  ```
+
+  `texts` lists the texts the set-aside edits inserted that the edit
+  inserts too. `whole` says the edit makes a block of the same type
+  with the same texts, or the same setting with the same value. An edit that fails the check, or
+  that shares nothing with the set-aside edits, is stored as the
+  sender's own, with no `credit`. A tab never sends `credit`: an edit
+  that carries one is `invalid-payload`.
+
+  An edit that is stored with `credit` also closes the review items it
+  drew from: the server adds a `decided` row with `accepted` for each
+  one in the same request. The tab's own decision for such an item is
+  answered as `decided` and stores nothing. So a tab sends a decision
+  after the edit that applies its item, or in the same request.
+
+  `credit` changes nothing in the document. It is read only for the
+  record of who wrote what ([attribution.md](attribution.md)). Both
+  fields are optional, so the protocol number did not change.
 
 A tab that speaks an older version is refused (409) and falls back to
 the post lock until it is reloaded. There is no conversion of stored

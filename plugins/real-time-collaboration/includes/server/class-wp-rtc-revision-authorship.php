@@ -26,14 +26,28 @@ if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 	 * 1. The editor tab sends its waiting edits and adds the position its
 	 *    editor shows to the save request (`collaboration_seq`).
 	 * 2. WordPress saves the post and makes the revision.
-	 * 3. On `_wp_put_post_revision`, the engine works out the record under
-	 *    the room lock, credits any difference between the room and the
-	 *    saved content to the saving user, checks that the record fits
-	 *    the saved text, and this class writes it.
+	 * 3. On `_wp_put_post_revision`, the engine works out the record,
+	 *    credits any difference between the room and the saved content
+	 *    to the saving user, checks that the record fits the saved text,
+	 *    and this class writes it.
 	 *
 	 * An autosave gets no record: it is one user's draft copy and is
 	 * overwritten. A post with no room gets none either: a save never
 	 * creates a room.
+	 *
+	 * The records are meant for audits, so each one can be checked:
+	 *
+	 * - `contentHash` is the SHA-256 of the revision's content. A record
+	 *   whose hash does not fit its revision was not written for that
+	 *   content.
+	 * - `prev` names the record before it, by revision and by the SHA-256
+	 *   of that record as stored. A record that was changed or deleted
+	 *   later breaks the chain. verify() checks both.
+	 *
+	 * The records live in post meta, which an administrator or another
+	 * plugin can rewrite, chain and all. A site that needs more than that
+	 * copies each record to a place WordPress cannot write to, on the
+	 * `wp_rtc_authorship_recorded` action.
 	 *
 	 * @since n.e.x.t
 	 */
@@ -207,8 +221,8 @@ if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 					'excerpt' => $revision->post_excerpt,
 				),
 				$user_id,
-				static function ( array $record ) use ( $revision_id ): bool {
-					return self::write( $revision_id, $record );
+				static function ( array $record ) use ( $revision ): ?array {
+					return self::write( $revision, $record );
 				}
 			);
 			if ( is_wp_error( $result ) ) {
@@ -219,7 +233,8 @@ if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 
 		/**
 		 * Gives a restored revision the runs of the revision it was
-		 * restored from, plus who restored it.
+		 * restored from, plus who restored it. A failure here never fails
+		 * the restore.
 		 *
 		 * WordPress restores a revision by saving the post with the old
 		 * content, which makes a new revision. That save names no
@@ -234,20 +249,43 @@ if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 		 * @return void
 		 */
 		public static function record_restore( $post_id, $revision_id ): void {
-			$post_id = (int) $post_id;
-			$new_id  = self::$made[ $post_id ] ?? 0;
+			try {
+				self::restore( (int) $post_id, (int) $revision_id );
+			} catch ( Throwable $error ) {
+				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
+				do_action( 'qm/debug', 'wp-rtc: no authorship record written for the restore of revision ' . (int) $revision_id . ' (' . $error->getMessage() . ')' );
+			}
+		}
+
+		/**
+		 * The body of record_restore().
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param int $post_id     The post.
+		 * @param int $revision_id The revision that was restored.
+		 * @return void
+		 */
+		private static function restore( int $post_id, int $revision_id ): void {
+			$new_id = self::$made[ $post_id ] ?? 0;
 			unset( self::$made[ $post_id ] );
 
-			$old = self::get( (int) $revision_id );
-			if ( $new_id <= (int) $revision_id || null === $old ) {
+			$old = self::get( $revision_id );
+			if ( $new_id <= $revision_id || null === $old ) {
 				return;
 			}
 
-			// The new revision must be the copy of the restored one. A
+			// The new revision must be the copy of the restored one, and
+			// the old record must be the one written for that content. A
 			// restore of content the post has already makes no revision.
-			$restored = get_post( (int) $revision_id );
+			$restored = get_post( $revision_id );
 			$made     = get_post( $new_id );
-			if ( ! $restored instanceof WP_Post || ! $made instanceof WP_Post || $restored->post_content !== $made->post_content ) {
+			if (
+				! $restored instanceof WP_Post ||
+				! $made instanceof WP_Post ||
+				$restored->post_content !== $made->post_content ||
+				self::content_hash( $restored->post_content ) !== ( $old['contentHash'] ?? null )
+			) {
 				return;
 			}
 
@@ -258,15 +296,16 @@ if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 			if ( null !== $own && isset( $own['seq'] ) ) {
 				$head = array(
 					'seq'   => (int) $own['seq'],
+					'head'  => (int) ( $own['head'] ?? $own['seq'] ),
 					'exact' => ! empty( $own['exact'] ),
 				);
 			}
 			$head['changes']      = false;
-			$head['restoredFrom'] = (int) $revision_id;
+			$head['restoredFrom'] = $revision_id;
 			$head['restoredBy']   = get_current_user_id();
 
 			self::write(
-				$new_id,
+				$made,
 				WP_Intent_Log_Authorship::to_revision_record( WP_Intent_Log_Authorship::from_revision_record( $old ), $head )
 			);
 		}
@@ -281,27 +320,23 @@ if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 		 *                    none this version can read.
 		 */
 		public static function get( int $revision_id ): ?array {
-			$raw = get_metadata( 'post', $revision_id, self::META_KEY, true );
-			if ( ! is_string( $raw ) || '' === $raw ) {
-				return null;
-			}
-			$record = json_decode( $raw, true );
-			if ( ! is_array( $record ) || WP_Intent_Log_Authorship::VERSION !== ( $record['v'] ?? null ) ) {
+			$raw = self::stored( $revision_id );
+			if ( null === $raw ) {
 				return null;
 			}
 
-			return $record;
+			return WP_Intent_Log_Authorship::unpack( json_decode( $raw, true ) );
 		}
 
 		/**
 		 * The working record a new room starts with: the record of one of
-		 * the post's newest revisions, when it describes the content the
-		 * room starts from (the same blocks and the same lengths).
+		 * the post's newest revisions, when it was written for the
+		 * content the room starts from (`contentHash`) and names the same
+		 * blocks with the same lengths.
 		 *
 		 * This is what carries authorship across a reset of the room. A
-		 * few revisions are looked at, not only the newest: a save that
-		 * changed only the title makes a revision with no record and the
-		 * same content.
+		 * few revisions are looked at, not only the newest: a revision
+		 * can have no record and the same content.
 		 *
 		 * @since n.e.x.t
 		 *
@@ -319,9 +354,10 @@ if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 					'check_enabled'  => false,
 				)
 			);
+			$content_hash = self::content_hash( $post->post_content );
 			foreach ( $revision_ids as $revision_id ) {
 				$revision = self::get( (int) $revision_id );
-				if ( null === $revision ) {
+				if ( null === $revision || ( $revision['contentHash'] ?? null ) !== $content_hash ) {
 					continue;
 				}
 				$record = WP_Intent_Log_Authorship::for_new_room( $revision, $genesis );
@@ -331,6 +367,88 @@ if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 			}
 
 			return null;
+		}
+
+		/**
+		 * Checks the records of a post's revisions, oldest first: whether
+		 * each was written for the content its revision holds, and
+		 * whether it names the record before it as that record is stored
+		 * today.
+		 *
+		 * For example:
+		 *
+		 *     array(
+		 *         array( 'revision' => 41, 'record' => 'yes', 'content' => 'ok', 'chain' => 'start' ),
+		 *         array( 'revision' => 44, 'record' => 'no', 'content' => '', 'chain' => '' ),
+		 *         array( 'revision' => 47, 'record' => 'yes', 'content' => 'ok', 'chain' => 'ok' ),
+		 *     )
+		 *
+		 * `content` is `ok` or `changed`. `chain` is one of:
+		 *
+		 * - `start`: the first record of the post.
+		 * - `ok`: it names the record before it, unchanged.
+		 * - `gone`: the record it names is not there. WordPress deletes
+		 *   the oldest revisions of a post when a limit is set, so this is
+		 *   expected for the oldest record that is left, and for no other.
+		 * - `broken`: the record before it was changed, or it names
+		 *   another one.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param int $post_id A post.
+		 * @return array[] One row per revision that is not an autosave.
+		 */
+		public static function verify( int $post_id ): array {
+			$revisions = wp_get_post_revisions(
+				$post_id,
+				array(
+					'order'         => 'ASC',
+					'check_enabled' => false,
+				)
+			);
+			$rows      = array();
+			$before    = null;
+			foreach ( $revisions as $revision ) {
+				if ( wp_is_post_autosave( $revision ) ) {
+					continue;
+				}
+				$row    = array(
+					'revision' => (int) $revision->ID,
+					'record'   => 'no',
+					'content'  => '',
+					'chain'    => '',
+				);
+				$raw    = self::stored( (int) $revision->ID );
+				$record = self::get( (int) $revision->ID );
+				if ( null === $raw || null === $record ) {
+					$rows[] = $row;
+					continue;
+				}
+
+				$row['record']  = 'yes';
+				$row['content'] = 'changed';
+				if ( self::content_hash( $revision->post_content ) === ( $record['contentHash'] ?? null ) ) {
+					$row['content'] = 'ok';
+				}
+
+				$prev         = $record['prev'] ?? null;
+				$row['chain'] = 'broken';
+				if ( null === $prev && null === $before ) {
+					$row['chain'] = 'start';
+				} elseif ( is_array( $prev ) && null === $before && null === self::stored( (int) ( $prev['revision'] ?? 0 ) ) ) {
+					$row['chain'] = 'gone';
+				} elseif ( is_array( $prev ) && null !== $before && ( $prev['revision'] ?? null ) === $before['revision'] && ( $prev['hash'] ?? null ) === $before['hash'] ) {
+					$row['chain'] = 'ok';
+				}
+
+				$before = array(
+					'revision' => (int) $revision->ID,
+					'hash'     => hash( 'sha256', $raw ),
+				);
+				$rows[] = $row;
+			}
+
+			return $rows;
 		}
 
 		/**
@@ -361,33 +479,28 @@ if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 				$users[ $user ][ $what ] += $amount;
 			};
 
-			$blocks = is_array( $record['blocks'] ?? null ) ? $record['blocks'] : array();
-			foreach ( $blocks as $block ) {
-				if ( ! is_array( $block ) ) {
-					continue;
-				}
+			foreach ( $record['blocks'] as $block ) {
 				if ( ! empty( $block['new'] ) ) {
 					$count( (int) ( $block['by'] ?? 0 ), 'blocks_added', 1 );
 				}
-				foreach ( is_array( $block['fields'] ?? null ) ? $block['fields'] : array() as $runs ) {
-					foreach ( is_array( $runs ) ? $runs : array() as $run ) {
-						$user = (int) ( $run['by'] ?? 0 );
-						$count( $user, 'wrote', (int) ( $run['len'] ?? 0 ) );
+				foreach ( $block['fields'] as $runs ) {
+					foreach ( $runs as $run ) {
+						$count( $run['by'], 'wrote', $run['len'] );
 						if ( ! empty( $run['new'] ) ) {
-							$count( $user, 'added', (int) ( $run['len'] ?? 0 ) );
+							$count( $run['by'], 'added', $run['len'] );
 						}
 					}
 				}
-				foreach ( is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array() as $mark ) {
-					if ( is_array( $mark ) && ! empty( $mark['new'] ) ) {
+				foreach ( $block['attrs'] ?? array() as $mark ) {
+					if ( ! empty( $mark['new'] ) ) {
 						$count( (int) ( $mark['by'] ?? 0 ), 'attributes_changed', 1 );
 					}
 				}
 			}
 
-			foreach ( is_array( $record['removed'] ?? null ) ? $record['removed'] : array() as $entry ) {
-				if ( is_array( $entry ) && isset( $entry['len'] ) ) {
-					$count( (int) ( $entry['by'] ?? 0 ), 'removed', (int) $entry['len'] );
+			foreach ( $record['removed'] as $entry ) {
+				if ( isset( $entry['len'] ) ) {
+					$count( (int) $entry['removedBy'], 'removed', (int) $entry['len'] );
 				}
 			}
 
@@ -397,43 +510,41 @@ if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 		}
 
 		/**
-		 * A record as JSON, the way it is stored.
+		 * A record as JSON.
 		 *
 		 * The blocks, the texts of a block, its settings and the post's
 		 * fields are maps by name. PHP writes an empty map as a JSON
 		 * list, so each is written as an object here.
 		 *
-		 *     { "blocks": {}, "props": {}, "removed": [] }
+		 *     { "blocks": {}, "props": {}, "removed": {}, "removedBlocks": [] }
 		 *
 		 * @since n.e.x.t
 		 *
-		 * @param array $record A revision record.
-		 * @param int   $flags  Flags for wp_json_encode().
+		 * @param array $record    A revision record.
+		 * @param int   $flags     Flags for wp_json_encode().
+		 * @param bool  $as_stored Whether to write the short form that is
+		 *                         stored (WP_Intent_Log_Authorship::pack()).
+		 *                         False writes the record as get() gives it.
 		 * @return string|null The JSON, or null when it cannot be written.
 		 */
-		public static function encode( array $record, int $flags = 0 ): ?string {
-			$blocks = array();
-			if ( is_array( $record['blocks'] ?? null ) ) {
-				$blocks = $record['blocks'];
-			}
-			foreach ( $blocks as $id => $block ) {
-				if ( ! is_array( $block ) ) {
-					continue;
+		public static function encode( array $record, int $flags = 0, bool $as_stored = true ): ?string {
+			if ( $as_stored ) {
+				$record = WP_Intent_Log_Authorship::pack( $record );
+				foreach ( $record['removed'] as $id => $fields ) {
+					$record['removed'][ $id ] = (object) $fields;
 				}
-				foreach ( array( 'fields', 'attrs' ) as $map ) {
-					if ( is_array( $block[ $map ] ?? null ) ) {
-						$block[ $map ] = (object) $block[ $map ];
-					}
-				}
-				$blocks[ $id ] = $block;
+				$record['removed'] = (object) $record['removed'];
 			}
-			$record['blocks'] = (object) $blocks;
 
-			$props = array();
-			if ( is_array( $record['props'] ?? null ) ) {
-				$props = $record['props'];
+			foreach ( $record['blocks'] as $id => $block ) {
+				$block['fields'] = (object) $block['fields'];
+				if ( isset( $block['attrs'] ) ) {
+					$block['attrs'] = (object) $block['attrs'];
+				}
+				$record['blocks'][ $id ] = $block;
 			}
-			$record['props'] = (object) $props;
+			$record['blocks'] = (object) $record['blocks'];
+			$record['props']  = (object) $record['props'];
 
 			$json = wp_json_encode( $record, $flags );
 			if ( ! is_string( $json ) ) {
@@ -445,38 +556,147 @@ if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 
 		/**
 		 * Deletes every record of the current site. Runs when the plugin
-		 * is deleted.
+		 * is deleted. The rows go in batches, so a site with many
+		 * revisions does not run one very large query.
 		 *
 		 * @since n.e.x.t
+		 *
+		 * @global wpdb $wpdb WordPress database abstraction object.
 		 *
 		 * @return void
 		 */
 		public static function delete_all(): void {
-			delete_metadata( 'post', 0, self::META_KEY, '', true );
+			global $wpdb;
+
+			do {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- A bulk delete at uninstall.
+				$deleted = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key = %s LIMIT 1000", self::META_KEY ) );
+			} while ( is_int( $deleted ) && $deleted > 0 );
+
+			if ( function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_group' ) ) {
+				wp_cache_flush_group( 'post_meta' );
+			}
 		}
 
 		/**
-		 * Writes a record on a revision.
+		 * The SHA-256 of a revision's content, as the records hold it.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $content Post content.
+		 * @return string The hash, in hex.
+		 */
+		public static function content_hash( string $content ): string {
+			return hash( 'sha256', $content );
+		}
+
+		/**
+		 * The record of a revision as it is stored: a JSON text.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param int $revision_id A revision.
+		 * @return string|null The stored text, or null when there is none.
+		 */
+		private static function stored( int $revision_id ): ?string {
+			if ( $revision_id <= 0 ) {
+				return null;
+			}
+			$raw = get_metadata( 'post', $revision_id, self::META_KEY, true );
+			if ( ! is_string( $raw ) || '' === $raw ) {
+				return null;
+			}
+
+			return $raw;
+		}
+
+		/**
+		 * The newest revision of a post before a given one that has a
+		 * record, with the SHA-256 of that record as stored.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param WP_Post $revision A revision.
+		 * @return array{revision: int, hash: string}|null The record
+		 *               before, or null when this is the post's first.
+		 */
+		private static function record_before( WP_Post $revision ): ?array {
+			$revision_ids = get_posts(
+				array(
+					'post_parent'    => (int) $revision->post_parent,
+					'post_type'      => 'revision',
+					'post_status'    => 'inherit',
+					'posts_per_page' => 2,
+					'fields'         => 'ids',
+					'orderby'        => 'ID',
+					'order'          => 'DESC',
+					'meta_key'       => self::META_KEY, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- One post's revisions.
+				)
+			);
+			foreach ( $revision_ids as $revision_id ) {
+				$raw = self::stored( (int) $revision_id );
+				if ( (int) $revision_id < (int) $revision->ID && null !== $raw ) {
+					return array(
+						'revision' => (int) $revision_id,
+						'hash'     => hash( 'sha256', $raw ),
+					);
+				}
+			}
+
+			return null;
+		}
+
+		/**
+		 * Writes a record on a revision, with what makes it checkable
+		 * later: the hash of the revision's content and the record before
+		 * it (see verify()).
 		 *
 		 * `update_post_meta()` on a revision ID writes to the parent post,
 		 * so the meta is written with `update_metadata()`.
 		 *
 		 * @since n.e.x.t
 		 *
-		 * @param int   $revision_id The revision.
-		 * @param array $record      The revision record.
-		 * @return bool Whether the record is stored.
+		 * @param WP_Post $revision The revision.
+		 * @param array   $record   The revision record.
+		 * @return array|null The record as it is stored, or null when it
+		 *                    could not be written.
 		 */
-		private static function write( int $revision_id, array $record ): bool {
-			$json = self::encode( $record );
-			if ( null === $json ) {
-				return false;
-			}
-			if ( get_metadata( 'post', $revision_id, self::META_KEY, true ) === $json ) {
-				return true;
+		private static function write( WP_Post $revision, array $record ): ?array {
+			$revision_id = (int) $revision->ID;
+			$own         = self::get( $revision_id );
+
+			$record['contentHash'] = self::content_hash( $revision->post_content );
+			unset( $record['prev'] );
+			// A record that is written again (a restore) keeps its place.
+			$prev = $own['prev'] ?? self::record_before( $revision );
+			if ( null !== $prev ) {
+				$record['prev'] = $prev;
 			}
 
-			return false !== update_metadata( 'post', $revision_id, self::META_KEY, wp_slash( $json ) );
+			$json = self::encode( $record );
+			if ( null === $json ) {
+				return null;
+			}
+			if ( self::stored( $revision_id ) !== $json && false === update_metadata( 'post', $revision_id, self::META_KEY, wp_slash( $json ) ) ) {
+				return null;
+			}
+
+			/**
+			 * Fires when the record of who wrote what is written on a
+			 * revision. A site that keeps its audit records outside
+			 * WordPress copies them from here.
+			 *
+			 * @since n.e.x.t
+			 *
+			 * @param int    $revision_id The revision.
+			 * @param array  $record      The record, as
+			 *                            wp_rtc_get_revision_authorship() gives it.
+			 * @param string $json        The record as it is stored.
+			 * @param int    $post_id     The post.
+			 */
+			do_action( 'wp_rtc_authorship_recorded', $revision_id, $record, $json, (int) $revision->post_parent );
+
+			return $record;
 		}
 
 		/**

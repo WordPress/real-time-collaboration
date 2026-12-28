@@ -5,6 +5,8 @@
  * @package WPRealTimeCollaboration
  */
 
+use Automattic\Delta\Delta;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -12,22 +14,23 @@ if ( ! defined( 'ABSPATH' ) ) {
 if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 
 	/**
-	 * Who wrote what in a room's document.
+	 * Who wrote what in a room's document: the rules.
 	 *
 	 * The record follows the document edit by edit. It only reads edits
 	 * the engine applied, and it has no JavaScript twin, like
 	 * WP_Intent_Log_Document_Diff. Every method is static and returns a
 	 * new record. The format is described in `docs/attribution.md`.
+	 * WP_Intent_Log_Room_Authorship keeps the record of a room.
 	 *
 	 * A run is a stretch of text by one person. Lengths count UTF-16
 	 * units, the same as the engine.
 	 *
 	 *     // User 12 wrote the paragraph. Since the last save, user 7
-	 *     // added 6 units and removed 4 units that user 12 had written.
+	 *     // removed 4 units that user 12 had written and added 6 units.
 	 *     array(
 	 *         array( 'len' => 10, 'by' => 12 ),
-	 *         array( 'len' => 6, 'by' => 7, 'new' => true ),
 	 *         array( 'len' => 4, 'by' => 12, 'gone' => 7 ),
+	 *         array( 'len' => 6, 'by' => 7, 'new' => true ),
 	 *         array( 'len' => 3, 'by' => 12 ),
 	 *     )
 	 *
@@ -44,6 +47,9 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 	 * A removed run stays until the next save, so that the next revision
 	 * can say who removed what. Text that is added and removed between two
 	 * saves leaves no trace.
+	 *
+	 * A record read from storage is checked once (is_valid(), unpack()).
+	 * The other methods trust the shape of the record they are given.
 	 *
 	 * @since n.e.x.t
 	 * @access private
@@ -66,10 +72,10 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 */
 		public static function create(): array {
 			return array(
-				'v'             => self::VERSION,
-				'blocks'        => array(),
-				'props'         => array(),
-				'removedBlocks' => array(),
+				'v'       => self::VERSION,
+				'blocks'  => array(),
+				'props'   => array(),
+				'removed' => array(),
 			);
 		}
 
@@ -83,14 +89,48 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 * @return array The record.
 		 */
 		public static function from_document( array $doc ): array {
-			$record = self::create();
-			$blocks = array();
-			if ( is_array( $doc['root'] ?? null ) ) {
-				$blocks = $doc['root'];
-			}
-			self::add_blocks( $record, $blocks, array( 'by' => 0 ) );
+			$record  = self::create();
+			$unknown = array( 'by' => 0 );
+			self::add_blocks( $record, $doc['root'] ?? array(), $unknown, self::writer( $unknown ) );
 
 			return $record;
+		}
+
+		/**
+		 * Whether a value read from storage is a working record of this
+		 * version with the shape the other methods rely on.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param mixed $record A value read from storage.
+		 * @return bool Whether it is a usable working record.
+		 */
+		public static function is_valid( $record ): bool {
+			if ( ! is_array( $record ) || self::VERSION !== ( $record['v'] ?? null ) ) {
+				return false;
+			}
+			foreach ( array( 'blocks', 'props', 'removed' ) as $key ) {
+				if ( ! is_array( $record[ $key ] ?? null ) || array_filter( $record[ $key ], 'is_array' ) !== $record[ $key ] ) {
+					return false;
+				}
+			}
+			foreach ( $record['blocks'] as $block ) {
+				if ( ! is_array( $block['fields'] ?? null ) || ! is_array( $block['attrs'] ?? array() ) ) {
+					return false;
+				}
+				foreach ( $block['fields'] as $runs ) {
+					if ( ! is_array( $runs ) ) {
+						return false;
+					}
+					foreach ( $runs as $run ) {
+						if ( ! is_array( $run ) || ! is_int( $run['len'] ?? null ) || ! is_int( $run['by'] ?? null ) ) {
+							return false;
+						}
+					}
+				}
+			}
+
+			return true;
 		}
 
 		/**
@@ -141,10 +181,18 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		/**
 		 * The record after one edit that the engine applied.
 		 *
-		 * The sender is read from the edit's `authorTabId`. An edit that
-		 * carries `creditTo` (an accepted review item, stamped by the
-		 * server) is credited to that user, with the sender as `via`.
-		 * A removal is always the sender's.
+		 * The sender is read from the edit's `authorTabId`. A removal is
+		 * always the sender's. An edit that carries `credit` (an accepted
+		 * review item, stamped by the server) gives part of what it adds
+		 * to the writer of that item, with the sender as `via`:
+		 *
+		 *     // The words "red cat" inside this edit's text are user
+		 *     // 12's. The rest is the sender's.
+		 *     array( 'by' => 12, 'texts' => array( 'red cat' ) )
+		 *
+		 *     // The block this edit adds, or the setting it changes, is
+		 *     // user 12's.
+		 *     array( 'by' => 12, 'whole' => true )
 		 *
 		 * @since n.e.x.t
 		 *
@@ -165,28 +213,52 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 				return $record;
 			}
 
-			$user   = self::user_of( $intent['authorTabId'] ?? null );
-			$credit = $intent['creditTo'] ?? null;
-			$mark   = array( 'by' => $user );
-			if ( is_int( $credit ) && $credit > 0 && $credit !== $user ) {
-				$mark = array(
-					'by'  => $credit,
+			$user = self::user_of( $intent['authorTabId'] ?? null );
+			// What the sender adds. `$whole` is the mark of the edit
+			// itself (a block added, a setting changed) and `$write`
+			// gives the runs of a text the edit inserts.
+			$mark  = array(
+				'by'  => $user,
+				'new' => true,
+			);
+			$whole = $mark;
+			$write = self::writer( $mark );
+
+			$credit = $intent['credit'] ?? null;
+			if ( is_array( $credit ) && is_int( $credit['by'] ?? null ) && $credit['by'] > 0 && $credit['by'] !== $user ) {
+				$credited = array(
+					'by'  => $credit['by'],
 					'via' => $user,
+					'new' => true,
 				);
+				if ( ! empty( $credit['whole'] ) ) {
+					$whole = $credited;
+				}
+				$texts = array();
+				if ( is_array( $credit['texts'] ?? null ) ) {
+					$texts = $credit['texts'];
+				}
+				$write = static function ( string $text ) use ( $mark, $credited, &$texts ): array {
+					return self::credited_runs( $text, $mark, $credited, $texts );
+				};
 			}
-			$mark['new'] = true;
 
 			$payload = $intent['payload'];
 			$type    = $intent['type'] ?? '';
 
 			if ( 'set_property' === $type ) {
-				$record['props'][ (string) $payload['name'] ] = $mark;
+				$name  = (string) $payload['name'];
+				$props = $doc['props'] ?? array();
+				// Setting a field to the value it has changes nothing.
+				if ( ! array_key_exists( $name, $props ) || $props[ $name ] !== $payload['value'] ) {
+					$record['props'][ $name ] = $whole;
+				}
 
 				return $record;
 			}
 
 			if ( 'insert_block' === $type ) {
-				self::add_blocks( $record, array( WP_Intent_Log_Document::make_block( $payload['block'] ) ), $mark );
+				self::add_blocks( $record, array( WP_Intent_Log_Document::make_block( $payload['block'] ) ), $whole, $write );
 
 				return $record;
 			}
@@ -197,35 +269,33 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 
 			$id = (string) ( $payload['syncId'] ?? '' );
 			if ( ! isset( $record['blocks'][ $id ] ) ) {
-				// The record lost track of this block. check() reports it.
+				// The record lost track of this block. problems() reports it.
 				return $record;
 			}
+			$block = WP_Intent_Log_Document::get_block( $doc, $id );
 
 			switch ( $type ) {
 				case 'edit_text':
 					$field = (string) $payload['field'];
 					$runs  = $record['blocks'][ $id ]['fields'][ $field ] ?? array();
 
-					$record['blocks'][ $id ]['fields'][ $field ] = self::edit_runs( $runs, $payload['ops'], $mark, $user );
+					$record['blocks'][ $id ]['fields'][ $field ] = self::edit_runs( $runs, $payload['ops'], $write, $user );
 					break;
 
 				case 'set_text':
-					$field  = (string) $payload['field'];
-					$runs   = self::remove_all( $record['blocks'][ $id ]['fields'][ $field ] ?? array(), $user );
-					$length = WP_Intent_Log_Text_Ops::text_length( (string) $payload['newText'] );
-					if ( $length > 0 ) {
-						$runs[] = array_merge( array( 'len' => $length ), $mark );
-					}
+					// Only the part of the text that differs changes hands.
+					$field = (string) $payload['field'];
+					$runs  = $record['blocks'][ $id ]['fields'][ $field ] ?? array();
+					$ops   = self::rewrite_ops( (string) ( $block['fields'][ $field ]['text'] ?? '' ), (string) $payload['newText'] );
 
-					$record['blocks'][ $id ]['fields'][ $field ] = self::normalize( $runs );
+					$record['blocks'][ $id ]['fields'][ $field ] = self::edit_runs( $runs, $ops, $write, $user );
 					break;
 
 				case 'split_block':
-					$record = self::split_block( $record, $doc, $payload, $mark );
+					$record = self::split_block( $record, $payload, $mark );
 					break;
 
 				case 'remove_block':
-					$block = WP_Intent_Log_Document::get_block( $doc, $id );
 					if ( null !== $block ) {
 						self::remove_blocks( $record, array( $block ), $user );
 					}
@@ -233,13 +303,18 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 
 				case 'set_attr':
 				case 'remove_attr':
-					$key = (string) $payload['key'];
+					$key   = (string) $payload['key'];
+					$attrs = $block['attrs'] ?? array();
 					// A key that starts with "_" is the engine's own
 					// bookkeeping, not a setting a person chose.
 					if ( '' === $key || '_' === $key[0] ) {
 						break;
 					}
-					$attr_mark = $mark;
+					// Setting a value the block has already changes nothing.
+					if ( 'set_attr' === $type && array_key_exists( $key, $attrs ) && $attrs[ $key ] === $payload['value'] ) {
+						break;
+					}
+					$attr_mark = $whole;
 					if ( 'remove_attr' === $type ) {
 						$attr_mark['removed'] = true;
 					}
@@ -247,13 +322,11 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 					break;
 
 				case 'transform_block':
-					$record['blocks'][ $id ]['typeBy']  = $mark['by'];
-					$record['blocks'][ $id ]['typeNew'] = true;
+					$record['blocks'][ $id ]['type'] = $mark;
 					break;
 
 				case 'move_block':
-					$record['blocks'][ $id ]['movedBy']  = $mark['by'];
-					$record['blocks'][ $id ]['movedNew'] = true;
+					$record['blocks'][ $id ]['moved'] = $mark;
 					break;
 			}
 
@@ -262,7 +335,8 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 
 		/**
 		 * The record at a saved position: removed text and removed blocks
-		 * are forgotten, and nothing is marked as added any more.
+		 * are forgotten, and nothing is marked as added any more. Cleaning
+		 * a clean record changes nothing.
 		 *
 		 * @since n.e.x.t
 		 *
@@ -272,46 +346,35 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		public static function clean( array $record ): array {
 			$clean = self::create();
 
-			foreach ( self::map_of( $record['blocks'] ?? null ) as $id => $block ) {
-				if ( ! is_array( $block ) ) {
-					continue;
-				}
-				unset( $block['new'], $block['typeNew'], $block['movedNew'] );
+			foreach ( $record['blocks'] as $id => $block ) {
+				unset( $block['new'], $block['from'], $block['type']['new'], $block['moved']['new'] );
 
-				$fields = array();
-				foreach ( self::map_of( $block['fields'] ?? null ) as $name => $runs ) {
+				foreach ( $block['fields'] as $name => $runs ) {
 					$kept = array();
-					foreach ( self::map_of( $runs ) as $run ) {
-						if ( ! is_array( $run ) || isset( $run['gone'] ) ) {
+					foreach ( $runs as $run ) {
+						if ( isset( $run['gone'] ) ) {
 							continue;
 						}
 						unset( $run['new'] );
 						$kept[] = $run;
 					}
-					$fields[ $name ] = self::normalize( $kept );
+					$block['fields'][ $name ] = self::normalize( $kept );
 				}
-				$block['fields'] = $fields;
 
-				$attrs = array();
-				foreach ( self::map_of( $block['attrs'] ?? null ) as $key => $mark ) {
-					if ( ! is_array( $mark ) || ! empty( $mark['removed'] ) ) {
-						continue;
+				foreach ( $block['attrs'] ?? array() as $key => $mark ) {
+					unset( $block['attrs'][ $key ]['new'] );
+					if ( ! empty( $mark['removed'] ) ) {
+						unset( $block['attrs'][ $key ] );
 					}
-					unset( $mark['new'] );
-					$attrs[ $key ] = $mark;
 				}
-				unset( $block['attrs'] );
-				if ( array() !== $attrs ) {
-					$block['attrs'] = $attrs;
+				if ( array() === ( $block['attrs'] ?? null ) ) {
+					unset( $block['attrs'] );
 				}
 
 				$clean['blocks'][ $id ] = $block;
 			}
 
-			foreach ( self::map_of( $record['props'] ?? null ) as $name => $mark ) {
-				if ( ! is_array( $mark ) ) {
-					continue;
-				}
+			foreach ( $record['props'] as $name => $mark ) {
 				unset( $mark['new'] );
 				$clean['props'][ $name ] = $mark;
 			}
@@ -321,35 +384,63 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 
 		/**
 		 * The check that keeps the record honest: every block of the
-		 * document is in the record, no other block is, and the runs of
-		 * each field add up to the length of its text.
+		 * document is in the record once, no other block is, and the runs
+		 * of each field add up to the length of its text.
 		 *
 		 * @since n.e.x.t
 		 *
 		 * @param array $record The record.
 		 * @param array $doc    The document the record should describe.
-		 * @return string|null What is wrong, or null when nothing is.
+		 * @return array<string, string> What is wrong, by block id. Empty
+		 *               when nothing is.
 		 */
-		public static function check( array $record, array $doc ): ?string {
-			$seen    = array();
-			$blocks  = is_array( $doc['root'] ?? null ) ? $doc['root'] : array();
-			$problem = self::check_blocks( $record, $blocks, $seen );
-			if ( null !== $problem ) {
-				return $problem;
-			}
+		public static function problems( array $record, array $doc ): array {
+			$problems = array();
+			$seen     = array();
+			self::check_blocks( $record, $doc['root'] ?? array(), $seen, $problems );
 
-			foreach ( array_keys( self::map_of( $record['blocks'] ?? null ) ) as $id ) {
-				if ( ! isset( $seen[ (string) $id ] ) ) {
-					return "block {$id} is in the record and not in the document";
+			foreach ( array_keys( $record['blocks'] ) as $id ) {
+				if ( ! isset( $seen[ $id ] ) ) {
+					$problems[ $id ] = "block {$id} is in the record and not in the document";
 				}
 			}
 
-			return null;
+			return $problems;
+		}
+
+		/**
+		 * The record with the blocks that failed the check started over:
+		 * a block the document holds counts as unknown from here on, with
+		 * the position where track of it was lost (`lostAt`). The other
+		 * blocks keep what is known about them.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $record   The record.
+		 * @param array $doc      The document the record should describe.
+		 * @param array $problems What is wrong, from problems().
+		 * @param int   $seq      The position of the document.
+		 * @return array The record, which now passes the check.
+		 */
+		public static function repair( array $record, array $doc, array $problems, int $seq ): array {
+			$lost = array(
+				'by'     => 0,
+				'lostAt' => $seq,
+			);
+			foreach ( array_keys( $problems ) as $id ) {
+				unset( $record['blocks'][ $id ] );
+				$block = WP_Intent_Log_Document::get_block( $doc, (string) $id );
+				if ( null !== $block ) {
+					$record['blocks'][ $id ] = self::block_entry( $block, $lost, self::writer( array( 'by' => 0 ) ) );
+				}
+			}
+
+			return $record;
 		}
 
 		/**
 		 * The record with the difference between the document and a saved
-		 * block list credited to one user. Blocks are matched by their id.
+		 * post credited to one user. Blocks are matched by their id.
 		 *
 		 * Three kinds of difference are not credited, because saved block
 		 * markup cannot tell them from no change at all: a setting the
@@ -362,13 +453,17 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 * @param array $doc    Engine document.
 		 * @param array $specs  The saved blocks, from
 		 *                      WP_Intent_Log_Engine::blocks_to_specs().
+		 * @param array $props  Saved post fields to compare with the
+		 *                      document's: name => value.
 		 * @param int   $user   The user who saved.
-		 * @return array{record: array, doc: array, changes: int} The record
+		 * @return array{record: array, doc: array, size: int} The record
 		 *               and the document after the difference, and how
-		 *               many differences were credited.
+		 *               big the credited difference in the blocks is. 0
+		 *               when the blocks are the same.
 		 */
-		public static function credit_difference( array $record, array $doc, array $specs, int $user ): array {
-			$log = array();
+		public static function credit_difference( array $record, array $doc, array $specs, array $props, int $user ): array {
+			$log  = array();
+			$size = 0;
 			foreach ( WP_Intent_Log_Document_Diff::to_intents( $doc, $specs ) as $intent ) {
 				if ( 'remove_attr' === $intent['type'] ) {
 					continue;
@@ -376,51 +471,60 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 				if ( 'set_attr' === $intent['type'] && '_' === substr( (string) $intent['payload']['key'], 0, 1 ) ) {
 					continue;
 				}
-				if ( 'edit_text' === $intent['type'] && ! self::changes_text( $intent['payload']['ops'] ) ) {
+				if ( 'edit_text' === $intent['type'] && array() === WP_Intent_Log_Text_Ops::changes( $intent['payload']['ops'] ) ) {
 					continue;
 				}
 				$intent['authorTabId'] = 'u' . $user . 'c0';
 				$log[]                 = $intent;
+
+				// One for the edit itself, plus the text it adds and removes.
+				++$size;
+				foreach ( self::inserted_texts( array( $intent ) ) as $text ) {
+					$size += WP_Intent_Log_Text_Ops::text_length( $text );
+				}
+				if ( 'edit_text' === $intent['type'] ) {
+					foreach ( WP_Intent_Log_Text_Ops::changes( $intent['payload']['ops'] ) as $change ) {
+						$size += $change['end'] - $change['start'];
+					}
+				}
 			}
 
-			$result            = self::replay( $record, $doc, $log );
-			$result['changes'] = count( $log );
+			$result         = self::replay( $record, $doc, $log );
+			$result['size'] = $size;
+
+			$room_props = $doc['props'] ?? array();
+			foreach ( $props as $name => $value ) {
+				if ( array_key_exists( $name, $room_props ) && $room_props[ $name ] !== $value ) {
+					$result['record']['props'][ $name ] = array(
+						'by'  => $user,
+						'new' => true,
+					);
+				}
+			}
 
 			return $result;
 		}
 
 		/**
-		 * Whether a record describes a saved block list: the same blocks,
-		 * and for each one runs that add up to the length of its text.
+		 * A record with only the main text of each block.
+		 *
+		 * Saved block markup gives a block one text, its main one. A text
+		 * the record knows under another name (a caption, for example) is
+		 * part of that main text in saved content, so its runs cannot be
+		 * compared with it.
 		 *
 		 * @since n.e.x.t
 		 *
 		 * @param array $record The record.
-		 * @param array $specs  The saved blocks, from
-		 *                      WP_Intent_Log_Engine::blocks_to_specs().
-		 * @return string|null What is wrong, or null when the record fits.
+		 * @return array The record, with one field per block.
 		 */
-		public static function check_saved_blocks( array $record, array $specs ): ?string {
-			$lengths = array();
-			self::saved_lengths( $lengths, $specs );
-
-			$blocks = self::map_of( $record['blocks'] ?? null );
-			foreach ( $lengths as $id => $length ) {
-				if ( ! isset( $blocks[ $id ] ) ) {
-					return "block {$id} is in the saved content and not in the record";
-				}
-				$runs = self::living_length( self::map_of( $blocks[ $id ]['fields'][ WP_Intent_Log_Document::DEFAULT_FIELD ] ?? null ) );
-				if ( $runs !== $length ) {
-					return "block {$id}: the runs add up to {$runs} and the saved text is {$length} long";
-				}
-			}
-			foreach ( array_keys( $blocks ) as $id ) {
-				if ( ! isset( $lengths[ (string) $id ] ) ) {
-					return "block {$id} is in the record and not in the saved content";
-				}
+		public static function main_only( array $record ): array {
+			$main = WP_Intent_Log_Document::DEFAULT_FIELD;
+			foreach ( $record['blocks'] as $id => $block ) {
+				$record['blocks'][ $id ]['fields'] = array( $main => $block['fields'][ $main ] ?? array() );
 			}
 
-			return null;
+			return $record;
 		}
 
 		/**
@@ -429,15 +533,14 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 *
 		 * The removed runs are taken out of the fields and listed under
 		 * `removed`, each with its place in the revision's text. The
-		 * removed text itself is not stored: it is in the revision before,
-		 * in the block with the same id.
+		 * removed text itself is not stored: it is in the revision before.
 		 *
 		 *     // User 7 removed 4 units that user 12 wrote. They sat at
 		 *     // position 16 of the text as it is in this revision.
-		 *     array( 'block' => 'b1', 'field' => 'content', 'at' => 16, 'len' => 4, 'wroteBy' => 12, 'by' => 7 )
+		 *     array( 'block' => 'b1', 'field' => 'content', 'at' => 16, 'len' => 4, 'wroteBy' => 12, 'removedBy' => 7 )
 		 *
 		 *     // User 7 removed a whole block that user 12 added.
-		 *     array( 'block' => 'b9', 'whole' => true, 'addedBy' => 12, 'by' => 7 )
+		 *     array( 'block' => 'b9', 'whole' => true, 'addedBy' => 12, 'removedBy' => 7 )
 		 *
 		 * @since n.e.x.t
 		 *
@@ -448,57 +551,36 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 */
 		public static function to_revision_record( array $record, array $head ): array {
 			$revision = array_merge( array( 'v' => self::VERSION ), $head );
-			$blocks   = array();
 			$removed  = array();
 
-			foreach ( self::map_of( $record['blocks'] ?? null ) as $id => $block ) {
-				if ( ! is_array( $block ) ) {
-					continue;
-				}
-				$fields = array();
-				foreach ( self::map_of( $block['fields'] ?? null ) as $name => $runs ) {
+			foreach ( $record['blocks'] as $id => $block ) {
+				unset( $block['from'] );
+				foreach ( $block['fields'] as $name => $runs ) {
 					$living = array();
 					$at     = 0;
-					foreach ( self::map_of( $runs ) as $run ) {
+					foreach ( $runs as $run ) {
 						if ( ! isset( $run['gone'] ) ) {
 							$living[] = $run;
-							$at      += (int) $run['len'];
+							$at      += $run['len'];
 							continue;
 						}
 						$removed[] = array(
-							'block'   => (string) $id,
-							'field'   => (string) $name,
-							'at'      => $at,
-							'len'     => (int) $run['len'],
-							'wroteBy' => (int) $run['by'],
-							'by'      => (int) $run['gone'],
+							'block'     => (string) $id,
+							'field'     => (string) $name,
+							'at'        => $at,
+							'len'       => $run['len'],
+							'wroteBy'   => $run['by'],
+							'removedBy' => $run['gone'],
 						);
 					}
-					$fields[ $name ] = self::normalize( $living );
+					$block['fields'][ $name ] = self::normalize( $living );
 				}
-				$block['fields'] = $fields;
-				$blocks[ $id ]   = $block;
+				$record['blocks'][ $id ] = $block;
 			}
 
-			foreach ( self::map_of( $record['removedBlocks'] ?? null ) as $entry ) {
-				if ( ! is_array( $entry ) ) {
-					continue;
-				}
-				$item = array(
-					'block'   => (string) ( $entry['id'] ?? '' ),
-					'whole'   => true,
-					'addedBy' => (int) ( $entry['addedBy'] ?? 0 ),
-					'by'      => (int) ( $entry['by'] ?? 0 ),
-				);
-				if ( isset( $entry['mergedInto'] ) ) {
-					$item['mergedInto'] = (string) $entry['mergedInto'];
-				}
-				$removed[] = $item;
-			}
-
-			$revision['blocks']  = $blocks;
-			$revision['props']   = self::map_of( $record['props'] ?? null );
-			$revision['removed'] = $removed;
+			$revision['blocks']  = $record['blocks'];
+			$revision['props']   = $record['props'];
+			$revision['removed'] = array_merge( $removed, $record['removed'] );
 
 			return $revision;
 		}
@@ -515,8 +597,8 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 */
 		public static function from_revision_record( array $revision ): array {
 			$record           = self::create();
-			$record['blocks'] = self::map_of( $revision['blocks'] ?? null );
-			$record['props']  = self::map_of( $revision['props'] ?? null );
+			$record['blocks'] = $revision['blocks'];
+			$record['props']  = $revision['props'];
 
 			return self::clean( $record );
 		}
@@ -526,11 +608,6 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 * made from a revision record, or null when the record does not
 		 * describe that content.
 		 *
-		 * Saved block markup gives a block one text, its main one. A text
-		 * the record knows under another name (a caption typed in an
-		 * earlier session, for example) is part of that main text in a
-		 * new room, so its runs are left out.
-		 *
 		 * @since n.e.x.t
 		 *
 		 * @param array $revision A revision record.
@@ -539,19 +616,280 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 *                    or the lengths do not match.
 		 */
 		public static function for_new_room( array $revision, array $doc ): ?array {
-			$record = self::from_revision_record( $revision );
-			foreach ( $record['blocks'] as $id => $block ) {
-				$main = array();
-				if ( is_array( $block['fields'][ WP_Intent_Log_Document::DEFAULT_FIELD ] ?? null ) ) {
-					$main = $block['fields'][ WP_Intent_Log_Document::DEFAULT_FIELD ];
-				}
-				$record['blocks'][ $id ]['fields'] = array( WP_Intent_Log_Document::DEFAULT_FIELD => $main );
-			}
-			if ( null !== self::check( $record, $doc ) ) {
+			$record = self::main_only( self::from_revision_record( $revision ) );
+			if ( array() !== self::problems( $record, $doc ) ) {
 				return null;
 			}
 
 			return $record;
+		}
+
+		/**
+		 * A revision record in the form it is stored in: each run is a
+		 * short list, and the removed text is grouped by block and field.
+		 * unpack() gives the record back.
+		 *
+		 *     // A run: length, writer, 1 when new, the reviewer. Zeros at
+		 *     // the end are left out.
+		 *     array( 6, 7, 1 )
+		 *
+		 *     // Removed text: place, length, writer, remover.
+		 *     array( 'b1' => array( 'content' => array( array( 16, 4, 12, 7 ) ) ) )
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $revision A revision record.
+		 * @return array The record, as stored.
+		 */
+		public static function pack( array $revision ): array {
+			foreach ( $revision['blocks'] as $id => $block ) {
+				foreach ( $block['fields'] as $name => $runs ) {
+					$packed = array();
+					foreach ( $runs as $run ) {
+						$item = array( $run['len'], $run['by'] );
+						$via  = $run['via'] ?? 0;
+						if ( ! empty( $run['new'] ) || 0 !== $via ) {
+							$item[] = (int) ! empty( $run['new'] );
+						}
+						if ( 0 !== $via ) {
+							$item[] = $via;
+						}
+						$packed[] = $item;
+					}
+					$revision['blocks'][ $id ]['fields'][ $name ] = $packed;
+				}
+			}
+
+			$text   = array();
+			$blocks = array();
+			foreach ( $revision['removed'] as $entry ) {
+				if ( ! empty( $entry['whole'] ) ) {
+					unset( $entry['whole'] );
+					$blocks[] = $entry;
+					continue;
+				}
+				$text[ $entry['block'] ][ $entry['field'] ][] = array( $entry['at'] ?? null, $entry['len'], $entry['wroteBy'], $entry['removedBy'] );
+			}
+			$revision['removed']       = $text;
+			$revision['removedBlocks'] = $blocks;
+
+			return $revision;
+		}
+
+		/**
+		 * A revision record read from storage, in the form the rest of
+		 * the code and the docs use, or null when the stored value is not
+		 * a record of this version.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param mixed $stored A decoded stored record, from pack().
+		 * @return array|null The revision record.
+		 */
+		public static function unpack( $stored ): ?array {
+			if (
+				! is_array( $stored ) ||
+				self::VERSION !== ( $stored['v'] ?? null ) ||
+				! is_array( $stored['blocks'] ?? null ) ||
+				! is_array( $stored['props'] ?? null )
+			) {
+				return null;
+			}
+			$revision = $stored;
+			unset( $revision['removedBlocks'] );
+
+			$revision['props'] = array_filter( $stored['props'], 'is_array' );
+			foreach ( $stored['blocks'] as $id => $block ) {
+				if ( ! is_array( $block ) || ! is_array( $block['fields'] ?? null ) ) {
+					return null;
+				}
+				foreach ( $block['fields'] as $name => $runs ) {
+					$unpacked = array();
+					foreach ( is_array( $runs ) ? $runs : array() as $item ) {
+						$run = array(
+							'len' => (int) ( $item[0] ?? 0 ),
+							'by'  => (int) ( $item[1] ?? 0 ),
+						);
+						if ( ! empty( $item[3] ) ) {
+							$run['via'] = (int) $item[3];
+						}
+						if ( ! empty( $item[2] ) ) {
+							$run['new'] = true;
+						}
+						$unpacked[] = $run;
+					}
+					$block['fields'][ $name ] = $unpacked;
+				}
+				$block['attrs'] = array_filter( is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array(), 'is_array' );
+				if ( array() === $block['attrs'] ) {
+					unset( $block['attrs'] );
+				}
+				$revision['blocks'][ $id ] = $block;
+			}
+
+			$removed = array();
+			foreach ( is_array( $stored['removed'] ?? null ) ? $stored['removed'] : array() as $id => $fields ) {
+				foreach ( is_array( $fields ) ? $fields : array() as $name => $items ) {
+					foreach ( is_array( $items ) ? $items : array() as $item ) {
+						$entry = array(
+							'block' => (string) $id,
+							'field' => (string) $name,
+						);
+						if ( isset( $item[0] ) ) {
+							$entry['at'] = (int) $item[0];
+						}
+						$entry['len']       = (int) ( $item[1] ?? 0 );
+						$entry['wroteBy']   = (int) ( $item[2] ?? 0 );
+						$entry['removedBy'] = (int) ( $item[3] ?? 0 );
+						$removed[]          = $entry;
+					}
+				}
+			}
+			foreach ( is_array( $stored['removedBlocks'] ?? null ) ? $stored['removedBlocks'] : array() as $entry ) {
+				if ( is_array( $entry ) ) {
+					$removed[] = array_merge( array( 'block' => (string) ( $entry['block'] ?? '' ) ), array( 'whole' => true ), $entry );
+				}
+			}
+			$revision['removed'] = $removed;
+
+			return $revision;
+		}
+
+		/**
+		 * The texts a list of edits inserts: the inserted strings of text
+		 * edits, the new text of a rewrite, the texts of an inserted block
+		 * and of the blocks inside it.
+		 *
+		 * Text edits of one field are joined first, each on top of the
+		 * one before, so typing counts as what it adds up to:
+		 *
+		 *     // Three edits that type "c", "a" and "t" one after another.
+		 *     // => array( 'cat' )
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array[] $intents Edits, in the order they were made.
+		 * @return string[] The texts that are not empty.
+		 */
+		public static function inserted_texts( array $intents ): array {
+			$texts  = array();
+			$typing = array();
+			foreach ( $intents as $intent ) {
+				foreach ( WP_Intent_Log_Document::payload_part_intents( $intent ) as $part ) {
+					$payload = $part['payload'] ?? array();
+					switch ( $part['type'] ?? '' ) {
+						case 'edit_text':
+							if ( ! is_array( $payload['ops'] ?? null ) ) {
+								break;
+							}
+							$field = ( $payload['syncId'] ?? '' ) . "\n" . ( $payload['field'] ?? '' );
+							$edit  = new Delta( array_values( $payload['ops'] ) );
+							if ( isset( $typing[ $field ] ) ) {
+								$edit = $typing[ $field ]->compose( $edit );
+							}
+							$typing[ $field ] = $edit;
+							break;
+
+						case 'set_text':
+							$texts[] = $payload['newText'] ?? '';
+							break;
+
+						case 'insert_block':
+							if ( is_array( $payload['block'] ?? null ) ) {
+								self::block_texts( $texts, WP_Intent_Log_Document::make_block( $payload['block'] ) );
+							}
+							break;
+					}
+				}
+			}
+			foreach ( $typing as $edit ) {
+				$edit->forEach(
+					static function ( $op ) use ( &$texts ): void {
+						$texts[] = $op->insert ?? '';
+					}
+				);
+			}
+
+			return array_values(
+				array_filter(
+					$texts,
+					static function ( $text ): bool {
+						return is_string( $text ) && '' !== $text;
+					}
+				)
+			);
+		}
+
+		/**
+		 * Whether one edit makes the same block or the same setting as
+		 * another: a block of the same type with the same texts, or the
+		 * same key with the same value.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $intent An edit.
+		 * @param array $other  Another edit.
+		 * @return bool Whether they make the same thing.
+		 */
+		public static function makes_the_same( array $intent, array $other ): bool {
+			$type = $intent['type'] ?? '';
+			if ( ( $other['type'] ?? null ) !== $type || isset( $intent['payloadParts'] ) || isset( $other['payloadParts'] ) ) {
+				return false;
+			}
+			$mine   = $intent['payload'] ?? array();
+			$theirs = $other['payload'] ?? array();
+			switch ( $type ) {
+				case 'insert_block':
+					return ( $mine['block']['blockType'] ?? null ) === ( $theirs['block']['blockType'] ?? '' ) &&
+						self::inserted_texts( array( $intent ) ) === self::inserted_texts( array( $other ) );
+
+				case 'set_attr':
+					return ( $mine['syncId'] ?? null ) === ( $theirs['syncId'] ?? '' ) &&
+						( $mine['key'] ?? null ) === ( $theirs['key'] ?? '' ) &&
+						array_key_exists( 'value', $mine ) && array_key_exists( 'value', $theirs ) &&
+						$mine['value'] === $theirs['value'];
+
+				case 'set_property':
+					return ( $mine['name'] ?? null ) === ( $theirs['name'] ?? '' ) &&
+						array_key_exists( 'value', $mine ) && array_key_exists( 'value', $theirs ) &&
+						$mine['value'] === $theirs['value'];
+			}
+
+			return false;
+		}
+
+		/**
+		 * Where a text matches a text that someone else wrote, if it does.
+		 *
+		 * - The other text is inside this one: that part matches.
+		 * - This text is inside the other one: all of it matches.
+		 * - This text is the other one with its end moved to the front.
+		 *   An insert can be written that way when the text around it
+		 *   repeats: "red " into "the rat" is also "ed r" one place on.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $text  A text.
+		 * @param string $other The text someone else wrote.
+		 * @return array{0: int, 1: int}|null The byte position and byte
+		 *               length of the part that matches, or null.
+		 */
+		public static function matching_part( string $text, string $other ): ?array {
+			if ( '' === $text || '' === $other ) {
+				return null;
+			}
+			$at = strpos( $text, $other );
+			if ( false !== $at ) {
+				return array( $at, strlen( $other ) );
+			}
+			if ( false !== strpos( $other, $text ) ) {
+				return array( 0, strlen( $text ) );
+			}
+			if ( strlen( $text ) === strlen( $other ) && false !== strpos( $other . $other, $text ) ) {
+				return array( 0, strlen( $text ) );
+			}
+
+			return null;
 		}
 
 		/**
@@ -565,8 +903,8 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		public static function living_length( array $runs ): int {
 			$length = 0;
 			foreach ( $runs as $run ) {
-				if ( is_array( $run ) && ! isset( $run['gone'] ) ) {
-					$length += (int) ( $run['len'] ?? 0 );
+				if ( ! isset( $run['gone'] ) ) {
+					$length += $run['len'];
 				}
 			}
 
@@ -574,53 +912,129 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		}
 
 		/**
-		 * A value as an array, or an empty array when it is not one.
+		 * A function that gives the runs of an inserted text: one run with
+		 * the given mark.
 		 *
 		 * @since n.e.x.t
 		 *
-		 * @param mixed $value A value read from a stored record.
-		 * @return array The array.
+		 * @param array $mark Who the text is by.
+		 * @return callable fn( string $text ): array of runs.
 		 */
-		private static function map_of( $value ): array {
-			if ( is_array( $value ) ) {
-				return $value;
-			}
-
-			return array();
-		}
-
-		/**
-		 * Adds blocks and the blocks inside them to a record. Each text
-		 * field becomes one run.
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param array $record The record (by reference).
-		 * @param array $blocks Engine blocks.
-		 * @param array $mark   Who the blocks are by: `by`, and where they
-		 *                      apply `via` and `new`.
-		 */
-		private static function add_blocks( array &$record, array $blocks, array $mark ): void {
-			foreach ( $blocks as $block ) {
-				$entry           = $mark;
-				$entry['fields'] = array();
-				foreach ( $block['fields'] as $name => $field ) {
-					$length = WP_Intent_Log_Text_Ops::text_length( (string) ( $field['text'] ?? '' ) );
-					$runs   = array();
-					if ( $length > 0 ) {
-						$runs[] = array_merge( array( 'len' => $length ), $mark );
-					}
-					$entry['fields'][ $name ] = $runs;
+		private static function writer( array $mark ): callable {
+			return static function ( string $text ) use ( $mark ): array {
+				$length = WP_Intent_Log_Text_Ops::text_length( $text );
+				if ( 0 === $length ) {
+					return array();
 				}
-				$record['blocks'][ $block['syncId'] ] = $entry;
-				self::add_blocks( $record, $block['children'], $mark );
+
+				return array( array_merge( array( 'len' => $length ), $mark ) );
+			};
+		}
+
+		/**
+		 * The runs of a text inserted by an edit that accepts a review
+		 * item. The words the item's writer wrote are the writer's. Every
+		 * other part of the text is the sender's.
+		 *
+		 *     // The writer's set-aside edit inserted "red cat". The
+		 *     // reviewer's edit inserts "quick red cat".
+		 *     // => 6 units by the reviewer, 7 by the writer.
+		 *
+		 * Each of the writer's texts is credited once.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string   $text     The inserted text.
+		 * @param array    $mark     The sender's mark.
+		 * @param array    $credited The writer's mark.
+		 * @param string[] $texts    The texts the writer inserted that are
+		 *                           not credited yet (by reference).
+		 * @return array The runs.
+		 */
+		private static function credited_runs( string $text, array $mark, array $credited, array &$texts ): array {
+			$own = self::writer( $mark );
+			if ( '' === $text ) {
+				return array();
+			}
+			foreach ( $texts as $index => $held ) {
+				if ( ! is_string( $held ) ) {
+					continue;
+				}
+				$match = self::matching_part( $text, $held );
+				if ( null === $match ) {
+					continue;
+				}
+				unset( $texts[ $index ] );
+				$write = self::writer( $credited );
+
+				return self::join(
+					array(
+						self::credited_runs( substr( $text, 0, $match[0] ), $mark, $credited, $texts ),
+						$write( substr( $text, $match[0], $match[1] ) ),
+						self::credited_runs( substr( $text, $match[0] + $match[1] ), $mark, $credited, $texts ),
+					)
+				);
+			}
+
+			return $own( $text );
+		}
+
+		/**
+		 * The entry of one block: its mark and one run list per text.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array    $block Engine block.
+		 * @param array    $mark  Who the block is by.
+		 * @param callable $write Gives the runs of a text.
+		 * @return array The entry.
+		 */
+		private static function block_entry( array $block, array $mark, callable $write ): array {
+			$entry           = $mark;
+			$entry['fields'] = array();
+			foreach ( $block['fields'] as $name => $field ) {
+				$entry['fields'][ $name ] = $write( (string) ( $field['text'] ?? '' ) );
+			}
+
+			return $entry;
+		}
+
+		/**
+		 * Adds blocks and the blocks inside them to a record.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array    $record The record (by reference).
+		 * @param array    $blocks Engine blocks.
+		 * @param array    $mark   Who the blocks are by.
+		 * @param callable $write  Gives the runs of a text.
+		 */
+		private static function add_blocks( array &$record, array $blocks, array $mark, callable $write ): void {
+			foreach ( $blocks as $block ) {
+				$record['blocks'][ $block['syncId'] ] = self::block_entry( $block, $mark, $write );
+				self::add_blocks( $record, $block['children'], $mark, $write );
 			}
 		}
 
 		/**
-		 * Takes blocks and the blocks inside them out of a record. A block
-		 * added since the last save leaves no trace. Any other block is
-		 * remembered as removed until the next save.
+		 * Lists the texts of a block and of the blocks inside it.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $texts The list, filled by reference.
+		 * @param array $block Engine block.
+		 */
+		private static function block_texts( array &$texts, array $block ): void {
+			foreach ( $block['fields'] as $field ) {
+				$texts[] = $field['text'] ?? '';
+			}
+			foreach ( $block['children'] as $child ) {
+				self::block_texts( $texts, $child );
+			}
+		}
+
+		/**
+		 * Takes blocks and the blocks inside them out of a record.
 		 *
 		 * @since n.e.x.t
 		 *
@@ -630,18 +1044,61 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 */
 		private static function remove_blocks( array &$record, array $blocks, int $user ): void {
 			foreach ( $blocks as $block ) {
-				$id = $block['syncId'];
-				if ( isset( $record['blocks'][ $id ] ) ) {
-					if ( empty( $record['blocks'][ $id ]['new'] ) ) {
-						$record['removedBlocks'][] = array(
-							'id'      => (string) $id,
-							'by'      => $user,
-							'addedBy' => (int) ( $record['blocks'][ $id ]['by'] ?? 0 ),
-						);
-					}
-					unset( $record['blocks'][ $id ] );
-				}
+				self::drop_block( $record, (string) $block['syncId'], $user );
 				self::remove_blocks( $record, $block['children'], $user );
+			}
+		}
+
+		/**
+		 * Takes one block out of a record and remembers what the next
+		 * revision must say about it.
+		 *
+		 * A block that was in the last save is remembered as removed. A
+		 * block added since then leaves no trace, but text from before
+		 * that save can sit in it: a split moved it there. That text is
+		 * remembered as removed text. Its place is not known any more, so
+		 * the entry names the block it was cut from and has no `at`.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array  $record The record (by reference).
+		 * @param string $id     The block.
+		 * @param int    $user   The user who removed it.
+		 * @param array  $extra  More to say about a removed block.
+		 */
+		private static function drop_block( array &$record, string $id, int $user, array $extra = array() ): void {
+			if ( ! isset( $record['blocks'][ $id ] ) ) {
+				return;
+			}
+			$block = $record['blocks'][ $id ];
+			unset( $record['blocks'][ $id ] );
+
+			if ( empty( $block['new'] ) ) {
+				$record['removed'][] = array_merge(
+					array(
+						'block'     => $id,
+						'whole'     => true,
+						'addedBy'   => (int) ( $block['by'] ?? 0 ),
+						'removedBy' => $user,
+					),
+					$extra
+				);
+				return;
+			}
+
+			foreach ( $block['fields'] as $name => $runs ) {
+				foreach ( $runs as $run ) {
+					if ( ! empty( $run['new'] ) ) {
+						continue;
+					}
+					$record['removed'][] = array(
+						'block'     => (string) ( $block['from'] ?? $id ),
+						'field'     => (string) $name,
+						'len'       => $run['len'],
+						'wroteBy'   => $run['by'],
+						'removedBy' => $run['gone'] ?? $user,
+					);
+				}
 			}
 		}
 
@@ -649,40 +1106,35 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 * The record after a split: the runs after the cut move to the new
 		 * block, which is by the sender. The new block starts with the
 		 * settings of the block it was cut from, as it does in the
-		 * document.
+		 * document, and remembers that block (`from`) until the next save.
 		 *
 		 * @since n.e.x.t
 		 *
 		 * @param array $record  The record.
-		 * @param array $doc     The document before the split.
 		 * @param array $payload The split's payload.
 		 * @param array $mark    Who the new block is by.
 		 * @return array The record after the split.
 		 */
-		private static function split_block( array $record, array $doc, array $payload, array $mark ): array {
+		private static function split_block( array $record, array $payload, array $mark ): array {
 			$id     = (string) $payload['syncId'];
-			$new_id = (string) $payload['newSyncId'];
 			$field  = (string) $payload['field'];
-			$block  = WP_Intent_Log_Document::get_block( $doc, $id );
-			$text   = '';
-			if ( null !== $block ) {
-				$text = (string) ( $block['fields'][ $field ]['text'] ?? '' );
-			}
-			$offset = min( (int) $payload['offset'], WP_Intent_Log_Text_Ops::text_length( $text ) );
-
-			$parts = self::cut_runs( $record['blocks'][ $id ]['fields'][ $field ] ?? array(), $offset );
+			$origin = $record['blocks'][ $id ];
+			$parts  = self::cut_runs( $origin['fields'][ $field ] ?? array(), (int) $payload['offset'] );
 
 			$record['blocks'][ $id ]['fields'][ $field ] = $parts[0];
 
 			$entry           = $mark;
-			$entry['fields'] = array( $field => $parts[1] );
-			if ( ! isset( $entry['fields'][ WP_Intent_Log_Document::DEFAULT_FIELD ] ) ) {
-				$entry['fields'][ WP_Intent_Log_Document::DEFAULT_FIELD ] = array();
+			$entry['from']   = $origin['from'] ?? $id;
+			$entry['fields'] = array(
+				$field                                => $parts[1],
+				WP_Intent_Log_Document::DEFAULT_FIELD => array(),
+			);
+			// The split field can be the main one, set just above.
+			$entry['fields'][ $field ] = $parts[1];
+			if ( ! empty( $origin['attrs'] ) ) {
+				$entry['attrs'] = $origin['attrs'];
 			}
-			if ( ! empty( $record['blocks'][ $id ]['attrs'] ) ) {
-				$entry['attrs'] = $record['blocks'][ $id ]['attrs'];
-			}
-			$record['blocks'][ $new_id ] = $entry;
+			$record['blocks'][ (string) $payload['newSyncId'] ] = $entry;
 
 			return $record;
 		}
@@ -706,24 +1158,17 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 			if ( ! isset( $record['blocks'][ $survivor_id ], $record['blocks'][ $absorbed_id ] ) ) {
 				return $record;
 			}
-			$absorbed = $record['blocks'][ $absorbed_id ];
 
-			$record['blocks'][ $survivor_id ]['fields'][ $field ] = self::normalize(
-				array_merge(
+			$record['blocks'][ $survivor_id ]['fields'][ $field ] = self::join(
+				array(
 					$record['blocks'][ $survivor_id ]['fields'][ $field ] ?? array(),
-					$absorbed['fields'][ $field ] ?? array()
+					$record['blocks'][ $absorbed_id ]['fields'][ $field ] ?? array(),
 				)
 			);
 
-			if ( empty( $absorbed['new'] ) ) {
-				$record['removedBlocks'][] = array(
-					'id'         => $absorbed_id,
-					'by'         => $user,
-					'addedBy'    => (int) ( $absorbed['by'] ?? 0 ),
-					'mergedInto' => $survivor_id,
-				);
-			}
-			unset( $record['blocks'][ $absorbed_id ] );
+			// The joined text lives on. The rest of the block goes.
+			unset( $record['blocks'][ $absorbed_id ]['fields'][ $field ] );
+			self::drop_block( $record, $absorbed_id, $user, array( 'mergedInto' => $survivor_id ) );
 
 			return $record;
 		}
@@ -731,81 +1176,147 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		/**
 		 * The runs of a field after a text edit.
 		 *
-		 * - An insert is a new run by the sender.
+		 * - An insert adds the runs `$write` gives for its text.
 		 * - A delete drops text that was added since the last save, and
 		 *   marks any other text as removed by the sender.
 		 * - A keep changes nothing. A format change does not change who
 		 *   wrote the text.
 		 *
+		 * The runs are read once, left to right. A stretch the edit does
+		 * not touch is copied as a whole.
+		 *
 		 * @since n.e.x.t
 		 *
-		 * @param array $runs The runs before the edit.
-		 * @param array $ops  The edit's steps.
-		 * @param array $mark Who inserted text is by.
-		 * @param int   $user The user who removes text.
+		 * @param array    $runs  The runs before the edit.
+		 * @param array    $ops   The edit's steps.
+		 * @param callable $write Gives the runs of an inserted text.
+		 * @param int      $user  The user who removes text.
 		 * @return array The runs after the edit.
 		 */
-		private static function edit_runs( array $runs, array $ops, array $mark, int $user ): array {
-			$runs   = array_values( $runs );
-			$count  = count( $runs );
-			$out    = array();
-			$index  = 0;
-			$offset = 0;
+		private static function edit_runs( array $runs, array $ops, callable $write, int $user ): array {
+			$runs  = array_values( $runs );
+			$parts = array();
+			$index = 0;
+			$at    = 0;
 
-			foreach ( $ops as $op ) {
-				if ( array_key_exists( 'insert', $op ) ) {
-					$length = WP_Intent_Log_Text_Ops::text_length( (string) $op['insert'] );
-					if ( $length > 0 ) {
-						$out[] = array_merge( array( 'len' => $length ), $mark );
-					}
-					continue;
-				}
+			foreach ( WP_Intent_Log_Text_Ops::changes( $ops ) as $change ) {
+				// A removed run that sits exactly where the change starts
+				// stays behind what the change inserts.
+				$parts[] = self::take( $runs, $index, $change['start'] - $at, true );
 
-				$is_delete = array_key_exists( 'delete', $op );
-				$left      = 0;
-				if ( $is_delete ) {
-					$left = (int) $op['delete'];
-				} elseif ( array_key_exists( 'retain', $op ) ) {
-					$left = (int) $op['retain'];
-				}
-
-				while ( $left > 0 && $index < $count ) {
-					$run = $runs[ $index ];
+				$removed = array();
+				foreach ( self::take( $runs, $index, $change['end'] - $change['start'], false ) as $run ) {
 					if ( isset( $run['gone'] ) ) {
-						$out[] = $run;
-						++$index;
-						continue;
-					}
-					$use          = min( (int) $run['len'] - $offset, $left );
-					$piece        = $run;
-					$piece['len'] = $use;
-					if ( ! $is_delete ) {
-						$out[] = $piece;
-					} elseif ( empty( $piece['new'] ) ) {
-						$piece['gone'] = $user;
-						$out[]         = $piece;
-					}
-					$left   -= $use;
-					$offset += $use;
-					if ( $offset >= (int) $run['len'] ) {
-						++$index;
-						$offset = 0;
+						$removed[] = $run;
+					} elseif ( empty( $run['new'] ) ) {
+						$run['gone'] = $user;
+						$removed[]   = $run;
 					}
 				}
+				// What a change inserts comes before what it removes.
+				$parts[] = $write( $change['text'] );
+				$parts[] = self::normalize( $removed );
+				$at      = $change['end'];
+			}
+			$parts[] = array_slice( $runs, $index );
+
+			return self::join( $parts );
+		}
+
+		/**
+		 * The steps that turn one text into another: what they share at
+		 * the start and at the end is kept, and the part between is
+		 * replaced. No steps when the texts are equal.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $before The text before.
+		 * @param string $after  The text after.
+		 * @return array Steps for edit_runs().
+		 */
+		private static function rewrite_ops( string $before, string $after ): array {
+			$before_length = strlen( $before );
+			$after_length  = strlen( $after );
+
+			// XOR gives a zero byte wherever two texts have the same
+			// byte, so this counts the bytes they share at the start.
+			$start = strspn( $before ^ $after, "\0" );
+			while ( $start > 0 && ( self::is_inside_character( $before, $start ) || self::is_inside_character( $after, $start ) ) ) {
+				--$start;
 			}
 
-			// What the steps did not reach stays as it is.
-			if ( $index < $count && $offset > 0 ) {
-				$rest        = $runs[ $index ];
-				$rest['len'] = (int) $rest['len'] - $offset;
-				$out[]       = $rest;
+			$most = min( $before_length, $after_length ) - $start;
+			$end  = min( $most, strspn( strrev( $before ) ^ strrev( $after ), "\0" ) );
+			while ( $end > 0 && self::is_inside_character( $before, $before_length - $end ) ) {
+				--$end;
+			}
+
+			return WP_Intent_Log_Text_Ops::change_ops(
+				WP_Intent_Log_Text_Ops::text_length( substr( $before, 0, $start ) ),
+				WP_Intent_Log_Text_Ops::text_length( substr( $before, $start, $before_length - $start - $end ) ),
+				substr( $after, $start, $after_length - $start - $end )
+			);
+		}
+
+		/**
+		 * Whether a byte position falls inside a UTF-8 character.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $text UTF-8 text.
+		 * @param int    $at   A byte position.
+		 * @return bool Whether the byte there continues a character.
+		 */
+		private static function is_inside_character( string $text, int $at ): bool {
+			return isset( $text[ $at ] ) && 0x80 === ( ord( $text[ $at ] ) & 0xC0 );
+		}
+
+		/**
+		 * Takes the runs that cover the next units of a run list, starting
+		 * at `$index`, and moves `$index` behind them. A run that reaches
+		 * past the last unit is cut: its first part is taken, and the rest
+		 * stays in the list.
+		 *
+		 * A removed run has no width. One that sits exactly at the end of
+		 * the taken stretch is taken too, unless `$stop_at_removed` says
+		 * to leave it.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $runs            Runs (by reference).
+		 * @param int   $index           The run to start at (by reference).
+		 * @param int   $units           How many units to take, counted
+		 *                               without removed runs.
+		 * @param bool  $stop_at_removed Whether a removed run at the end
+		 *                               stays in the list.
+		 * @return array The taken runs.
+		 */
+		private static function take( array &$runs, int &$index, int $units, bool $stop_at_removed ): array {
+			$start = $index;
+			$count = count( $runs );
+			while ( $index < $count ) {
+				$run = $runs[ $index ];
+				if ( isset( $run['gone'] ) ) {
+					if ( 0 === $units && $stop_at_removed ) {
+						break;
+					}
+				} elseif ( $run['len'] > $units ) {
+					break;
+				} else {
+					$units -= $run['len'];
+				}
 				++$index;
 			}
-			for ( ; $index < $count; $index++ ) {
-				$out[] = $runs[ $index ];
+
+			$taken = array_slice( $runs, $start, $index - $start );
+			if ( $units > 0 && $index < $count ) {
+				$first                  = $runs[ $index ];
+				$first['len']           = $units;
+				$taken[]                = $first;
+				$runs[ $index ]['len'] -= $units;
 			}
 
-			return self::normalize( $out );
+			return $taken;
 		}
 
 		/**
@@ -820,59 +1331,35 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 *               the runs after it.
 		 */
 		private static function cut_runs( array $runs, int $offset ): array {
-			$head = array();
-			$tail = array();
-			$left = $offset;
+			$runs  = array_values( $runs );
+			$index = 0;
+			$head  = self::take( $runs, $index, $offset, false );
 
-			foreach ( array_values( $runs ) as $run ) {
-				if ( array() !== $tail ) {
-					$tail[] = $run;
-					continue;
-				}
-				if ( isset( $run['gone'] ) ) {
-					$head[] = $run;
-					continue;
-				}
-				$length = (int) $run['len'];
-				if ( $length <= $left ) {
-					$head[] = $run;
-					$left  -= $length;
-					continue;
-				}
-				if ( $left > 0 ) {
-					$first        = $run;
-					$first['len'] = $left;
-					$head[]       = $first;
-					$run['len']   = $length - $left;
-					$left         = 0;
-				}
-				$tail[] = $run;
-			}
-
-			return array( self::normalize( $head ), self::normalize( $tail ) );
+			return array( $head, array_slice( $runs, $index ) );
 		}
 
 		/**
-		 * The runs of a field after all of its text was removed.
+		 * Joins run lists into one. Where two lists meet, runs with the
+		 * same keys become one run. Each list must have no such pair
+		 * inside it already.
 		 *
 		 * @since n.e.x.t
 		 *
-		 * @param array $runs Runs.
-		 * @param int   $user The user who removed the text.
+		 * @param array[] $parts Run lists, in order.
 		 * @return array The runs.
 		 */
-		private static function remove_all( array $runs, int $user ): array {
-			$out = array();
-			foreach ( $runs as $run ) {
-				if ( isset( $run['gone'] ) ) {
+		private static function join( array $parts ): array {
+			$out  = array();
+			$last = -1;
+			foreach ( $parts as $part ) {
+				foreach ( array_values( $part ) as $place => $run ) {
+					if ( 0 === $place && $last >= 0 && self::is_same_mark( $out[ $last ], $run ) ) {
+						$out[ $last ]['len'] += $run['len'];
+						continue;
+					}
 					$out[] = $run;
-					continue;
+					++$last;
 				}
-				if ( ! empty( $run['new'] ) ) {
-					continue;
-				}
-				$run['gone'] = $user;
-				$out[]       = $run;
 			}
 
 			return $out;
@@ -891,18 +1378,12 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 			$out  = array();
 			$last = -1;
 			foreach ( $runs as $run ) {
-				if ( ! is_array( $run ) || (int) ( $run['len'] ?? 0 ) <= 0 ) {
+				if ( $run['len'] <= 0 ) {
 					continue;
 				}
-				if ( $last >= 0 ) {
-					$a = $out[ $last ];
-					$b = $run;
-					unset( $a['len'], $b['len'] );
-					// The same keys with the same values, in any order.
-					if ( $a == $b ) { // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual -- Compares two arrays without their key order.
-						$out[ $last ]['len'] += (int) $run['len'];
-						continue;
-					}
+				if ( $last >= 0 && self::is_same_mark( $out[ $last ], $run ) ) {
+					$out[ $last ]['len'] += $run['len'];
+					continue;
 				}
 				$out[] = $run;
 				++$last;
@@ -912,22 +1393,19 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		}
 
 		/**
-		 * Whether the steps of a text edit add or remove text. Steps that
-		 * only keep text change its formats and nothing else.
+		 * Whether two runs differ in their length only.
 		 *
 		 * @since n.e.x.t
 		 *
-		 * @param array $ops Steps.
-		 * @return bool Whether the text changes.
+		 * @param array $a A run.
+		 * @param array $b A run.
+		 * @return bool Whether every other key is the same.
 		 */
-		private static function changes_text( array $ops ): bool {
-			foreach ( $ops as $op ) {
-				if ( array_key_exists( 'insert', $op ) || array_key_exists( 'delete', $op ) ) {
-					return true;
-				}
-			}
+		private static function is_same_mark( array $a, array $b ): bool {
+			unset( $a['len'], $b['len'] );
 
-			return false;
+			// The same keys with the same values, in any order.
+			return $a == $b; // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual -- Compares two arrays without their key order.
 		}
 
 		/**
@@ -936,60 +1414,54 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 *
 		 * @since n.e.x.t
 		 *
-		 * @param array $record The record.
-		 * @param array $blocks Engine blocks.
-		 * @param array $seen   The ids met so far (by reference).
+		 * @param array $record   The record.
+		 * @param array $blocks   Engine blocks.
+		 * @param array $seen     The ids met so far (by reference).
+		 * @param array $problems What is wrong, by block id (by reference).
+		 */
+		private static function check_blocks( array $record, array $blocks, array &$seen, array &$problems ): void {
+			foreach ( $blocks as $block ) {
+				$id      = $block['syncId'];
+				$problem = self::block_problem( $record['blocks'][ $id ] ?? null, $block );
+				if ( isset( $seen[ $id ] ) ) {
+					$problem = "block {$id} is in the document twice";
+				}
+				if ( null !== $problem ) {
+					$problems[ $id ] = $problem;
+				}
+				$seen[ $id ] = true;
+				self::check_blocks( $record, $block['children'], $seen, $problems );
+			}
+		}
+
+		/**
+		 * What is wrong with the entry of one block, if anything.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array|null $entry The block's entry in the record.
+		 * @param array      $block Engine block.
 		 * @return string|null What is wrong, or null.
 		 */
-		private static function check_blocks( array $record, array $blocks, array &$seen ): ?string {
-			foreach ( $blocks as $block ) {
-				$id          = (string) $block['syncId'];
-				$seen[ $id ] = true;
-				if ( ! is_array( $record['blocks'][ $id ] ?? null ) ) {
-					return "block {$id} is in the document and not in the record";
+		private static function block_problem( ?array $entry, array $block ): ?string {
+			$id = $block['syncId'];
+			if ( null === $entry ) {
+				return "block {$id} is in the document and not in the record";
+			}
+			foreach ( $block['fields'] as $name => $field ) {
+				$runs   = self::living_length( $entry['fields'][ $name ] ?? array() );
+				$length = WP_Intent_Log_Text_Ops::text_length( (string) ( $field['text'] ?? '' ) );
+				if ( $runs !== $length ) {
+					return "block {$id}, field {$name}: the runs add up to {$runs} and the text is {$length} long";
 				}
-				$fields = self::map_of( $record['blocks'][ $id ]['fields'] ?? null );
-				foreach ( $block['fields'] as $name => $field ) {
-					$runs   = self::living_length( self::map_of( $fields[ $name ] ?? null ) );
-					$length = WP_Intent_Log_Text_Ops::text_length( (string) ( $field['text'] ?? '' ) );
-					if ( $runs !== $length ) {
-						return "block {$id}, field {$name}: the runs add up to {$runs} and the text is {$length} long";
-					}
-				}
-				foreach ( $fields as $name => $runs ) {
-					if ( ! isset( $block['fields'][ $name ] ) && self::living_length( self::map_of( $runs ) ) > 0 ) {
-						return "block {$id}, field {$name}: the record has text and the document has no such field";
-					}
-				}
-				$problem = self::check_blocks( $record, $block['children'], $seen );
-				if ( null !== $problem ) {
-					return $problem;
+			}
+			foreach ( $entry['fields'] as $name => $runs ) {
+				if ( ! isset( $block['fields'][ $name ] ) && self::living_length( $runs ) > 0 ) {
+					return "block {$id}, field {$name}: the record has text and the document has no such field";
 				}
 			}
 
 			return null;
-		}
-
-		/**
-		 * Lists the length of the main text of every saved block, by id.
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param array $lengths The list, filled by reference.
-		 * @param array $specs   Saved blocks.
-		 */
-		private static function saved_lengths( array &$lengths, array $specs ): void {
-			foreach ( $specs as $spec ) {
-				if ( ! is_array( $spec ) || ! is_string( $spec['syncId'] ?? null ) ) {
-					continue;
-				}
-				$text = (string) ( $spec['fields'][ WP_Intent_Log_Document::DEFAULT_FIELD ]['text'] ?? '' );
-
-				$lengths[ $spec['syncId'] ] = WP_Intent_Log_Text_Ops::text_length( $text );
-				if ( is_array( $spec['children'] ?? null ) ) {
-					self::saved_lengths( $lengths, $spec['children'] );
-				}
-			}
 		}
 	}
 }

@@ -87,7 +87,9 @@ tables and every session; deleting it drops them. See
 Each revision saved while a post is edited together carries a record of
 who wrote every character in it, what was added since the revision
 before, and who removed what. `wp collaboration authorship show <post>`
-prints it, and `wp_rtc_get_revision_authorship()` returns it to other
+prints it, `wp collaboration authorship verify <post>` checks that the
+records still fit their revisions, and
+`wp_rtc_get_revision_authorship()` returns a record to other
 code. Deleting the plugin deletes the records. See
 [docs/attribution.md](docs/attribution.md).
 

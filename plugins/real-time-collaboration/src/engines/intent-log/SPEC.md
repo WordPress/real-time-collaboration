@@ -93,10 +93,11 @@ acceptance, the reviewer's tab writes the accepted content as new intents
 under the reviewer's own `authorTabId`, so capability checks bind to the
 accepter. When the reviewer accepted the proposed side unchanged, each of
 those intents names the held intents it applies (`accepts`). The server
-checks that they are open review items by one user and stamps that user on
-the stored row (`creditTo`). This gives dual attribution: written by X,
-accepted by Y. Both fields live outside the core: the planner and the
-document ignore them, and a tab can never send `creditTo`. The server keeps
+checks that they are open review items by one user, and stamps that user and
+the text the intent shares with them on the stored row (`credit`). This gives
+dual attribution: written by X, accepted by Y. Both fields live outside the
+core: the planner and the document ignore them, and a tab can never send
+`credit`. The server keeps
 a record of who wrote each character from the log rows, and saves it with
 each revision of the post (`docs/attribution.md`).
 

@@ -283,15 +283,9 @@ if ( ! class_exists( 'WP_RTC_Rooms_CLI_Command' ) && defined( 'WP_CLI' ) && WP_C
 		 * @return string Summary.
 		 */
 		private function summarize_room_meta( string $key, $decoded ): string {
-			// The records of who wrote what are long. Name their positions.
-			if ( WP_Intent_Log_Engine::AUTHORSHIP_META_KEY === $key && is_array( $decoded ) ) {
-				$positions = array();
-				foreach ( $decoded as $entry ) {
-					if ( is_array( $entry ) && isset( $entry['seq'] ) ) {
-						$positions[] = 'seq ' . (int) $entry['seq'];
-					}
-				}
-				return count( $positions ) . ' record(s): ' . implode( ', ', $positions ) . ', ' . strlen( (string) wp_json_encode( $decoded ) ) . 'b';
+			// The record of who wrote what is long. Name its position.
+			if ( WP_Intent_Log_Room_Authorship::META_KEY === $key && is_array( $decoded ) ) {
+				return 'seq ' . (int) ( $decoded['seq'] ?? 0 ) . ', ' . strlen( (string) wp_json_encode( $decoded ) ) . 'b';
 			}
 			if ( is_array( $decoded ) ) {
 				$parts = array();

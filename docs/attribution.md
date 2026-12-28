@@ -17,7 +17,9 @@ $record = wp_rtc_get_revision_authorship( $revision_id );
 
 The function returns the record as an array, or null when the revision
 has none. The record is JSON in the revision's meta, under
-`_wp_rtc_authorship` (`WP_RTC_Revision_Authorship::META_KEY`).
+`_wp_rtc_authorship` (`WP_RTC_Revision_Authorship::META_KEY`). It is
+stored in a shorter form than the one shown here. See
+[The stored form](#the-stored-form).
 
 On the command line:
 
@@ -34,9 +36,9 @@ Revision 4521, saved by ana, 2026-12-18 10:20:00
 ```
 
 Without `--revision=<id>` it shows the newest revision that has a
-record. `--format=json` prints the record as it is stored. The numbers
-count UTF-16 units, the same as the engine. The command is always
-registered under WP-CLI.
+record. `--format=json` prints the whole record. The numbers count
+UTF-16 units, the same as the engine. The command is always registered
+under WP-CLI.
 
 ## The revision record
 
@@ -44,7 +46,10 @@ registered under WP-CLI.
 {
   "v": 1,
   "seq": 1500,
+  "head": 1500,
   "exact": true,
+  "contentHash": "9f86d081884c7d65...",
+  "prev": { "revision": 4498, "hash": "2c26b46b68ffc68f..." },
   "blocks": {
     "b1": {
       "by": 12,
@@ -60,8 +65,8 @@ registered under WP-CLI.
   },
   "props": { "title": { "by": 12 } },
   "removed": [
-    { "block": "b1", "field": "content", "at": 16, "len": 4, "wroteBy": 12, "by": 7 },
-    { "block": "b9", "whole": true, "addedBy": 12, "by": 7 }
+    { "block": "b1", "field": "content", "at": 16, "len": 4, "wroteBy": 12, "removedBy": 7 },
+    { "block": "b9", "whole": true, "addedBy": 12, "removedBy": 7 }
   ]
 }
 ```
@@ -84,7 +89,7 @@ the block with the same id (`metadata.syncId` in the block comment).
 | Key | Meaning |
 | --- | --- |
 | `len` | How many UTF-16 units. |
-| `by` | The user who wrote it. `0` means unknown: the text was there before recording started. |
+| `by` | The user who wrote it. `0` means unknown: the text was there before recording started, or the record lost track of it (see `lostAt` below). |
 | `via` | The user who accepted it in review. Only on accepted text. |
 | `new` | It was added since the revision before. |
 
@@ -92,18 +97,26 @@ Two runs next to each other with the same keys are one run.
 
 **A block** has `by` (who added it), `new` when it was added since the
 revision before, its `fields`, and `attrs`: one entry for each setting
-someone changed, with `by` and `new`. A block that was changed to
-another type has `typeBy`, and a block that was moved has `movedBy`,
-each with `typeNew` or `movedNew` when it happened since the revision
-before. `props` holds the same marks for the post's own fields, such
-as the title.
+someone changed, with `by` and `new`. A setting that was taken away
+since the revision before has `removed` in its entry. A block that was
+changed to another type has `type`, and a block that was moved has
+`moved`, each with `by` and `new` in the same way. `props` holds the
+same marks for the post's own fields, such as the title.
+
+A block with `lostAt` is one the record lost track of at that room
+position. Its text counts as unknown from there on. See
+[When the record does not fit](#when-the-record-does-not-fit).
 
 **The `removed` list** has two kinds of entries. A text entry gives the
 place in this revision's text (`at`) where `len` units were removed,
-who wrote them (`wroteBy`) and who removed them (`by`). A `whole` entry
-is a removed block, with who added it (`addedBy`). When the block was
-joined into another block, `mergedInto` names that block: its text
+who wrote them (`wroteBy`) and who removed them (`removedBy`). A `whole`
+entry is a removed block, with who added it (`addedBy`). When the block
+was joined into another block, `mergedInto` names that block: its text
 lives on there.
+
+A text entry with no `at` is text that was moved into a new block by a
+split, and removed with that block before the next save. Its place is
+not known any more. `block` then names the block it was cut from.
 
 **The head of the record:**
 
@@ -111,9 +124,89 @@ lives on there.
 | --- | --- |
 | `v` | The format version, `1`. |
 | `seq` | The position of the room that the save was matched to. |
-| `exact` | Whether the saved content is known to be the room at that position plus the saver's own edits. `false` on a save from outside the editor whose content differs from the room. |
+| `head` | The newest position of the room at the save. A `seq` far behind it means the saved content was old. |
+| `exact` | Whether the saved blocks are the same as the room at `seq`. When `false`, the difference was credited to the user who saved. |
+| `contentHash` | The SHA-256 of the revision's content. |
+| `prev` | The record before this one: its revision, and the SHA-256 of that record as stored. Left out on a post's first record. |
 | `changes` | `false` when what was added and removed is not known. The `new` marks and the `removed` list are left out then. |
 | `restoredFrom`, `restoredBy` | On a restored revision: the revision it was restored from, and the user who restored it. |
+
+## The stored form
+
+The meta value is the same record with two parts written shorter. This
+cuts the size of a record with many runs by about half.
+
+A run is a list: length, writer, `1` when it is new, and the reviewer.
+Zeros at the end are left out.
+
+```json
+[ [ 10, 12 ], [ 6, 7, 1 ], [ 3, 12 ], [ 4, 12, 1, 7 ] ]
+```
+
+Removed text is grouped by block and by field. Each entry is: place,
+length, writer, remover. Removed blocks are in `removedBlocks`.
+
+```json
+{
+  "removed": { "b1": { "content": [ [ 16, 4, 12, 7 ] ] } },
+  "removedBlocks": [ { "block": "b9", "addedBy": 12, "removedBy": 7 } ]
+}
+```
+
+`WP_Intent_Log_Authorship::pack()` and `unpack()` turn one form into
+the other. Read a record with `wp_rtc_get_revision_authorship()`, not
+from the meta value.
+
+## Checking the records
+
+The records are meant for audits, so each one can be checked later:
+
+- `contentHash` ties a record to the content of its revision. A record
+  whose hash does not fit was not written for that content.
+- `prev` ties a record to the one before it. A record that is changed
+  or deleted later no longer fits the hash in the next record.
+
+```
+$ wp collaboration authorship verify 123
++----------+--------+---------+-------+
+| revision | record | content | chain |
++----------+--------+---------+-------+
+| 4498     | yes    | ok      | start |
+| 4510     | no     |         |       |
+| 4521     | yes    | ok      | ok    |
++----------+--------+---------+-------+
+Success: Every record fits its revision and the record before it.
+```
+
+`content` is `ok` or `changed`. `chain` is `start` for a post's first
+record, `ok`, `gone` when the record it names is not there any more, or
+`broken` when the record before it was changed or another one is named.
+WordPress deletes a post's oldest revisions when a revision limit is
+set, so `gone` on the oldest record that is left is expected. The
+command fails on `changed` and on `broken`.
+
+This has a limit. The records live in post meta, and anyone who can
+write post meta can rewrite a record together with every record after
+it. Someone who can delete a revision deletes its record too. The check
+finds a single record that was edited or removed. It does not stop an
+administrator.
+
+A site that needs more copies each record to a place WordPress cannot
+write to. The `wp_rtc_authorship_recorded` action fires after each
+record is written:
+
+```php
+add_action(
+	'wp_rtc_authorship_recorded',
+	function ( $revision_id, $record, $json, $post_id ) {
+		// $json is the record as stored. Its SHA-256 is the `prev.hash`
+		// of the post's next record.
+		my_audit_log_append( $post_id, $revision_id, $json );
+	},
+	10,
+	4
+);
+```
 
 ## How a save works
 
@@ -123,17 +216,39 @@ lives on there.
 3. WordPress saves the post and makes the revision.
 4. `WP_RTC_Revision_Authorship`
    (`plugins/real-time-collaboration/includes/server/class-wp-rtc-revision-authorship.php`)
-   hears `_wp_put_post_revision`. Under the room lock, the engine works
-   out the record at that position, compares the saved content with the
-   room's document there, and credits any difference to the saving
-   user. This is done in memory. The room is not changed.
+   hears `_wp_put_post_revision`. The engine picks the position of the
+   room that the saved content matches (see below), and credits any
+   difference between the room there and the saved content to the
+   saving user. This is done in memory. The room is not changed.
 5. The engine checks that the run lengths add up to the length of each
    saved text. Then the record is written on the revision, and the room
    remembers the saved position.
 
-Step 4 is safe because of what an editor can show. Its content is the
-room at the named position plus the saver's own edits. Nobody else's
-text can be in the difference.
+**Which position a save is matched to.** The position a tab names is a
+hint, not a fact: a request can name any number. So the saved content
+is compared with the room at up to four positions, in this order:
+
+1. The named position plus the saver's own edits that follow it.
+2. The named position.
+3. The position of the save before.
+4. The newest position.
+
+The first position where the room's blocks equal the saved blocks is
+used, and the record says `"exact": true`. When none does, the position
+with the smallest difference is used, the difference is credited to
+the saver, and the record says `"exact": false`.
+
+An example of why. Ben types a paragraph. Ana saves the post and names
+position 0, from before Ben typed. If the named position were trusted,
+Ben's paragraph would be "the difference" and would be credited to Ana.
+With the rule above, the saved content equals the newest position, so
+that one is used and the paragraph stays Ben's.
+
+**The room lock.** The comparison can take seconds on a very long
+post, so it does not hold the room lock: people keep typing while a
+save is worked out. A lock of its own keeps two saves of one post in
+order. The room lock is held only to store the saved position at the
+end.
 
 A failure in any step never fails the save. The revision then has no
 record, and Query Monitor's `qm/debug` action is told why.
@@ -144,25 +259,26 @@ Special cases:
   position from before its own newest edits. When the content equals
   the room after those edits, that later position is used, so the edits
   are not counted in the next revision again.
-- **No position named** (Quick Edit, WP-CLI, another plugin). The saved
-  content is compared with the newest position of the room, and then
-  with the position of the last save. The first one it equals is used.
-  When it equals neither, the newest position is used, the difference
-  is credited to the saver, and the record says `"exact": false`.
+- **No position named** (Quick Edit, WP-CLI, another plugin). Positions
+  3 and 4 of the list above are compared.
 - **A position older than the last save.** A tab that was behind saved
   after a tab that was ahead. The runs are right. The record says
-  `"changes": false`.
+  `"changes": false`, and `head` shows how far behind the content was.
 - **Autosaves.** Skipped. An autosave is one user's draft copy and is
   overwritten.
-- **The length check fails.** No record is written.
+- **The length check fails for a block.** That block starts over as
+  unknown, with `lostAt`. The other blocks keep their runs.
 - **Restoring a revision.** WordPress makes a new revision with the old
   content. The new revision gets the old revision's runs, with
-  `restoredFrom`, `restoredBy` and `"changes": false`.
+  `restoredFrom`, `restoredBy` and `"changes": false`. This happens
+  only when the old record's `contentHash` fits the restored content.
 - **Revisions turned off.** No record is written. The working record is
   still kept, so the first revision after they are turned on covers
   everything since the last one.
 - **A post with no room.** No record is written. A save never creates a
   room.
+- **A room of an older protocol version.** No record is written.
+  Loading such a room resets it, and a save must not do that.
 
 ## The working record in the room
 
@@ -175,7 +291,7 @@ over them is enough.
 The working record has the same shape as the revision record, with one
 difference: text that was removed since the last save stays in the
 field as a run with `gone`, the user who removed it. A `gone` run has
-no width. Removed blocks are kept in `removedBlocks`.
+no width. Removed blocks are kept in the `removed` list.
 
 ```json
 { "len": 4, "by": 12, "gone": 7 }
@@ -191,42 +307,91 @@ removed between two saves leaves no trace: it was never in a revision.
 | `edit_text` insert | A new run, `by` the sender, `new`. |
 | `edit_text` delete | A `new` run is dropped. Any other run gets `gone`. |
 | `edit_text` keep | Nothing. A format change does not change who wrote the text. |
-| `set_text` | Every run is removed as above. One new run for the new text. |
-| `split_block` | The runs after the cut move to the new block. The new block's `by` is the sender. |
+| `set_text` | The old and the new text are compared. What they share at the start and at the end keeps its runs. The part between is removed and inserted as above. The same text again changes nothing. |
+| `split_block` | The runs after the cut move to the new block. The new block's `by` is the sender, and it remembers the block it was cut from until the next save. |
 | `merge_blocks` | The absorbed block's runs are added to the end of the survivor's. |
 | `insert_block` | The block and its inner blocks get `by` the sender. Each text is one new run. |
-| `remove_block` | A block that is `new` is dropped. Any other goes to `removedBlocks`. |
-| `set_attr`, `remove_attr` | `attrs[key]` gets the sender and `new`. |
-| `set_property` | `props[name]` gets the sender and `new`. |
-| `transform_block`, `move_block` | The block gets `typeBy` or `movedBy`. |
+| `remove_block` | A block from before the last save goes to `removed`. A `new` block is dropped, but text in it from before the last save goes to `removed` as removed text. |
+| `set_attr`, `remove_attr` | `attrs[key]` gets the sender and `new`. Setting the value it has already changes nothing. |
+| `set_property` | `props[name]` gets the sender and `new`. Setting the value it has already changes nothing. |
+| `transform_block`, `move_block` | The block's `type` or `moved` gets the sender and `new`. |
 
-The check that keeps this honest: after every edit, the run lengths of
-a field must add up to the length of its text. A record that fails the
-check is thrown away, and the text the room holds then counts as
-unknown.
+An example for `remove_block`. A saved paragraph says "One two". Ben
+presses Enter after "One", which moves " two" into a new paragraph, and
+then deletes that paragraph. The new paragraph was never saved, so it
+leaves no trace. But " two" was in the last revision and is gone now.
+The next revision lists it:
 
-**Where it is stored.** Nothing is written per edit. The record at any
-position is worked out from the nearest stored record plus the rows
-after it (`WP_Intent_Log_Engine::authorship_at()`). The engine stores a
-record with each checkpoint, in the room meta key
-`intent_log_authorship`, and keeps at most two: a save can name any
-position in the history the room still has, and that history starts at
-the checkpoint before the newest one. `intent_log_saved_seq` holds the
-position of the newest save. The replay treats that position as a
-clean-up point: `gone` runs are dropped there and `new` marks are
-cleared. See [storage.md](storage.md).
+```json
+{ "block": "b1", "field": "content", "len": 4, "wroteBy": 12, "removedBy": 7 }
+```
 
-A room that has no stored record starts from "all unknown": one run per
-text with `by: 0`. This covers rooms that are older than the feature.
+### When the record does not fit
+
+The check that keeps this honest: the run lengths of a field must add
+up to the length of its text, and the record must hold the same blocks
+as the document. The check runs each time the record is worked out for
+a position.
+
+A block that fails the check starts over: its text is one run by user
+`0`, and the block gets `lostAt` with the room position. The other
+blocks keep what is known about them. The `wp_rtc_authorship_lost`
+action fires with the room, the problems by block id, and the position,
+so a site can log it. It can fire more than once for one loss, until
+the next checkpoint stores the repaired record.
+
+```php
+add_action(
+	'wp_rtc_authorship_lost',
+	function ( $room, $problems, $seq ) {
+		error_log( "Authorship lost in {$room} at {$seq}: " . implode( '; ', $problems ) );
+	},
+	10,
+	3
+);
+```
+
+### Where it is stored
+
+Nothing is written per edit. `WP_Intent_Log_Room_Authorship`
+(`plugins/real-time-collaboration/includes/engines/intent-log/class-wp-intent-log-room-authorship.php`)
+keeps one record per room, in the room meta key
+`intent_log_authorship`: the record at the position where the room's
+history starts.
+
+```php
+array( 'seq' => 500, 'record' => array( /* the working record */ ) )
+```
+
+The record at any later position is that record plus the stored edits
+up to the position (`WP_Intent_Log_Engine::authorship_at()`). A
+checkpoint trims the oldest rows, so it first stores the record for the
+position the history will start at.
+
+`intent_log_saved_seq` holds the position of the newest save. Working
+out a record treats that position as a clean-up point: `gone` runs are
+dropped there and `new` marks are cleared. A room that is made from the
+saved post starts with this position at 0. See
+[storage.md](storage.md).
+
+A room that has no stored record at all starts from "all unknown": one
+run per text with `by: 0`. This covers rooms that are older than the
+feature. A room whose stored record is for another position, or cannot
+be read, counts as lost: every block gets `lostAt`. This covers a
+record that could not be stored at a checkpoint, and a room that was
+not recorded for a while. A failure to work out or store the record
+never fails the edit that caused the checkpoint.
 
 `wp collaboration rooms inspect <room> --authorship` prints the working
 record at the room's newest position (a development command).
 
 **A room that starts again.** When a room is made from the saved post,
-it looks at the post's newest revisions. The first record whose blocks
-and lengths match the post becomes the room's working record. This
+it looks at the post's newest revisions. It takes the first record
+whose `contentHash` fits the post's content and whose blocks and
+lengths match. That record becomes the room's working record. This
 carries authorship across a reset of the room, such as a new protocol
-version or `wp collaboration storage reset`.
+version or `wp collaboration storage reset`. With no such record, every
+text the room starts with is by user `0`.
 
 ## Credit for an accepted review item
 
@@ -238,18 +403,47 @@ other person's, so the record credits them:
 1. When the reviewer accepts the proposed side with no changes, the tab
    marks the edits it writes with the ids of the set-aside edits:
    `"accepts": [ "<heldEditId>" ]`.
-2. The server checks that each id is an open review item and that all
-   of them were written by one user. Then it stamps that user on the
-   stored edit as `creditTo`. A tab can never send `creditTo` itself.
-3. The record stores the text as `{ "by": writer, "via": reviewer }`.
+2. The server checks that each id is an open review item, that all of
+   them were written by one other user, and that the sender may accept
+   them.
+3. The server compares the new edit with the set-aside edits. It
+   stamps what they share on the stored edit as `credit`. A tab can
+   never send `credit` itself.
+4. The record stores the credited text as
+   `{ "by": writer, "via": reviewer }`.
+5. The review items are closed as accepted in the same request. An item
+   gives credit once.
+
+What `credit` covers:
+
+- **Text.** Only a text that the set-aside edits inserted, where the
+  new edit inserts it too. Typing counts as what it adds up to: three
+  set-aside edits that type "c", "a" and "t" count as "cat".
+- **A block or a setting** (`"whole": true`). A new block of the same
+  type with the same texts, or the same setting with the same value.
+
+```json
+{ "credit": { "by": 12, "texts": [ "red cat" ] } }
+```
+
+With this stamp, an edit that inserts "a red cat sat" gives 7 units to
+user 12 and 6 units to the reviewer. Each set-aside text is credited
+once per request.
+
+The words in the edit are what counts, not the `accepts` mark. A tab
+that names a review item on an edit with other text gets no credit for
+that text, and the item stays open.
 
 What an accepted edit removes is the reviewer's removal.
 
-When the reviewer changed the result before accepting, the edit stays
-the reviewer's. The edits are then the difference between the document
-and the merged result, and the two people's characters cannot be told
-apart in it. Crediting a writer with words they did not write is the
-worse mistake for an audit record.
+When the reviewer changed the result before accepting, the tab sends no
+`accepts` and the edit stays the reviewer's. When the two cannot be
+told apart, the text is the reviewer's too. Crediting a writer with
+words they did not write is the worse mistake for an audit record.
+
+The tab sends a review decision only after the edit that applies the
+item, or together with it. The server gives credit only while the item
+is open.
 
 ## Turning it off, and deleting
 
@@ -264,8 +458,8 @@ record is stored with checkpoints and none is written on revisions. A
 room that was not recorded for a while starts again from "unknown" for
 the text it holds then.
 
-Deleting the plugin deletes every record (`uninstall.php`).
-Deactivating it does not.
+Deleting the plugin deletes every record (`uninstall.php`), in batches
+of 1,000 rows. Deactivating it does not.
 
 ## Known limits
 
@@ -296,5 +490,16 @@ Deactivating it does not.
 - **A deleted user's id stays in old records.** A reader should show
   "deleted user". Personal data export and erasure do not cover the
   records.
+- **A record can be rewritten by someone who can write post meta.**
+  See [Checking the records](#checking-the-records).
+- **Text in settings has no runs.** A link target, the HTML of a Custom
+  HTML block and a table cell are settings of their block. The record
+  says who changed the setting last, not who wrote each character.
+- **An accepted review item can be credited to the reviewer.** The
+  server credits the writer only for text it can match (see above). A
+  result that is written another way stays the reviewer's.
 - **Size.** Two people typing letter by letter in turn give one run per
-  letter. `tests/benchmarks/authorship-size.php` measures this.
+  letter: about 8 bytes per letter in the stored form.
+  `tests/benchmarks/authorship-size.php` measures this. WordPress loads
+  the meta of a post's revisions when it lists them, so a post with
+  many revisions and many runs costs memory on each save.

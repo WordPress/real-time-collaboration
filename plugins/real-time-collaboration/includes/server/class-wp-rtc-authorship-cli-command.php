@@ -13,7 +13,8 @@ if ( ! class_exists( 'WP_RTC_Authorship_CLI_Command' ) && defined( 'WP_CLI' ) &&
 
 	/**
 	 * Shows who wrote what in a revision of a post, from the record that
-	 * is saved with the revision (see WP_RTC_Revision_Authorship).
+	 * is saved with the revision, and checks those records (see
+	 * WP_RTC_Revision_Authorship).
 	 *
 	 * Always registered under WP-CLI, like the storage commands: a site
 	 * needs it to read its own records.
@@ -38,7 +39,7 @@ if ( ! class_exists( 'WP_RTC_Authorship_CLI_Command' ) && defined( 'WP_CLI' ) &&
 		 *
 		 * [--format=<format>]
 		 * : Output format: table (default), csv, yaml, or json (the whole
-		 * record as it is stored).
+		 * record).
 		 *
 		 * ## EXAMPLES
 		 *
@@ -89,7 +90,7 @@ if ( ! class_exists( 'WP_RTC_Authorship_CLI_Command' ) && defined( 'WP_CLI' ) &&
 
 			$format = $assoc_args['format'] ?? 'table';
 			if ( 'json' === $format ) {
-				WP_CLI::log( (string) WP_RTC_Revision_Authorship::encode( $record, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES ) );
+				WP_CLI::log( (string) WP_RTC_Revision_Authorship::encode( $record, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES, false ) );
 				return;
 			}
 
@@ -104,7 +105,7 @@ if ( ! class_exists( 'WP_RTC_Authorship_CLI_Command' ) && defined( 'WP_CLI' ) &&
 				WP_CLI::log( 'Restored from revision ' . (int) $record['restoredFrom'] . '.' );
 			}
 			if ( empty( $record['exact'] ) ) {
-				WP_CLI::log( 'This save did not name the content it was made from, so its changes are credited to the user who saved.' );
+				WP_CLI::log( 'The saved content was not the same as the shared editing session, so the difference is credited to the user who saved.' );
 			}
 			if ( isset( $record['changes'] ) && false === $record['changes'] ) {
 				WP_CLI::log( 'What was added and removed is not known for this revision.' );
@@ -141,6 +142,60 @@ if ( ! class_exists( 'WP_RTC_Authorship_CLI_Command' ) && defined( 'WP_CLI' ) &&
 			}
 
 			WP_CLI\Utils\format_items( $format, $items, array( 'user', 'wrote', 'added', 'removed', 'blocks added', 'attributes changed' ) );
+		}
+
+		/**
+		 * Checks the authorship records of a post's revisions.
+		 *
+		 * Each record holds a hash of its revision's content and names
+		 * the record before it. This command checks both, oldest revision
+		 * first, and fails when a record does not fit its content or the
+		 * chain of records is broken.
+		 *
+		 * The `chain` column says `start` for the post's first record,
+		 * `ok` for a record that names the one before it unchanged, `gone`
+		 * when the record it names is not there any more, and `broken`
+		 * when the record before it was changed or another one is named.
+		 * WordPress deletes a post's oldest revisions when a limit is set,
+		 * so `gone` on the oldest record that is left is expected.
+		 *
+		 * ## OPTIONS
+		 *
+		 * <post>
+		 * : The post's ID.
+		 *
+		 * [--format=<format>]
+		 * : Output format: table (default), csv, yaml, or json.
+		 *
+		 * ## EXAMPLES
+		 *
+		 *     wp collaboration authorship verify 123
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $args       Positional arguments: the post ID.
+		 * @param array $assoc_args Named arguments.
+		 * @return void
+		 */
+		public function verify( $args, $assoc_args ) {
+			$post_id = (int) $args[0];
+			if ( ! get_post( $post_id ) instanceof WP_Post ) {
+				WP_CLI::error( "There is no post {$post_id}." );
+			}
+
+			$rows = WP_RTC_Revision_Authorship::verify( $post_id );
+			WP_CLI\Utils\format_items( $assoc_args['format'] ?? 'table', $rows, array( 'revision', 'record', 'content', 'chain' ) );
+
+			$failed = 0;
+			foreach ( $rows as $row ) {
+				if ( 'changed' === $row['content'] || 'broken' === $row['chain'] ) {
+					++$failed;
+				}
+			}
+			if ( $failed > 0 ) {
+				WP_CLI::error( "{$failed} record(s) do not check out." );
+			}
+			WP_CLI::success( 'Every record fits its revision and the record before it.' );
 		}
 	}
 

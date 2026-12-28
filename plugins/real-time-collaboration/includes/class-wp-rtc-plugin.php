@@ -152,6 +152,7 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 			require_once $engines . 'intent-log/class-wp-intent-log-engine.php';
 			require_once $engines . 'intent-log/class-wp-intent-log-document-diff.php';
 			require_once $engines . 'intent-log/class-wp-intent-log-authorship.php';
+			require_once $engines . 'intent-log/class-wp-intent-log-room-authorship.php';
 			require_once $engines . 'intent-log/class-wp-intent-log-base-seq-preflight.php';
 
 			// Who wrote what, saved with each revision.

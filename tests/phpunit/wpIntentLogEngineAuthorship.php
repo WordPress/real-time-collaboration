@@ -223,8 +223,10 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 			}
 
 			$storage = new WP_RTC_Table_Storage();
-			$stored  = $storage->get_room_meta( $room, WP_Intent_Log_Engine::AUTHORSHIP_META_KEY );
-			$this->assertSame( array( 5, 10 ), array_column( $stored, 'seq' ) );
+			// One record is stored, for the position the history starts at.
+			$stored = $storage->get_room_meta( $room, WP_Intent_Log_Room_Authorship::META_KEY );
+			$this->assertSame( 5, $stored['seq'] );
+			$this->assertTrue( WP_Intent_Log_Authorship::is_valid( $stored['record'] ) );
 
 			// The history now starts at the first checkpoint.
 			$this->assertNull( self::engine()->document_at( $room, 4 ) );
@@ -253,7 +255,7 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 				$user = 0 === $i % 2 ? self::$ana : self::$ben;
 				if ( 3 === $i ) {
 					// A save matched position 3, before the first checkpoint.
-					$storage->set_room_meta( $room, WP_Intent_Log_Engine::AUTHORSHIP_SAVED_META_KEY, 3 );
+					$storage->set_room_meta( $room, WP_Intent_Log_Room_Authorship::SAVED_META_KEY, 3 );
 				}
 				if ( 6 === $i ) {
 					$this->edit(
@@ -276,17 +278,17 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 				self::engine()->authorship_at( $room, 12 )
 			);
 
-			// A later save names a position before the newest checkpoint.
-			// The record stored with that checkpoint was cleaned up at
-			// position 3, so it is not used: the one before it is.
-			$storage->set_room_meta( $room, WP_Intent_Log_Engine::AUTHORSHIP_SAVED_META_KEY, 7 );
+			// A later save names a position after the start of the
+			// history. The stored record is from before it, so the
+			// clean-up happens on the way.
+			$storage->set_room_meta( $room, WP_Intent_Log_Room_Authorship::SAVED_META_KEY, 7 );
 			$this->assertEquals(
 				self::full_replay( $genesis, $this->logs[ $room ], 7 ),
 				self::engine()->authorship_at( $room, 12 )
 			);
 
 			// A save that names the checkpoint's own position.
-			$storage->set_room_meta( $room, WP_Intent_Log_Engine::AUTHORSHIP_SAVED_META_KEY, 10 );
+			$storage->set_room_meta( $room, WP_Intent_Log_Room_Authorship::SAVED_META_KEY, 10 );
 			$this->assertEquals(
 				self::full_replay( $genesis, $this->logs[ $room ], 10 ),
 				self::engine()->authorship_at( $room, 12 )
@@ -310,11 +312,119 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 			$this->type( $room, self::$ana, $block_id, ' three' );
 
 			$this->assertNull( self::engine()->authorship_at( $room, 3 ) );
-			$this->assertNull( ( new WP_RTC_Table_Storage() )->get_room_meta( $room, WP_Intent_Log_Engine::AUTHORSHIP_META_KEY ) );
+			$this->assertNull( ( new WP_RTC_Table_Storage() )->get_room_meta( $room, WP_Intent_Log_Room_Authorship::META_KEY ) );
 		} finally {
 			remove_filter( 'wp_rtc_intent_log_checkpoint_interval', $interval );
 			remove_filter( 'wp_rtc_record_authorship', '__return_false' );
 		}
+	}
+
+	public function test_a_room_starts_with_a_record_and_a_saved_position() {
+		list( , $room ) = $this->make_room();
+		self::engine()->head_seq( $room );
+
+		$storage = new WP_RTC_Table_Storage();
+		$stored  = $storage->get_room_meta( $room, WP_Intent_Log_Room_Authorship::META_KEY );
+		$this->assertSame( 0, $stored['seq'] );
+		// The room starts from the saved post, so its start is a save.
+		$this->assertSame( 0, $storage->get_room_meta( $room, WP_Intent_Log_Room_Authorship::SAVED_META_KEY ) );
+	}
+
+	public function test_a_room_that_was_never_recorded_is_unknown_and_not_lost() {
+		list( , $room, $block_id ) = $this->make_room();
+		$this->type( $room, self::$ana, $block_id, ' one' );
+		// As in a room that is older than the feature.
+		$storage = new WP_RTC_Table_Storage();
+		$storage->set_room_meta( $room, WP_Intent_Log_Room_Authorship::META_KEY, null );
+		$this->assertNull( $storage->get_room_meta( $room, WP_Intent_Log_Room_Authorship::META_KEY ) );
+
+		$lost   = 0;
+		$listen = static function () use ( &$lost ) {
+			++$lost;
+		};
+		add_action( 'wp_rtc_authorship_lost', $listen );
+
+		try {
+			$record = self::engine()->authorship_at( $room, 1 );
+		} finally {
+			remove_action( 'wp_rtc_authorship_lost', $listen );
+		}
+
+		$this->assertSame( 0, $lost );
+		$this->assertArrayNotHasKey( 'lostAt', $record['blocks'][ $block_id ] );
+		$this->assertSame( 0, $record['blocks'][ $block_id ]['fields']['content'][0]['by'] );
+	}
+
+	public function test_a_record_that_is_gone_starts_over_as_unknown_and_says_so() {
+		list( , $room, $block_id ) = $this->make_room();
+		$this->type( $room, self::$ana, $block_id, ' one' );
+		( new WP_RTC_Table_Storage() )->set_room_meta( $room, WP_Intent_Log_Room_Authorship::META_KEY, 'not a record' );
+
+		$lost   = array();
+		$listen = static function ( $lost_room, $problems, $seq ) use ( &$lost ) {
+			$lost[] = array( $lost_room, array_keys( $problems ), $seq );
+		};
+		add_action( 'wp_rtc_authorship_lost', $listen, 10, 3 );
+
+		try {
+			$record = self::engine()->authorship_at( $room, 1 );
+		} finally {
+			remove_action( 'wp_rtc_authorship_lost', $listen );
+		}
+
+		$this->assertSame( array( array( $room, array( $block_id ), 0 ) ), $lost );
+		$this->assertSame( 0, $record['blocks'][ $block_id ]['lostAt'] );
+		// What was typed after the loss is still known.
+		$this->assertSame(
+			array(
+				array(
+					'len' => 11,
+					'by'  => 0,
+				),
+				array(
+					'len' => 4,
+					'by'  => self::$ana,
+					'new' => true,
+				),
+			),
+			$record['blocks'][ $block_id ]['fields']['content']
+		);
+	}
+
+	/**
+	 * Sends one edit made at the room's first position, and returns its
+	 * id and the server's answer.
+	 *
+	 * @param string $room    Room.
+	 * @param int    $user_id The user.
+	 * @param string $type    Edit type.
+	 * @param array  $payload Edit payload.
+	 * @return array{string, string} The edit's id and its verdict.
+	 */
+	private function send_at_start( string $room, int $user_id, string $type, array $payload ): array {
+		wp_set_current_user( $user_id );
+		$intent_id = wp_generate_uuid4();
+		$result    = self::engine()->handle_updates(
+			$room,
+			300 + $user_id,
+			0,
+			array(
+				array(
+					'type' => WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
+					'data' => wp_json_encode(
+						array(
+							'intentId' => $intent_id,
+							'baseSeq'  => 0,
+							'type'     => $type,
+							'payload'  => $payload,
+						)
+					),
+				),
+			),
+			array()
+		);
+
+		return array( $intent_id, $result['verdicts'][0]['status'] );
 	}
 
 	/**
@@ -326,44 +436,61 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 	 * @return string The id of Ben's set-aside edit.
 	 */
 	private function hold_bens_edit( string $room, string $block_id ): string {
-		$send = function ( int $user_id, string $value ) use ( $room, $block_id ): array {
-			wp_set_current_user( $user_id );
-			$intent_id = wp_generate_uuid4();
-			$result    = self::engine()->handle_updates(
-				$room,
-				300 + $user_id,
-				0,
-				array(
-					array(
-						'type' => WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
-						'data' => wp_json_encode(
-							array(
-								'intentId' => $intent_id,
-								'baseSeq'  => 0,
-								'type'     => 'set_attr',
-								'payload'  => array(
-									'syncId'      => $block_id,
-									'key'         => 'align',
-									'value'       => $value,
-									'seenVersion' => 0,
-								),
-							)
-						),
-					),
-				),
-				array()
-			);
-
-			return array( $intent_id, $result['verdicts'][0]['status'] );
-		};
+		$payload = array(
+			'syncId'      => $block_id,
+			'key'         => 'align',
+			'seenVersion' => 0,
+		);
 
 		self::engine()->head_seq( $room );
-		list( , $first )       = $send( self::$ana, 'wide' );
-		list( $held, $second ) = $send( self::$ben, 'full' );
+		list( , $first )       = $this->send_at_start( $room, self::$ana, 'set_attr', array_merge( $payload, array( 'value' => 'wide' ) ) );
+		list( $held, $second ) = $this->send_at_start( $room, self::$ben, 'set_attr', array_merge( $payload, array( 'value' => 'full' ) ) );
 		$this->assertSame( 'applied', $first );
 		$this->assertSame( 'held', $second );
 
 		return $held;
+	}
+
+	/**
+	 * Sets words that Ben typed aside for review and returns the edit's
+	 * id: Ana removes "world" while Ben types "brave " inside it. The
+	 * paragraph is "Hello " afterwards.
+	 *
+	 * @param string $room     Room.
+	 * @param string $block_id The paragraph.
+	 * @return string The id of Ben's set-aside edit.
+	 */
+	private function hold_bens_words( string $room, string $block_id ): string {
+		$payload = array(
+			'syncId' => $block_id,
+			'field'  => 'content',
+		);
+
+		self::engine()->head_seq( $room );
+		list( , $first )       = $this->send_at_start( $room, self::$ana, 'edit_text', array_merge( $payload, array( 'ops' => array( array( 'retain' => 6 ), array( 'delete' => 5 ) ) ) ) );
+		list( $held, $second ) = $this->send_at_start( $room, self::$ben, 'edit_text', array_merge( $payload, array( 'ops' => array( array( 'retain' => 8 ), array( 'insert' => 'brave ' ) ) ) ) );
+		$this->assertSame( 'applied', $first );
+		$this->assertSame( 'held', $second );
+
+		return $held;
+	}
+
+	/**
+	 * The stored rows of one type of a room, decoded.
+	 *
+	 * @param string $room Room.
+	 * @param string $type The row type.
+	 * @return array[] The rows.
+	 */
+	private static function rows( string $room, string $type ): array {
+		$rows = array();
+		foreach ( ( new WP_RTC_Table_Storage() )->get_updates_after_cursor( $room, 0 ) as $row ) {
+			if ( $type === $row['type'] ) {
+				$rows[] = json_decode( $row['data'], true );
+			}
+		}
+
+		return $rows;
 	}
 
 	/**
@@ -373,22 +500,16 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 	 * @return array The decoded edit row.
 	 */
 	private static function newest_edit( string $room ): array {
-		$rows = ( new WP_RTC_Table_Storage() )->get_updates_after_cursor( $room, 0 );
-		$edit = array();
-		foreach ( $rows as $row ) {
-			if ( WP_Intent_Log_Engine::UPDATE_TYPE_INTENT === $row['type'] ) {
-				$edit = json_decode( $row['data'], true );
-			}
-		}
+		$edits = self::rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_INTENT );
 
-		return $edit;
+		return (array) end( $edits );
 	}
 
-	public function test_an_edit_that_accepts_a_review_item_is_credited_to_its_writer() {
+	public function test_an_accepted_review_item_credits_the_words_its_writer_typed() {
 		list( , $room, $block_id ) = $this->make_room();
-		$held                      = $this->hold_bens_edit( $room, $block_id );
+		$held                      = $this->hold_bens_words( $room, $block_id );
 
-		// Ana accepts Ben's edit as it is, and sends it as her own edit.
+		// Ana accepts Ben's words and adds one of her own.
 		$answer = $this->edit(
 			$room,
 			self::$ana,
@@ -396,27 +517,146 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 			array(
 				'syncId' => $block_id,
 				'field'  => 'content',
-				'ops'    => array( array( 'retain' => 11 ), array( 'insert' => ' by Ben' ) ),
+				'ops'    => array( array( 'retain' => 6 ), array( 'insert' => 'brave new' ) ),
 			),
 			array( 'accepts' => array( $held ) )
 		);
 		$this->assertSame( 'applied', $answer['status'] );
 
 		$stored = self::newest_edit( $room );
-		$this->assertSame( self::$ben, $stored['creditTo'] );
-		$this->assertSame( array( $held ), $stored['accepts'] );
-		$this->assertSame( 'u' . self::$ana . 'c' . ( 300 + self::$ana ), $stored['authorTabId'] );
-
-		$record = self::engine()->authorship_at( $room, 2 );
 		$this->assertSame(
 			array(
-				'len' => 7,
+				'by'    => self::$ben,
+				'texts' => array( 'brave ' ),
+			),
+			$stored['credit']
+		);
+		$this->assertSame( 'u' . self::$ana . 'c' . ( 300 + self::$ana ), $stored['authorTabId'] );
+
+		$runs = self::engine()->authorship_at( $room, 2 )['blocks'][ $block_id ]['fields']['content'];
+		$this->assertSame(
+			array(
+				array(
+					'len' => 6,
+					'by'  => self::$ben,
+					'via' => self::$ana,
+					'new' => true,
+				),
+				array(
+					'len' => 3,
+					'by'  => self::$ana,
+					'new' => true,
+				),
+			),
+			array_slice( $runs, 1, 2 )
+		);
+	}
+
+	public function test_an_accepted_setting_is_credited_to_its_writer() {
+		list( , $room, $block_id ) = $this->make_room();
+		$held                      = $this->hold_bens_edit( $room, $block_id );
+
+		$this->edit(
+			$room,
+			self::$ana,
+			'set_attr',
+			array(
+				'syncId'      => $block_id,
+				'key'         => 'align',
+				'value'       => 'full',
+				'seenVersion' => 1,
+			),
+			array( 'accepts' => array( $held ) )
+		);
+
+		$this->assertSame(
+			array(
+				'by'    => self::$ben,
+				'whole' => true,
+			),
+			self::newest_edit( $room )['credit']
+		);
+		$this->assertSame(
+			array(
 				'by'  => self::$ben,
 				'via' => self::$ana,
 				'new' => true,
 			),
-			$record['blocks'][ $block_id ]['fields']['content'][1]
+			self::engine()->authorship_at( $room, 2 )['blocks'][ $block_id ]['attrs']['align']
 		);
+	}
+
+	public function test_naming_a_review_item_does_not_credit_text_its_writer_did_not_write() {
+		list( , $room, $block_id ) = $this->make_room();
+		$held                      = $this->hold_bens_words( $room, $block_id );
+
+		$this->edit(
+			$room,
+			self::$ana,
+			'edit_text',
+			array(
+				'syncId' => $block_id,
+				'field'  => 'content',
+				'ops'    => array( array( 'insert' => 'Words Ben never wrote. ' ) ),
+			),
+			array( 'accepts' => array( $held ) )
+		);
+
+		$this->assertArrayNotHasKey( 'credit', self::newest_edit( $room ) );
+		// The item gave no credit, so it is still open.
+		$this->assertSame( array(), self::rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED ) );
+	}
+
+	public function test_a_review_item_gives_credit_once() {
+		list( , $room, $block_id ) = $this->make_room();
+		$held                      = $this->hold_bens_words( $room, $block_id );
+		$accept                    = function () use ( $room, $block_id, $held ): void {
+			$this->edit(
+				$room,
+				self::$ana,
+				'edit_text',
+				array(
+					'syncId' => $block_id,
+					'field'  => 'content',
+					'ops'    => array( array( 'insert' => 'brave ' ) ),
+				),
+				array( 'accepts' => array( $held ) )
+			);
+		};
+
+		$accept();
+		$this->assertArrayHasKey( 'credit', self::newest_edit( $room ) );
+
+		// The edit that drew the credit closed the item as accepted.
+		$decided = self::rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED );
+		$this->assertCount( 1, $decided );
+		$this->assertSame( $held, $decided[0]['heldEditId'] );
+		$this->assertSame( 'accepted', $decided[0]['decision'] );
+
+		$accept();
+		$this->assertArrayNotHasKey( 'credit', self::newest_edit( $room ) );
+
+		// The tab's own decision for the item changes nothing.
+		wp_set_current_user( self::$ana );
+		$result = self::engine()->handle_updates(
+			$room,
+			300 + self::$ana,
+			0,
+			array(
+				array(
+					'type' => WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED,
+					'data' => wp_json_encode(
+						array(
+							'heldEditId' => $held,
+							'decision'   => 'accepted',
+						)
+					),
+				),
+			),
+			array()
+		);
+		$this->assertIsArray( $result );
+		$this->assertCount( 1, self::rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED ) );
 	}
 
 	public function test_a_tab_cannot_send_the_credit_itself() {
@@ -431,7 +671,12 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 				'field'  => 'content',
 				'ops'    => array( array( 'insert' => 'X' ) ),
 			),
-			array( 'creditTo' => self::$ben )
+			array(
+				'credit' => array(
+					'by'    => self::$ben,
+					'texts' => array( 'X' ),
+				),
+			)
 		);
 
 		$this->assertSame( 'discarded', $answer['status'] );
@@ -440,35 +685,20 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 
 	public function test_an_edit_is_not_credited_for_an_item_that_is_not_open() {
 		list( , $room, $block_id ) = $this->make_room();
-		$held                      = $this->hold_bens_edit( $room, $block_id );
+		$held                      = $this->hold_bens_words( $room, $block_id );
+		$insert                    = array(
+			'syncId' => $block_id,
+			'field'  => 'content',
+			'ops'    => array( array( 'insert' => 'brave ' ) ),
+		);
 
 		// No such review item.
-		$this->edit(
-			$room,
-			self::$ana,
-			'edit_text',
-			array(
-				'syncId' => $block_id,
-				'field'  => 'content',
-				'ops'    => array( array( 'insert' => 'A' ) ),
-			),
-			array( 'accepts' => array( 'no-such-item' ) )
-		);
-		$this->assertArrayNotHasKey( 'creditTo', self::newest_edit( $room ) );
+		$this->edit( $room, self::$ana, 'edit_text', $insert, array( 'accepts' => array( 'no-such-item' ) ) );
+		$this->assertArrayNotHasKey( 'credit', self::newest_edit( $room ) );
 
 		// Ben names his own set-aside edit: the words are his already.
-		$this->edit(
-			$room,
-			self::$ben,
-			'edit_text',
-			array(
-				'syncId' => $block_id,
-				'field'  => 'content',
-				'ops'    => array( array( 'insert' => 'B' ) ),
-			),
-			array( 'accepts' => array( $held ) )
-		);
-		$this->assertArrayNotHasKey( 'creditTo', self::newest_edit( $room ) );
+		$this->edit( $room, self::$ben, 'edit_text', $insert, array( 'accepts' => array( $held ) ) );
+		$this->assertArrayNotHasKey( 'credit', self::newest_edit( $room ) );
 
 		// The item is closed. A later edit that names it is the sender's.
 		wp_set_current_user( self::$ana );
@@ -489,18 +719,8 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 			),
 			array()
 		);
-		$this->edit(
-			$room,
-			self::$ana,
-			'edit_text',
-			array(
-				'syncId' => $block_id,
-				'field'  => 'content',
-				'ops'    => array( array( 'insert' => 'C' ) ),
-			),
-			array( 'accepts' => array( $held ) )
-		);
-		$this->assertArrayNotHasKey( 'creditTo', self::newest_edit( $room ) );
+		$this->edit( $room, self::$ana, 'edit_text', $insert, array( 'accepts' => array( $held ) ) );
+		$this->assertArrayNotHasKey( 'credit', self::newest_edit( $room ) );
 	}
 
 	public function test_a_malformed_accepts_list_is_refused() {

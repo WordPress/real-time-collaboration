@@ -122,9 +122,9 @@ function wp_rtc_bench_authorship_measure( string $pattern, int $chars, int $peop
 	$result  = WP_Intent_Log_Authorship::replay( $record, $doc, $log );
 	$elapsed = ( hrtime( true ) - $started ) / 1e6;
 
-	$problem = WP_Intent_Log_Authorship::check( $result['record'], $result['doc'] );
-	if ( null !== $problem ) {
-		fwrite( STDERR, "The record lost track: {$problem}\n" );
+	$problems = WP_Intent_Log_Authorship::problems( $result['record'], $result['doc'] );
+	if ( array() !== $problems ) {
+		fwrite( STDERR, 'The record lost track: ' . reset( $problems ) . "\n" );
 		exit( 1 );
 	}
 
@@ -134,8 +134,9 @@ function wp_rtc_bench_authorship_measure( string $pattern, int $chars, int $peop
 	);
 	// The first revision lists all of the text as added. A later one that
 	// changes nothing has no `new` marks.
-	$first = WP_Intent_Log_Authorship::to_revision_record( $result['record'], $head );
-	$later = WP_Intent_Log_Authorship::to_revision_record( WP_Intent_Log_Authorship::clean( $result['record'] ), $head );
+	// Both are measured in the short form that is stored.
+	$first = WP_Intent_Log_Authorship::pack( WP_Intent_Log_Authorship::to_revision_record( $result['record'], $head ) );
+	$later = WP_Intent_Log_Authorship::pack( WP_Intent_Log_Authorship::to_revision_record( WP_Intent_Log_Authorship::clean( $result['record'] ), $head ) );
 
 	return array(
 		'pattern'              => $pattern,

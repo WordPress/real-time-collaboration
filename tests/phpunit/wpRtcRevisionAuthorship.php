@@ -228,12 +228,12 @@ class Tests_Collaboration_WpRtcRevisionAuthorship extends WP_UnitTestCase {
 		$this->assertSame(
 			array(
 				array(
-					'block'   => $block_id,
-					'field'   => 'content',
-					'at'      => 0,
-					'len'     => 6,
-					'wroteBy' => 0,
-					'by'      => self::$ben,
+					'block'     => $block_id,
+					'field'     => 'content',
+					'at'        => 0,
+					'len'       => 6,
+					'wroteBy'   => 0,
+					'removedBy' => self::$ben,
 				),
 			),
 			wp_rtc_get_revision_authorship( $first )['removed']
@@ -305,7 +305,8 @@ class Tests_Collaboration_WpRtcRevisionAuthorship extends WP_UnitTestCase {
 
 		$this->assertIsInt( $autosave_id );
 		$this->assertNull( wp_rtc_get_revision_authorship( $autosave_id ) );
-		$this->assertNull( ( new WP_RTC_Table_Storage() )->get_room_meta( $room, WP_Intent_Log_Engine::AUTHORSHIP_SAVED_META_KEY ) );
+		// The saved position is still the one the room started with.
+		$this->assertSame( 0, ( new WP_RTC_Table_Storage() )->get_room_meta( $room, WP_Intent_Log_Room_Authorship::SAVED_META_KEY ) );
 	}
 
 	public function test_a_post_with_no_room_gets_no_record_and_no_room() {
@@ -502,6 +503,181 @@ class Tests_Collaboration_WpRtcRevisionAuthorship extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_naming_an_old_position_does_not_turn_other_peoples_text_into_the_savers() {
+		list( $post_id, $room, $block_id ) = $this->make_room();
+		$this->type( $room, self::$ben, $block_id, ' from Ben' );
+
+		// Ana saves the newest content and says it is from position 0,
+		// where Ben's words were not there yet.
+		$revision_id = $this->save( $post_id, self::$ana, self::engine()->materialize( $room ), 0 );
+
+		$record = wp_rtc_get_revision_authorship( $revision_id );
+		$this->assertSame( 1, $record['seq'] );
+		$this->assertSame( 1, $record['head'] );
+		$this->assertTrue( $record['exact'] );
+		$this->assertSame(
+			array(
+				'len' => 9,
+				'by'  => self::$ben,
+				'new' => true,
+			),
+			$record['blocks'][ $block_id ]['fields']['content'][1]
+		);
+	}
+
+	public function test_content_that_equals_no_position_is_matched_to_the_nearest_one() {
+		list( $post_id, $room, $block_id ) = $this->make_room();
+		$this->type( $room, self::$ben, $block_id, ' from Ben' );
+
+		// The newest content plus one word of Ana's own, named as
+		// position 0. Only that word is Ana's.
+		$content     = str_replace( 'from Ben', 'from Ben, really', self::engine()->materialize( $room ) );
+		$revision_id = $this->save( $post_id, self::$ana, $content, 0 );
+
+		$record = wp_rtc_get_revision_authorship( $revision_id );
+		$this->assertSame( 1, $record['seq'] );
+		$this->assertFalse( $record['exact'] );
+		$this->assertSame(
+			array(
+				array(
+					'len' => 11,
+					'by'  => 0,
+				),
+				array(
+					'len' => 9,
+					'by'  => self::$ben,
+					'new' => true,
+				),
+				array(
+					'len' => 8,
+					'by'  => self::$ana,
+					'new' => true,
+				),
+			),
+			$record['blocks'][ $block_id ]['fields']['content']
+		);
+	}
+
+	public function test_a_title_change_right_after_the_room_starts_credits_no_text() {
+		list( $post_id, $room, $block_id ) = $this->make_room();
+
+		// The first save of the room is made from outside the editor.
+		wp_set_current_user( self::$ben );
+		wp_update_post(
+			array(
+				'ID'         => $post_id,
+				'post_title' => 'Another title',
+			)
+		);
+
+		$record = wp_rtc_get_revision_authorship( self::newest_revision( $post_id ) );
+		$this->assertTrue( $record['exact'] );
+		$this->assertSame(
+			array(
+				array(
+					'len' => 11,
+					'by'  => 0,
+				),
+			),
+			$record['blocks'][ $block_id ]['fields']['content']
+		);
+		$this->assertSame( self::$ben, $record['props']['title']['by'] );
+	}
+
+	public function test_a_save_does_not_reset_a_room_of_an_older_protocol() {
+		list( $post_id, $room, $block_id ) = $this->make_room();
+		$this->type( $room, self::$ana, $block_id, ' unsaved' );
+		$storage = new WP_RTC_Table_Storage();
+		$storage->set_room_meta( $room, WP_Intent_Log_Engine::PROTOCOL_META_KEY, WP_Intent_Log_Engine::PROTOCOL_VERSION - 1 );
+		$rows = count( $storage->get_updates_after_cursor( $room, 0 ) );
+
+		$revision_id = $this->save( $post_id, self::$ben, get_post( $post_id )->post_content, null );
+
+		$this->assertNull( wp_rtc_get_revision_authorship( $revision_id ) );
+		$this->assertCount( $rows, ( new WP_RTC_Table_Storage() )->get_updates_after_cursor( $room, 0 ) );
+	}
+
+	public function test_each_record_can_be_checked_against_its_revision_and_the_record_before() {
+		list( $post_id, $room, $block_id ) = $this->make_room();
+
+		$this->type( $room, self::$ana, $block_id, ' one' );
+		$first = $this->save( $post_id, self::$ana, self::engine()->materialize( $room ), 1 );
+		$this->type( $room, self::$ben, $block_id, ' two' );
+		$second = $this->save( $post_id, self::$ben, self::engine()->materialize( $room ), 2 );
+
+		$record = wp_rtc_get_revision_authorship( $second );
+		$this->assertSame( hash( 'sha256', get_post( $second )->post_content ), $record['contentHash'] );
+		$this->assertSame(
+			array(
+				'revision' => $first,
+				'hash'     => hash( 'sha256', get_metadata( 'post', $first, WP_RTC_Revision_Authorship::META_KEY, true ) ),
+			),
+			$record['prev']
+		);
+		$this->assertArrayNotHasKey( 'prev', wp_rtc_get_revision_authorship( $first ) );
+
+		$checks = array();
+		foreach ( WP_RTC_Revision_Authorship::verify( $post_id ) as $row ) {
+			if ( 'yes' === $row['record'] ) {
+				$checks[ $row['revision'] ] = array( $row['content'], $row['chain'] );
+			}
+		}
+		$this->assertSame(
+			array(
+				$first  => array( 'ok', 'start' ),
+				$second => array( 'ok', 'ok' ),
+			),
+			$checks
+		);
+
+		// Someone rewrites the first record: Ana's words become Ben's.
+		$forged = str_replace( '[4,' . self::$ana . ',1]', '[4,' . self::$ben . ',1]', get_metadata( 'post', $first, WP_RTC_Revision_Authorship::META_KEY, true ) );
+		update_metadata( 'post', $first, WP_RTC_Revision_Authorship::META_KEY, wp_slash( $forged ) );
+		// And the content of the second revision.
+		wp_update_post(
+			array(
+				'ID'           => $second,
+				'post_content' => 'Something else',
+			)
+		);
+
+		$checks = array();
+		foreach ( WP_RTC_Revision_Authorship::verify( $post_id ) as $row ) {
+			if ( in_array( $row['revision'], array( $first, $second ), true ) ) {
+				$checks[ $row['revision'] ] = array( $row['content'], $row['chain'] );
+			}
+		}
+		$this->assertSame(
+			array(
+				$first  => array( 'ok', 'start' ),
+				$second => array( 'changed', 'broken' ),
+			),
+			$checks
+		);
+	}
+
+	public function test_an_action_hands_each_record_to_the_site() {
+		list( $post_id, $room, $block_id ) = $this->make_room();
+		$this->type( $room, self::$ana, $block_id, ' one' );
+
+		$seen   = array();
+		$listen = static function ( $revision_id, $record, $json, $recorded_post_id ) use ( &$seen ) {
+			$seen[] = array( $revision_id, $record['seq'], $json, $recorded_post_id );
+		};
+		add_action( 'wp_rtc_authorship_recorded', $listen, 10, 4 );
+
+		try {
+			$revision_id = $this->save( $post_id, self::$ana, self::engine()->materialize( $room ), 1 );
+		} finally {
+			remove_action( 'wp_rtc_authorship_recorded', $listen );
+		}
+
+		$this->assertSame(
+			array( array( $revision_id, 1, get_metadata( 'post', $revision_id, WP_RTC_Revision_Authorship::META_KEY, true ), $post_id ) ),
+			$seen
+		);
+	}
+
 	public function test_a_restored_revision_keeps_who_wrote_it_and_names_who_restored() {
 		list( $post_id, $room, $block_id ) = $this->make_room();
 
@@ -657,7 +833,11 @@ class Tests_Collaboration_WpRtcRevisionAuthorship extends WP_UnitTestCase {
 
 		$stored = get_metadata( 'post', $revision_id, WP_RTC_Revision_Authorship::META_KEY, true );
 		$this->assertStringContainsString( '"props":{}', $stored );
-		$this->assertStringContainsString( '"removed":[]', $stored );
+		$this->assertStringContainsString( '"removed":{}', $stored );
+		$this->assertStringContainsString( '"removedBlocks":[]', $stored );
+		// A run is stored as a short list: its length and its writer.
+		$this->assertStringContainsString( '"content":[[11,0]]', $stored );
+		$this->assertSame( array(), wp_rtc_get_revision_authorship( $revision_id )['removed'] );
 		$this->assertSame( array(), wp_rtc_get_revision_authorship( $revision_id )['props'] );
 
 		// An empty post has no blocks.

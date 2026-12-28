@@ -54,7 +54,7 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 	 * @param int    $user    The user who makes the edit.
 	 * @param string $type    The edit's type.
 	 * @param array  $payload The edit's payload.
-	 * @param array  $extra   More fields of the edit, such as `creditTo`.
+	 * @param array  $extra   More fields of the edit, such as `credit`.
 	 */
 	private function edit( array &$state, int $user, string $type, array $payload, array $extra = array() ): void {
 		$intent = array_merge(
@@ -70,7 +70,7 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 		);
 		$state  = WP_Intent_Log_Authorship::replay( $state['record'], $state['doc'], array( $intent ) );
 
-		$this->assertNull( WP_Intent_Log_Authorship::check( $state['record'], $state['doc'] ) );
+		$this->assertSame( array(), WP_Intent_Log_Authorship::problems( $state['record'], $state['doc'] ) );
 	}
 
 	/**
@@ -110,7 +110,7 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 
 		$record = WP_Intent_Log_Authorship::from_document( $doc );
 
-		$this->assertNull( WP_Intent_Log_Authorship::check( $record, $doc ) );
+		$this->assertSame( array(), WP_Intent_Log_Authorship::problems( $record, $doc ) );
 		$this->assertSame( 0, $record['blocks']['g']['by'] );
 		$this->assertSame( array(), $record['blocks']['g']['fields']['content'] );
 		$this->assertSame(
@@ -296,8 +296,8 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 		$this->assertSame( 2, self::runs( $state, 'b1' )[1]['len'] );
 	}
 
-	public function test_set_text_removes_the_old_text_and_adds_one_run() {
-		$state = $this->saved_paragraph( 'Old text' );
+	public function test_set_text_changes_hands_only_where_the_text_differs() {
+		$state = $this->saved_paragraph( 'The quick fox' );
 		$this->edit(
 			$state,
 			self::BEN,
@@ -305,7 +305,7 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 			array(
 				'syncId'      => 'b1',
 				'field'       => 'content',
-				'newText'     => 'New',
+				'newText'     => 'The slow fox',
 				'seenVersion' => 0,
 			)
 		);
@@ -313,18 +313,44 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 		$this->assertSame(
 			array(
 				array(
-					'len'  => 8,
+					'len' => 4,
+					'by'  => self::ANA,
+				),
+				array(
+					'len' => 4,
+					'by'  => self::BEN,
+					'new' => true,
+				),
+				array(
+					'len'  => 5,
 					'by'   => self::ANA,
 					'gone' => self::BEN,
 				),
 				array(
-					'len' => 3,
-					'by'  => self::BEN,
-					'new' => true,
+					'len' => 4,
+					'by'  => self::ANA,
 				),
 			),
 			self::runs( $state, 'b1' )
 		);
+	}
+
+	public function test_set_text_with_the_same_text_changes_nothing() {
+		$state  = $this->saved_paragraph( 'Héllo 😀 world' );
+		$before = $state['record'];
+		$this->edit(
+			$state,
+			self::BEN,
+			'set_text',
+			array(
+				'syncId'      => 'b1',
+				'field'       => 'content',
+				'newText'     => 'Héllo 😀 world',
+				'seenVersion' => 0,
+			)
+		);
+
+		$this->assertSame( $before, $state['record'] );
 	}
 
 	public function test_split_block_moves_the_runs_after_the_cut() {
@@ -410,13 +436,14 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 		$this->assertSame(
 			array(
 				array(
-					'id'         => 'b2',
-					'by'         => self::CAT,
+					'block'      => 'b2',
+					'whole'      => true,
 					'addedBy'    => self::BEN,
+					'removedBy'  => self::CAT,
 					'mergedInto' => 'b1',
 				),
 			),
-			$state['record']['removedBlocks']
+			$state['record']['removed']
 		);
 	}
 
@@ -474,20 +501,80 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 			)
 		);
 		$this->edit( $state, self::CAT, 'remove_block', array( 'syncId' => 'b2' ) );
-		$this->assertSame( array(), $state['record']['removedBlocks'] );
+		$this->assertSame( array(), $state['record']['removed'] );
 
 		$this->edit( $state, self::CAT, 'remove_block', array( 'syncId' => 'b1' ) );
 		$this->assertSame( array(), $state['record']['blocks'] );
 		$this->assertSame(
 			array(
 				array(
-					'id'      => 'b1',
-					'by'      => self::CAT,
-					'addedBy' => self::ANA,
+					'block'     => 'b1',
+					'whole'     => true,
+					'addedBy'   => self::ANA,
+					'removedBy' => self::CAT,
 				),
 			),
-			$state['record']['removedBlocks']
+			$state['record']['removed']
 		);
+	}
+
+	public function test_text_from_before_the_save_is_not_lost_when_its_new_block_is_removed() {
+		// Enter in the middle of a saved paragraph, then delete the new
+		// paragraph: the second half is gone, and the record must say so.
+		$state = $this->saved_paragraph( 'One two' );
+		$this->edit(
+			$state,
+			self::BEN,
+			'split_block',
+			array(
+				'syncId'    => 'b1',
+				'field'     => 'content',
+				'offset'    => 3,
+				'newSyncId' => 'b2',
+			)
+		);
+		$this->edit( $state, self::BEN, 'remove_block', array( 'syncId' => 'b2' ) );
+
+		$this->assertSame(
+			array(
+				array(
+					'block'     => 'b1',
+					'field'     => 'content',
+					'len'       => 4,
+					'wroteBy'   => self::ANA,
+					'removedBy' => self::BEN,
+				),
+			),
+			$state['record']['removed']
+		);
+	}
+
+	public function test_a_split_that_is_merged_back_leaves_no_trace() {
+		$state  = $this->saved_paragraph( 'One two' );
+		$before = $state['record'];
+		$this->edit(
+			$state,
+			self::BEN,
+			'split_block',
+			array(
+				'syncId'    => 'b1',
+				'field'     => 'content',
+				'offset'    => 3,
+				'newSyncId' => 'b2',
+			)
+		);
+		$this->edit(
+			$state,
+			self::BEN,
+			'merge_blocks',
+			array(
+				'survivorId' => 'b1',
+				'absorbedId' => 'b2',
+				'field'      => 'content',
+			)
+		);
+
+		$this->assertSame( $before, $state['record'] );
 	}
 
 	public function test_attribute_edits_record_the_sender() {
@@ -592,10 +679,20 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 		);
 
 		$block = $state['record']['blocks']['b1'];
-		$this->assertSame( self::BEN, $block['typeBy'] );
-		$this->assertTrue( $block['typeNew'] );
-		$this->assertSame( self::CAT, $block['movedBy'] );
-		$this->assertTrue( $block['movedNew'] );
+		$this->assertSame(
+			array(
+				'by'  => self::BEN,
+				'new' => true,
+			),
+			$block['type']
+		);
+		$this->assertSame(
+			array(
+				'by'  => self::CAT,
+				'new' => true,
+			),
+			$block['moved']
+		);
 		// The text is still Ana's.
 		$this->assertSame( self::ANA, $block['fields']['content'][0]['by'] );
 	}
@@ -660,7 +757,7 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 		$this->assertSame( $before, $state['record'] );
 	}
 
-	public function test_an_accepted_review_item_is_credited_to_its_writer() {
+	public function test_an_accepted_review_item_credits_only_the_words_its_writer_wrote() {
 		$state = $this->saved_paragraph( 'Hello' );
 		$this->edit(
 			$state,
@@ -669,20 +766,185 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 			array(
 				'syncId' => 'b1',
 				'field'  => 'content',
-				'ops'    => array( array( 'retain' => 5 ), array( 'insert' => ' world' ) ),
+				'ops'    => array( array( 'retain' => 5 ), array( 'insert' => ', big world' ) ),
 			),
-			array( 'creditTo' => self::CAT )
+			array(
+				'credit' => array(
+					'by'    => self::CAT,
+					'texts' => array( ' world' ),
+				),
+			)
 		);
 
 		$this->assertSame(
 			array(
-				'len' => 6,
+				array(
+					'len' => 5,
+					'by'  => self::ANA,
+				),
+				array(
+					'len' => 5,
+					'by'  => self::BEN,
+					'new' => true,
+				),
+				array(
+					'len' => 6,
+					'by'  => self::CAT,
+					'via' => self::BEN,
+					'new' => true,
+				),
+			),
+			self::runs( $state, 'b1' )
+		);
+	}
+
+	public function test_text_the_writer_did_not_write_stays_the_senders() {
+		$state = $this->saved_paragraph( 'Hello' );
+		$this->edit(
+			$state,
+			self::BEN,
+			'edit_text',
+			array(
+				'syncId' => 'b1',
+				'field'  => 'content',
+				'ops'    => array( array( 'retain' => 5 ), array( 'insert' => ' something else' ) ),
+			),
+			array(
+				'credit' => array(
+					'by'    => self::CAT,
+					'texts' => array( ' world' ),
+				),
+			)
+		);
+
+		$this->assertSame(
+			array(
+				'len' => 15,
+				'by'  => self::BEN,
+				'new' => true,
+			),
+			self::runs( $state, 'b1' )[1]
+		);
+	}
+
+	public function test_each_of_the_writers_texts_is_credited_once() {
+		$state = $this->saved_paragraph( 'Hello' );
+		$this->edit(
+			$state,
+			self::BEN,
+			'edit_text',
+			array(
+				'syncId' => 'b1',
+				'field'  => 'content',
+				'ops'    => array( array( 'insert' => 'yes yes ' ) ),
+			),
+			array(
+				'credit' => array(
+					'by'    => self::CAT,
+					'texts' => array( 'yes ' ),
+				),
+			)
+		);
+
+		$this->assertSame(
+			array(
+				array(
+					'len' => 4,
+					'by'  => self::CAT,
+					'via' => self::BEN,
+					'new' => true,
+				),
+				array(
+					'len' => 4,
+					'by'  => self::BEN,
+					'new' => true,
+				),
+				array(
+					'len' => 5,
+					'by'  => self::ANA,
+				),
+			),
+			self::runs( $state, 'b1' )
+		);
+	}
+
+	public function test_an_insert_written_one_place_on_is_still_the_writers() {
+		// "red " into "the rat" at 4 is the same change as "ed r" at 5.
+		$state = $this->saved_paragraph( 'the rat' );
+		$this->edit(
+			$state,
+			self::BEN,
+			'edit_text',
+			array(
+				'syncId' => 'b1',
+				'field'  => 'content',
+				'ops'    => array( array( 'retain' => 5 ), array( 'insert' => 'ed r' ) ),
+			),
+			array(
+				'credit' => array(
+					'by'    => self::CAT,
+					'texts' => array( 'red ' ),
+				),
+			)
+		);
+
+		$this->assertSame(
+			array(
+				'len' => 4,
 				'by'  => self::CAT,
 				'via' => self::BEN,
 				'new' => true,
 			),
 			self::runs( $state, 'b1' )[1]
 		);
+	}
+
+	public function test_a_whole_credit_gives_the_block_or_the_setting_to_the_writer() {
+		$state  = $this->saved_paragraph( 'Hello' );
+		$credit = array(
+			'credit' => array(
+				'by'    => self::CAT,
+				'whole' => true,
+				'texts' => array( 'New' ),
+			),
+		);
+		$this->edit(
+			$state,
+			self::BEN,
+			'insert_block',
+			array(
+				'block'          => array(
+					'syncId'    => 'b2',
+					'blockType' => 'core/paragraph',
+					'text'      => 'New',
+				),
+				'parentId'       => null,
+				'afterSiblingId' => 'b1',
+			),
+			$credit
+		);
+		$this->edit(
+			$state,
+			self::BEN,
+			'set_attr',
+			array(
+				'syncId'      => 'b1',
+				'key'         => 'align',
+				'value'       => 'center',
+				'seenVersion' => 0,
+			),
+			$credit
+		);
+
+		$mark = array(
+			'by'  => self::CAT,
+			'via' => self::BEN,
+			'new' => true,
+		);
+		$this->assertSame( self::CAT, $state['record']['blocks']['b2']['by'] );
+		$this->assertSame( self::BEN, $state['record']['blocks']['b2']['via'] );
+		$this->assertSame( array( array_merge( array( 'len' => 3 ), $mark ) ), self::runs( $state, 'b2' ) );
+		$this->assertSame( $mark, $state['record']['blocks']['b1']['attrs']['align'] );
 	}
 
 	public function test_a_removal_by_an_accepted_review_item_is_the_reviewers() {
@@ -696,10 +958,41 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 				'field'  => 'content',
 				'ops'    => array( array( 'delete' => 2 ) ),
 			),
-			array( 'creditTo' => self::CAT )
+			array(
+				'credit' => array(
+					'by'    => self::CAT,
+					'texts' => array( 'He' ),
+				),
+			)
 		);
 
 		$this->assertSame( self::BEN, self::runs( $state, 'b1' )[0]['gone'] );
+	}
+
+	public function test_typing_is_joined_before_it_is_compared() {
+		$typed = array();
+		foreach ( array( 'c', 'a', 't' ) as $index => $letter ) {
+			$typed[] = array(
+				'type'    => 'edit_text',
+				'payload' => array(
+					'syncId' => 'b1',
+					'field'  => 'content',
+					'ops'    => array( array( 'retain' => 4 + $index ), array( 'insert' => $letter ) ),
+				),
+			);
+		}
+		$this->assertSame( array( 'cat' ), WP_Intent_Log_Authorship::inserted_texts( $typed ) );
+
+		// A typed letter that was removed again was not written.
+		$typed[] = array(
+			'type'    => 'edit_text',
+			'payload' => array(
+				'syncId' => 'b1',
+				'field'  => 'content',
+				'ops'    => array( array( 'retain' => 6 ), array( 'delete' => 1 ) ),
+			),
+		);
+		$this->assertSame( array( 'ca' ), WP_Intent_Log_Authorship::inserted_texts( $typed ) );
 	}
 
 	public function test_clean_forgets_removed_text_and_clears_the_new_marks() {
@@ -738,7 +1031,7 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 
 		$clean = WP_Intent_Log_Authorship::clean( $state['record'] );
 
-		$this->assertNull( WP_Intent_Log_Authorship::check( $clean, $state['doc'] ) );
+		$this->assertSame( array(), WP_Intent_Log_Authorship::problems( $clean, $state['doc'] ) );
 		$this->assertSame(
 			array(
 				array(
@@ -757,7 +1050,7 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 			$clean['blocks']['b1']['fields']['content']
 		);
 		$this->assertSame( array( 'level' => array( 'by' => self::BEN ) ), $clean['blocks']['b1']['attrs'] );
-		$this->assertSame( array(), $clean['removedBlocks'] );
+		$this->assertSame( array(), $clean['removed'] );
 	}
 
 	public function test_the_revision_record_lists_what_was_removed_and_where() {
@@ -822,26 +1115,32 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 		$this->assertSame(
 			array(
 				array(
-					'block'   => 'b1',
-					'field'   => 'content',
-					'at'      => 16,
-					'len'     => 4,
-					'wroteBy' => self::ANA,
-					'by'      => self::BEN,
+					'block'     => 'b1',
+					'field'     => 'content',
+					'at'        => 16,
+					'len'       => 4,
+					'wroteBy'   => self::ANA,
+					'removedBy' => self::BEN,
 				),
 				array(
-					'block'   => 'b9',
-					'whole'   => true,
-					'addedBy' => self::BEN,
-					'by'      => self::CAT,
+					'block'     => 'b9',
+					'whole'     => true,
+					'addedBy'   => self::BEN,
+					'removedBy' => self::CAT,
 				),
 			),
 			$revision['removed']
 		);
 
+		// The stored form is shorter, and reads back as the same record.
+		$stored = WP_Intent_Log_Authorship::pack( $revision );
+		$this->assertSame( array( array( 10, self::ANA ), array( 6, self::BEN, 1 ), array( 3, self::ANA ) ), $stored['blocks']['b1']['fields']['content'] );
+		$this->assertSame( array( 'b1' => array( 'content' => array( array( 16, 4, self::ANA, self::BEN ) ) ) ), $stored['removed'] );
+		$this->assertSame( $revision, WP_Intent_Log_Authorship::unpack( json_decode( (string) wp_json_encode( $stored ), true ) ) );
+
 		// A room that starts from this revision begins at that save.
 		$restarted = WP_Intent_Log_Authorship::from_revision_record( $revision );
-		$this->assertNull( WP_Intent_Log_Authorship::check( $restarted, $state['doc'] ) );
+		$this->assertSame( array(), WP_Intent_Log_Authorship::problems( $restarted, $state['doc'] ) );
 		$this->assertSame(
 			array(
 				array(
@@ -890,11 +1189,18 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 			),
 		);
 
-		$result = WP_Intent_Log_Authorship::credit_difference( $state['record'], $state['doc'], $specs, self::CAT );
+		$result = WP_Intent_Log_Authorship::credit_difference( $state['record'], $state['doc'], $specs, array(), self::CAT );
 
-		$this->assertSame( 3, $result['changes'] );
-		$this->assertNull( WP_Intent_Log_Authorship::check( $result['record'], $result['doc'] ) );
-		$this->assertNull( WP_Intent_Log_Authorship::check_saved_blocks( $result['record'], $specs ) );
+		// Three edits, 4 units added to the text and a block of 5 units.
+		$this->assertSame( 12, $result['size'] );
+		$this->assertSame( array(), WP_Intent_Log_Authorship::problems( $result['record'], $result['doc'] ) );
+		$this->assertSame(
+			array(),
+			WP_Intent_Log_Authorship::problems(
+				WP_Intent_Log_Authorship::main_only( $result['record'] ),
+				WP_Intent_Log_Document::create_document( $specs )
+			)
+		);
 		$this->assertSame(
 			array(
 				array(
@@ -947,9 +1253,9 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 			),
 		);
 
-		$result = WP_Intent_Log_Authorship::credit_difference( $state['record'], $state['doc'], $specs, self::CAT );
+		$result = WP_Intent_Log_Authorship::credit_difference( $state['record'], $state['doc'], $specs, array(), self::CAT );
 
-		$this->assertSame( 0, $result['changes'] );
+		$this->assertSame( 0, $result['size'] );
 		$this->assertSame( $state['record'], $result['record'] );
 	}
 
@@ -957,10 +1263,61 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 		$state = $this->saved_paragraph( 'Hello' );
 
 		$state['record']['blocks']['b1']['fields']['content'][0]['len'] = 4;
-		$this->assertStringContainsString( 'add up to 4', (string) WP_Intent_Log_Authorship::check( $state['record'], $state['doc'] ) );
+		$problems = WP_Intent_Log_Authorship::problems( $state['record'], $state['doc'] );
+		$this->assertSame( array( 'b1' ), array_keys( $problems ) );
+		$this->assertStringContainsString( 'add up to 4', $problems['b1'] );
 
 		unset( $state['record']['blocks']['b1'] );
-		$this->assertStringContainsString( 'not in the record', (string) WP_Intent_Log_Authorship::check( $state['record'], $state['doc'] ) );
+		$this->assertStringContainsString( 'not in the record', WP_Intent_Log_Authorship::problems( $state['record'], $state['doc'] )['b1'] );
+	}
+
+	public function test_a_repair_starts_over_only_the_blocks_that_do_not_fit() {
+		$state = $this->saved_paragraph( 'Hello' );
+		$this->edit(
+			$state,
+			self::BEN,
+			'insert_block',
+			array(
+				'block'          => array(
+					'syncId'    => 'b2',
+					'blockType' => 'core/paragraph',
+					'text'      => 'World',
+				),
+				'parentId'       => null,
+				'afterSiblingId' => 'b1',
+			)
+		);
+		$record = $state['record'];
+		$record['blocks']['b2']['fields']['content'][0]['len'] = 9;
+
+		$problems = WP_Intent_Log_Authorship::problems( $record, $state['doc'] );
+		$repaired = WP_Intent_Log_Authorship::repair( $record, $state['doc'], $problems, 42 );
+
+		$this->assertSame( array(), WP_Intent_Log_Authorship::problems( $repaired, $state['doc'] ) );
+		// Ana's paragraph keeps its writer.
+		$this->assertSame( $record['blocks']['b1'], $repaired['blocks']['b1'] );
+		// The other one is unknown from here on, and says since when.
+		$this->assertSame( 0, $repaired['blocks']['b2']['by'] );
+		$this->assertSame( 42, $repaired['blocks']['b2']['lostAt'] );
+		$this->assertSame(
+			array(
+				array(
+					'len' => 5,
+					'by'  => 0,
+				),
+			),
+			$repaired['blocks']['b2']['fields']['content']
+		);
+	}
+
+	public function test_a_stored_record_of_another_shape_is_not_valid() {
+		$state = $this->saved_paragraph( 'Hello' );
+		$this->assertTrue( WP_Intent_Log_Authorship::is_valid( $state['record'] ) );
+
+		$this->assertFalse( WP_Intent_Log_Authorship::is_valid( null ) );
+		$this->assertFalse( WP_Intent_Log_Authorship::is_valid( array_merge( $state['record'], array( 'v' => 99 ) ) ) );
+		$state['record']['blocks']['b1']['fields']['content'][0]['len'] = 'five';
+		$this->assertFalse( WP_Intent_Log_Authorship::is_valid( $state['record'] ) );
 	}
 
 	/**
@@ -1044,8 +1401,9 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 				$doc    = $state['doc'];
 				++$edits;
 
-				$this->assertNull(
-					WP_Intent_Log_Authorship::check( $record, $doc ),
+				$this->assertSame(
+					array(),
+					WP_Intent_Log_Authorship::problems( $record, $doc ),
 					"{$case['name']}: the record lost track at edit {$index} ({$intent['type']})"
 				);
 			}

@@ -37,7 +37,7 @@ interface RevisionRecord {
 	removed: Array< {
 		len?: number;
 		wroteBy?: number;
-		by: number;
+		removedBy: number;
 	} >;
 }
 
@@ -230,7 +230,10 @@ for ( const engine of ENGINES ) {
 			// What this revision removed: three letters Ana wrote, and
 			// Ben removed them.
 			expect(
-				second.removed.map( ( entry ) => [ entry.wroteBy, entry.by ] )
+				second.removed.map( ( entry ) => [
+					entry.wroteBy,
+					entry.removedBy,
+				] )
 			).toEqual( second.removed.map( () => [ ana, ben ] ) );
 			expect(
 				second.removed.reduce(
