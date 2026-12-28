@@ -1365,7 +1365,7 @@ describe( 'provider: review records and decisions', () => {
 		);
 		// The server writes the credit. A tab never sends it.
 		expect(
-			intents.every( ( intent ) => undefined === intent.creditTo )
+			intents.every( ( intent ) => undefined === intent.credit )
 		).toBe( true );
 	} );
 

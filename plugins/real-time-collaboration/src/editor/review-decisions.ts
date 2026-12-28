@@ -447,7 +447,13 @@ export function createReviewDecisions(
 		const { type, payload } = proposal.intent;
 		// The new edit is the set-aside one made again, so its content
 		// is credited to the person who wrote that one.
-		const credit = { accepts: [ heldEditId ] };
+		const authorAgain = (
+			editType: string,
+			editPayload: Record< string, unknown >
+		) =>
+			session.author( editType, editPayload, {
+				accepts: [ heldEditId ],
+			} );
 		const doc = session.getDocument();
 		const syncId = textOf( payload.syncId ) ?? '';
 		const field = textOf( payload.field ) ?? 'content';
@@ -479,69 +485,49 @@ export function createReviewDecisions(
 
 		if ( restoredText ) {
 			if ( block ) {
-				session.author(
-					'edit_text',
-					{
-						syncId,
-						field,
-						ops: changeOps(
-							( block.fields[ field ]?.text ?? '' ).length,
-							0,
-							restoredText
-						),
-					},
-					credit
-				);
+				authorAgain( 'edit_text', {
+					syncId,
+					field,
+					ops: changeOps(
+						( block.fields[ field ]?.text ?? '' ).length,
+						0,
+						restoredText
+					),
+				} );
 			} else {
-				session.author(
-					'insert_block',
-					{
-						block: {
-							syncId: mintSyncId(),
-							blockType: 'core/paragraph',
-							text: restoredText,
-						},
-						parentId: null,
-						afterSiblingId: doc?.root.at( -1 )?.syncId ?? null,
+				authorAgain( 'insert_block', {
+					block: {
+						syncId: mintSyncId(),
+						blockType: 'core/paragraph',
+						text: restoredText,
 					},
-					credit
-				);
+					parentId: null,
+					afterSiblingId: doc?.root.at( -1 )?.syncId ?? null,
+				} );
 			}
 		} else if ( 'set_attr' === type && block ) {
 			const key = textOf( payload.key ) ?? '';
 
-			session.author(
-				'set_attr',
-				{
-					syncId,
-					key,
-					value: payload.value,
-					seenVersion: block.attrVersions[ key ] ?? 0,
-				},
-				credit
-			);
+			authorAgain( 'set_attr', {
+				syncId,
+				key,
+				value: payload.value,
+				seenVersion: block.attrVersions[ key ] ?? 0,
+			} );
 		} else if ( 'set_property' === type && doc ) {
 			const name = textOf( payload.name ) ?? '';
 
-			session.author(
-				'set_property',
-				{
-					name,
-					value: payload.value,
-					seenVersion: doc.propVersions?.[ name ] ?? 0,
-				},
-				credit
-			);
+			authorAgain( 'set_property', {
+				name,
+				value: payload.value,
+				seenVersion: doc.propVersions?.[ name ] ?? 0,
+			} );
 		} else if ( restoredFormats.length > 0 ) {
-			session.author(
-				'edit_text',
-				{
-					syncId,
-					field,
-					ops: restoredFormats,
-				},
-				credit
-			);
+			authorAgain( 'edit_text', {
+				syncId,
+				field,
+				ops: restoredFormats,
+			} );
 		} else if (
 			'insert_block' === type &&
 			doc &&
@@ -569,15 +555,11 @@ export function createReviewDecisions(
 				afterSiblingId = doc.root.at( -1 )?.syncId ?? null;
 			}
 
-			session.author(
-				'insert_block',
-				{
-					block: withNewIds( payload.block ),
-					parentId,
-					afterSiblingId,
-				},
-				credit
-			);
+			authorAgain( 'insert_block', {
+				block: withNewIds( payload.block ),
+				parentId,
+				afterSiblingId,
+			} );
 		}
 
 		session.resolveProposal( heldEditId, 'accepted' );

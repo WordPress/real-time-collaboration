@@ -401,6 +401,44 @@ describe( 'the replica of one room', () => {
 			] );
 		} );
 
+		it( 'keeps a review decision behind the edit that applies its item', () => {
+			const { replica } = setUp();
+
+			replica.receive( [ copy( 'Hello' ) ] );
+
+			const first = type( replica, 'a' );
+
+			replica.takeToSend( NO_LIMIT );
+
+			// The reviewer accepts an item unchanged while the edit
+			// before waits for its answer. The server credits the
+			// item's writer only while the item is open, so the decision
+			// must not get there first.
+			replica.author(
+				'edit_text',
+				{ syncId: 'p1', field: 'content', ops: changeOps( 6, 0, 'b' ) },
+				{ accepts: [ 'item-1' ] }
+			);
+			replica.resolveProposal( 'item-1', 'accepted' );
+
+			expect( replica.hasWorkToSend() ).toBe( false );
+			expect( replica.takeToSend( NO_LIMIT ) ).toEqual( [] );
+
+			replica.receive( [ ownRow( first, 1 ) ] );
+
+			expect( replica.hasWorkToSend() ).toBe( true );
+
+			const sent = replica.takeToSend( NO_LIMIT );
+
+			expect( sent.map( ( update ) => update.type ) ).toEqual( [
+				INTENT_LOG_UPDATE_TYPES.DECIDED,
+				INTENT_LOG_UPDATE_TYPES.INTENT,
+			] );
+			expect( JSON.parse( sent[ 1 ].data ).accepts ).toEqual( [
+				'item-1',
+			] );
+		} );
+
 		it( 'stays within the size it is given, and keeps the order', () => {
 			const { replica } = setUp();
 
