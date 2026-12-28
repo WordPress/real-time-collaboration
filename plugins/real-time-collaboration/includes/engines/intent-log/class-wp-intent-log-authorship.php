@@ -257,6 +257,29 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 				return $record;
 			}
 
+			if ( 'edit_text' === $type && WP_Intent_Log_Document::ENTITY_ID === ( $payload['syncId'] ?? null ) ) {
+				/*
+				 * A text field of the post: the title, the excerpt, a
+				 * text meta key. The record keeps one mark for the whole
+				 * field, as for any other post field: who changed its
+				 * text last. A change of formats only is no change.
+				 */
+				$name = (string) $payload['field'];
+				foreach ( WP_Intent_Log_Text_Ops::changes( $payload['ops'] ) as $change ) {
+					$record['props'][ $name ] = $whole;
+
+					// Words of an accepted review item are their writer's.
+					foreach ( $write( $change['text'] ) as $run ) {
+						if ( isset( $run['via'] ) ) {
+							unset( $run['len'] );
+							$record['props'][ $name ] = $run;
+						}
+					}
+				}
+
+				return $record;
+			}
+
 			if ( 'insert_block' === $type ) {
 				self::add_blocks( $record, array( WP_Intent_Log_Document::make_block( $payload['block'] ) ), $whole, $write );
 
@@ -509,12 +532,18 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 			$result['size'] = $size;
 
 			$room_props = $doc['props'] ?? array();
+			$room_texts = self::text_field_values( $doc );
 			foreach ( $props as $name => $value ) {
-				if (
-					array_key_exists( $name, $room_props ) &&
-					$room_props[ $name ] !== $value &&
-					! self::is_filtered_form( $room_props[ $name ], $value, (string) $name )
-				) {
+				$differs = false;
+				if ( array_key_exists( $name, $room_texts ) ) {
+					// A text field of the post. The room and the saved
+					// post can write the same letters in two ways.
+					$differs = ! is_string( $value ) || self::as_typed( $room_texts[ $name ] ) !== self::as_typed( $value );
+				} elseif ( array_key_exists( $name, $room_props ) ) {
+					$differs = $room_props[ $name ] !== $value && ! self::is_filtered_form( $room_props[ $name ], $value, (string) $name );
+				}
+
+				if ( $differs ) {
 					$result['record']['props'][ $name ] = array(
 						'by'  => $user,
 						'new' => true,
@@ -523,6 +552,51 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 			}
 
 			return $result;
+		}
+
+		/**
+		 * The post's text fields as the values a save stores: the title,
+		 * the excerpt and the text meta keys, which the document keeps
+		 * outside `props`.
+		 *
+		 * For example:
+		 *
+		 *     array( 'title' => 'Q &amp; A', 'excerpt' => 'A summary' )
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $doc Engine document.
+		 * @return array<string, string> Field name => value.
+		 */
+		private static function text_field_values( array $doc ): array {
+			$values = array();
+			foreach ( $doc['entity']['fields'] ?? array() as $name => $field ) {
+				if ( WP_RTC_Post_Genesis_Props::TEXT_KIND_RICH === ( $doc['entity']['kinds'][ $name ] ?? null ) ) {
+					$values[ $name ] = WP_Intent_Log_Rich_Text::field_to_html( $field );
+				} else {
+					$values[ $name ] = (string) ( $field['text'] ?? '' );
+				}
+			}
+
+			return $values;
+		}
+
+		/**
+		 * A text value in one spelling, so that two values with the same
+		 * letters compare equal: a line break is one letter, and an HTML
+		 * entity is the letter it stands for.
+		 *
+		 * For example:
+		 *
+		 *     self::as_typed( "Q &amp; A\r\n" ); // "Q & A\n"
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $value The value.
+		 * @return string The value in one spelling.
+		 */
+		private static function as_typed( string $value ): string {
+			return html_entity_decode( str_replace( "\r\n", "\n", $value ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		}
 
 		/**

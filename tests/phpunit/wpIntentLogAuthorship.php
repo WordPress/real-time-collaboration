@@ -656,6 +656,63 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_an_edit_of_a_post_text_field_records_the_sender() {
+		$state = array(
+			'record' => WP_Intent_Log_Authorship::create(),
+			'doc'    => WP_Intent_Log_Document::create_document(
+				array(),
+				array(),
+				array(
+					'fields' => array( 'title' => array( 'text' => 'Hello' ) ),
+					'kinds'  => array( 'title' => 'rich' ),
+				)
+			),
+		);
+
+		// A change of formats only is no change of the title.
+		$this->edit(
+			$state,
+			self::ANA,
+			'edit_text',
+			array(
+				'syncId' => WP_Intent_Log_Document::ENTITY_ID,
+				'field'  => 'title',
+				'ops'    => array(
+					array(
+						'retain'     => 5,
+						'attributes' => array( 'em' => true ),
+					),
+				),
+			)
+		);
+		$this->assertSame( array(), $state['record']['props'] );
+
+		// Ben types into the title.
+		$this->edit(
+			$state,
+			self::BEN,
+			'edit_text',
+			array(
+				'syncId' => WP_Intent_Log_Document::ENTITY_ID,
+				'field'  => 'title',
+				'ops'    => WP_Intent_Log_Text_Ops::change_ops( 5, 0, ' world' ),
+			)
+		);
+
+		$this->assertSame( 'Hello world', $state['doc']['entity']['fields']['title']['text'] );
+		$this->assertSame(
+			array(
+				'title' => array(
+					'by'  => self::BEN,
+					'new' => true,
+				),
+			),
+			$state['record']['props']
+		);
+		// The title is no block of the record.
+		$this->assertSame( array(), $state['record']['blocks'] );
+	}
+
 	public function test_transform_and_move_record_the_sender() {
 		$state = $this->saved_paragraph( 'Hello' );
 		$this->edit(
@@ -1324,11 +1381,13 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 	 * The simulator's first document (see makeGenesisDoc() in
 	 * tests/js/engines/intent-log/simulator.js and the planner tests).
 	 *
-	 * @param int $post_id     Post ID.
-	 * @param int $revision_id Revision ID.
+	 * @param int   $post_id     Post ID.
+	 * @param int   $revision_id Revision ID.
+	 * @param array $entity      The post's own text fields, as
+	 *                           create_document() takes them.
 	 * @return array Document.
 	 */
-	private static function make_genesis_doc( int $post_id, int $revision_id ): array {
+	private static function make_genesis_doc( int $post_id, int $revision_id, array $entity = array() ): array {
 		$id = static function ( array $path ) use ( $post_id, $revision_id ): string {
 			return WP_Intent_Log_Planner::genesis_sync_id( $post_id, $revision_id, $path );
 		};
@@ -1369,7 +1428,9 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 					'blockType' => 'core/paragraph',
 					'text'      => 'Which swept up the streets.',
 				),
-			)
+			),
+			array(),
+			$entity
 		);
 	}
 
@@ -1379,7 +1440,7 @@ class Tests_Collaboration_WpIntentLogAuthorship extends WP_UnitTestCase {
 
 		$edits = 0;
 		foreach ( $vectors['cases'] as $case ) {
-			$doc    = self::make_genesis_doc( $case['genesis']['postId'], $case['genesis']['revisionId'] );
+			$doc    = self::make_genesis_doc( $case['genesis']['postId'], $case['genesis']['revisionId'], $case['genesis']['entity'] ?? array() );
 			$record = WP_Intent_Log_Authorship::from_document( $doc );
 			$users  = array();
 

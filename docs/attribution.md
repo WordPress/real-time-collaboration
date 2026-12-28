@@ -327,6 +327,7 @@ removed between two saves leaves no trace: it was never in a revision.
 | `remove_block` | A block from before the last save goes to `removed`. A `new` block is dropped, but text in it from before the last save goes to `removed` as removed text. |
 | `set_attr`, `remove_attr` | `attrs[key]` gets the sender and `new`. Setting the value it has already changes nothing. |
 | `set_property` | `props[name]` gets the sender and `new`. Setting the value it has already changes nothing. |
+| `edit_text` of a text field of the post | The title, the excerpt and a text meta key are text outside the blocks ([protocol.md](protocol.md#the-posts-text-fields)). `props[name]` gets the sender and `new`, as for `set_property`. There are no runs for these fields. A change of formats only changes nothing. |
 | `transform_block`, `move_block` | The block's `type` or `moved` gets the sender and `new`. |
 
 An example for `remove_block`. A saved paragraph says "One two". Ben

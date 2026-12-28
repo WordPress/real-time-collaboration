@@ -616,11 +616,11 @@ class Tests_Collaboration_WpRtcRevisionAuthorship extends WP_UnitTestCase {
 						array(
 							'intentId' => wp_generate_uuid4(),
 							'baseSeq'  => 0,
-							'type'     => 'set_property',
+							'type'     => 'edit_text',
 							'payload'  => array(
-								'name'        => 'title',
-								'value'       => 'Q & A',
-								'seenVersion' => 0,
+								'syncId' => WP_Intent_Log_Document::ENTITY_ID,
+								'field'  => 'title',
+								'ops'    => WP_Intent_Log_Text_Ops::change_ops( 0, 5, 'Q & A' ),
 							),
 						)
 					),
