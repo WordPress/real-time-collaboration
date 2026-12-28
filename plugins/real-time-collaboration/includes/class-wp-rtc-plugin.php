@@ -157,9 +157,6 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 
 			// Who wrote what, saved with each revision.
 			require_once $server . 'class-wp-rtc-revision-authorship.php';
-			if ( defined( 'WP_CLI' ) && WP_CLI ) {
-				require_once $server . 'class-wp-rtc-authorship-cli-command.php';
-			}
 
 			$transports = WP_RTC_PATH . 'includes/transports/';
 			require_once $transports . 'class-wp-rtc-connection.php';

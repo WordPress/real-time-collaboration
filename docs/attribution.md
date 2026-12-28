@@ -21,24 +21,24 @@ has none. The record is JSON in the revision's meta, under
 stored in a shorter form than the one shown here. See
 [The stored form](#the-stored-form).
 
-On the command line:
+`WP_RTC_Revision_Authorship::summarize()` counts what each user did
+in a record. User `0` is "unknown":
 
-```
-$ wp collaboration authorship show 123
-Revision 4521, saved by ana, 2026-12-18 10:20:00
-+-----------+-------+-------+---------+--------------+--------------------+
-| user      | wrote | added | removed | blocks added | attributes changed |
-+-----------+-------+-------+---------+--------------+--------------------+
-| (unknown) | 7%    | 0     | 0       | 0            | 0                  |
-| ana       | 62%   | 120   | 14      | 1            | 0                  |
-| ben       | 31%   | 88    | 0       | 0            | 2                  |
-+-----------+-------+-------+---------+--------------+--------------------+
+```php
+$numbers = WP_RTC_Revision_Authorship::summarize( $record );
+// array(
+//     0  => array( 'wrote' => 15, 'added' => 0, 'removed' => 0, 'blocks_added' => 0, 'attributes_changed' => 0 ),
+//     12 => array( 'wrote' => 120, 'added' => 120, 'removed' => 14, 'blocks_added' => 1, 'attributes_changed' => 0 ),
+//     7  => array( 'wrote' => 88, 'added' => 88, 'removed' => 0, 'blocks_added' => 0, 'attributes_changed' => 2 ),
+// )
 ```
 
-Without `--revision=<id>` it shows the newest revision that has a
-record. `--format=json` prints the whole record. The numbers count
-UTF-16 units, the same as the engine. The command is always registered
-under WP-CLI.
+The numbers count UTF-16 units, the same as the engine. There is no
+WP-CLI command for the records. On the command line, use `wp eval`:
+
+```
+$ wp eval 'echo wp_json_encode( wp_rtc_get_revision_authorship( 4521 ) );'
+```
 
 ## The revision record
 
@@ -166,24 +166,24 @@ The records are meant for audits, so each one can be checked later:
 - `prev` ties a record to the one before it. A record that is changed
   or deleted later no longer fits the hash in the next record.
 
-```
-$ wp collaboration authorship verify 123
-+----------+--------+---------+-------+
-| revision | record | content | chain |
-+----------+--------+---------+-------+
-| 4498     | yes    | ok      | start |
-| 4510     | no     |         |       |
-| 4521     | yes    | ok      | ok    |
-+----------+--------+---------+-------+
-Success: Every record fits its revision and the record before it.
+`WP_RTC_Revision_Authorship::verify()` checks both for every revision
+of a post, oldest first:
+
+```php
+$rows = WP_RTC_Revision_Authorship::verify( $post_id );
+// array(
+//     array( 'revision' => 4498, 'record' => 'yes', 'content' => 'ok', 'chain' => 'start' ),
+//     array( 'revision' => 4510, 'record' => 'no', 'content' => '', 'chain' => '' ),
+//     array( 'revision' => 4521, 'record' => 'yes', 'content' => 'ok', 'chain' => 'ok' ),
+// )
 ```
 
 `content` is `ok` or `changed`. `chain` is `start` for a post's first
 record, `ok`, `gone` when the record it names is not there any more, or
 `broken` when the record before it was changed or another one is named.
 WordPress deletes a post's oldest revisions when a revision limit is
-set, so `gone` on the oldest record that is left is expected. The
-command fails on `changed` and on `broken`.
+set, so `gone` on the oldest record that is left is expected. A row
+with `changed` or `broken` is a record that does not check out.
 
 This has a limit. The records live in post meta, and anyone who can
 write post meta can rewrite a record together with every record after

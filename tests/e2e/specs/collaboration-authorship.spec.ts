@@ -14,7 +14,8 @@ import { SECOND_USER } from '../config/collaboration-utils';
 /**
  * Each revision saved while two people edit a post carries a record of
  * who wrote what (docs/attribution.md). The record is written on the
- * server and no browser receives it, so the test reads it with WP-CLI.
+ * server and no browser receives it, so the test reads it with
+ * `wp eval`.
  */
 const ENGINES = [ 'intent-log' ] as const;
 
@@ -48,6 +49,18 @@ interface RevisionRecord {
  * @return The record.
  */
 function readRecord( postId: number ): RevisionRecord {
+	// The newest revision comes first. The JSON is the record as
+	// wp_rtc_get_revision_authorship() gives it.
+	const code = `
+		$ids = wp_get_post_revisions( ${ postId }, array( 'fields' => 'ids', 'check_enabled' => false ) );
+		foreach ( $ids as $id ) {
+			$record = wp_rtc_get_revision_authorship( (int) $id );
+			if ( null !== $record ) {
+				echo WP_RTC_Revision_Authorship::encode( $record, 0, false );
+				break;
+			}
+		}
+	`;
 	const { status, stdout, stderr } = spawnSync(
 		'npx',
 		[
@@ -57,16 +70,13 @@ function readRecord( postId: number ): RevisionRecord {
 			'run',
 			'cli',
 			'wp',
-			'collaboration',
-			'authorship',
-			'show',
-			String( postId ),
-			'--format=json',
+			'eval',
+			code.replace( /\s+/g, ' ' ).trim(),
 		],
 		{ cwd: CHECKOUT, encoding: 'utf8' }
 	);
 
-	if ( 0 !== status ) {
+	if ( 0 !== status || ! stdout.includes( '{' ) ) {
 		throw new Error( `Could not read the record: ${ stderr }` );
 	}
 
