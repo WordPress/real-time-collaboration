@@ -17,7 +17,7 @@
 /**
  * Internal dependencies
  */
-import { showAreaCarets, watchAreas } from './editor/areas';
+import { fieldCaret, showAreaCarets, watchAreas } from './editor/areas';
 import { blockCaret } from './editor/block-caret';
 import {
 	isComposing,
@@ -53,6 +53,7 @@ registerSyncEngine( {
 			readEditorBlock,
 			watchDeselect,
 			watchAreas,
+			fieldCaret,
 			blockCaret,
 			// The two kinds of presence are exclusive: live carets, or
 			// (with an awareness interval set) the block each person is in.

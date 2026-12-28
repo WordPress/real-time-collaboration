@@ -35,6 +35,25 @@ export interface EngineDocument {
 	/** Entity properties (title, excerpt, …); absent until first write. */
 	props?: Record< string, unknown >;
 	propVersions?: Record< string, number >;
+	/**
+	 * The entity's own text fields (the title, the excerpt, a text meta
+	 * key), which merge letter by letter like a block's text. A text edit
+	 * finds them by the reserved id `ENTITY_ID`. Absent when the room's
+	 * first document named none.
+	 */
+	entity?: EngineEntityText;
+}
+
+/** The text fields of the entity itself, kept outside the block list. */
+export interface EngineEntityText {
+	/** The fields by name: `title`, `excerpt`, `meta.<key>`. */
+	fields: Record< string, EngineField >;
+	/**
+	 * How each field's text is written where it is stored: `rich` for
+	 * markup, `plain` for text taken letter for letter. The room's first
+	 * document sets it and no edit changes it.
+	 */
+	kinds: Record< string, string >;
 }
 
 /**

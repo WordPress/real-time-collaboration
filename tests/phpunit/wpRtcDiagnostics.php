@@ -4,10 +4,9 @@
  * community-harness-convention benchmark observability:
  * capture→sanitize→replay fixtures and per-request server metrics).
  *
- * The diagnostics files are environment-gated in the plugin bootstrap; the
- * test bootstrap defines WP_RTC_DIAGNOSTICS so they load
- * (and register their dispatch hooks) regardless of the test environment's
- * reported type. These tests drive the REST dispatch filters by hand.
+ * The plugin loads the diagnostics files only when WP_RTC_DIAGNOSTICS is
+ * true; the test bootstrap defines it so they load (and register their
+ * dispatch hooks). These tests drive the REST dispatch filters by hand.
  *
  * @package Gutenberg
  */

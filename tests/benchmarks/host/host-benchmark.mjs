@@ -93,7 +93,7 @@
  * tests env: npm run env:tests start; this repo's wp-env configs mount
  * the mu-plugin), Playwright's chromium,
  * and — for the server-side columns — the diagnostics request log
- * (local/development sites, or WP_RTC_DIAGNOSTICS).
+ * (WP_RTC_DIAGNOSTICS, which this repo's wp-env configs set).
  * Environment: WP_BASE_URL / WP_USERNAME / WP_PASSWORD as usual.
  */
 import fs from 'node:fs';

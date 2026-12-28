@@ -32,8 +32,9 @@ edit-to-visible latency as a user experiences it.
   every `/wp-rtc/` request the windows make is tagged with the
   [WordPress/distributed-rtc-performance-testing](https://github.com/WordPress/distributed-rtc-performance-testing)
   harness's headers (`X-RTC-Test`, `X-RTC-Scenario: editing|idle`), so a
-  site with this plugin's diagnostics request log (local/development
-  wp-env, or the `WP_RTC_DIAGNOSTICS` constant) records
+  site with this plugin's diagnostics request log (the
+  `WP_RTC_DIAGNOSTICS` constant, which this repo's wp-env configs set)
+  records
   dispatch wall/CPU time, `db_queries`, `db_time_ms` (needs
   `SAVEQUERIES`), peak memory, and concurrency per request. The benchmark
   clears that log up front and folds per-scenario aggregates into the

@@ -103,14 +103,14 @@ list. Environment: `WP_BASE_URL` (default
 ## Gating and the server-side metrics
 
 Capture and the per-request benchmark log live in
-`plugins/real-time-collaboration/includes/diagnostics/` and load only on local/development sites or under
-the `WP_RTC_DIAGNOSTICS` constant — never in the
-production path. Replayed requests carry the community harness's tags
-(`X-RTC-Test`, `X-RTC-Scenario`), so the request log records dispatch
-wall/CPU time, `db_queries`, `db_time_ms` (needs `SAVEQUERIES`), memory,
-and concurrency per request, readable via `wp collaboration bench-log
-report` or the community-compatible `rtc-test/v1` REST routes
-(`/log`, `/report`, `/report-all`, `/env`).
+`plugins/real-time-collaboration/includes/diagnostics/` and load only when the
+`WP_RTC_DIAGNOSTICS` constant is true, which this repo's wp-env configs
+set — never in the production path. Replayed requests carry the
+community harness's tags (`X-RTC-Test`, `X-RTC-Scenario`), so the
+request log records dispatch wall/CPU time, `db_queries`, `db_time_ms`
+(needs `SAVEQUERIES`), memory, and concurrency per request, readable via
+`wp collaboration bench-log report` or the community-compatible
+`rtc-test/v1` REST routes (`/log`, `/report`, `/report-all`, `/env`).
 
 ## Limitations
 

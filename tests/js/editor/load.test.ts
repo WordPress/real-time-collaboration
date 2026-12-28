@@ -66,6 +66,18 @@ describe( 'matching the editor’s blocks to the document when a post opens', ()
 		} );
 	} );
 
+	it( 'ignores the entity id and links the saved block by position', () => {
+		const ids = createBlockIdentityTable();
+		const blocks = [ block( 'c-a', 'core/paragraph', '@entity' ) ];
+		const doc = createDocument( [
+			{ syncId: 'p1', blockType: 'core/paragraph' },
+		] );
+
+		expect( linkSavedIds( ids, blocks ).size ).toBe( 0 );
+		linkLoadedBlocks( ids, blocks, doc );
+		expect( ids.getSyncId( 'c-a' ) ).toBe( 'p1' );
+	} );
+
 	it( 'links blocks with no saved id by their place and type', () => {
 		// A post nobody has edited together yet.
 		const ids = createBlockIdentityTable();

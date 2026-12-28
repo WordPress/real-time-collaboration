@@ -35,12 +35,8 @@ add_action(
 		.unlock( wp.editor.privateApis );
 
 	[
-		'diffRevisionContent',
-		'registerDiffFormatTypes',
-		'unregisterDiffFormatTypes',
-		'DiffDescriptions',
-		'REVISION_DIFF_STYLES',
-		'REVISION_REMOVED_FILTER_SVG',
+		'useRevisionDiffBlocks',
+		'RevisionDiffResources',
 		'RevisionsCodeDiff',
 	].forEach( function ( name ) {
 		delete api[ name ];

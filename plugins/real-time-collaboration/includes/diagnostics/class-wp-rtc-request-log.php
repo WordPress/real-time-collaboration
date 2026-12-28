@@ -42,9 +42,8 @@ if ( ! class_exists( 'WP_RTC_Request_Log' ) ) {
 	 * room) and `/db-io` (the database server's disk-I/O counters).
 	 *
 	 * Untagged requests pay one autoloaded-option-free header check and
-	 * nothing else. This file only loads on local/development sites (or under
-	 * the WP_RTC_DIAGNOSTICS constant) — see
-	 * WP_RTC_Plugin::load().
+	 * nothing else. This file only loads when the WP_RTC_DIAGNOSTICS
+	 * constant is true — see WP_RTC_Plugin::load().
 	 *
 	 * @since 0.4.0
 	 */

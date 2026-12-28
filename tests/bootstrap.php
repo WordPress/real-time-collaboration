@@ -25,9 +25,8 @@ if ( ! $wp_rtc_tests_dir ) {
 
 require_once $wp_rtc_tests_dir . '/includes/functions.php';
 
-// The diagnostics module (request log, session capture) is environment-gated
-// in the plugin bootstrap; force it on so its tests behave the same whether
-// or not the test environment reports 'local'.
+// The diagnostics module (request log, session capture) loads only when this
+// constant is true; set it so its tests do not depend on the site's config.
 if ( ! defined( 'WP_RTC_DIAGNOSTICS' ) ) {
 	define( 'WP_RTC_DIAGNOSTICS', true );
 }

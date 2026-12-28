@@ -45,9 +45,8 @@ if ( ! class_exists( 'WP_RTC_Session_Capture' ) ) {
 	 * harness's sanitizer.
 	 *
 	 * Driven by `wp collaboration capture` (see
-	 * WP_RTC_Capture_CLI_Command). This file only loads on
-	 * local/development sites (or under the
-	 * WP_RTC_DIAGNOSTICS constant) — see
+	 * WP_RTC_Capture_CLI_Command). This file only loads when the
+	 * WP_RTC_DIAGNOSTICS constant is true — see
 	 * WP_RTC_Plugin::load().
 	 *
 	 * @since 0.4.0

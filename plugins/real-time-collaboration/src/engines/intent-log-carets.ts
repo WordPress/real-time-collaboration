@@ -1,6 +1,7 @@
 /**
  * Internal dependencies
  */
+import { ENTITY_ID } from './intent-log/document.js';
 import { isValid as isValidOps, movePosition } from './intent-log/text-ops.js';
 import { payloadPartIntents } from './intent-log/text-slices.js';
 import type { IntentEnvelope, TextOp } from './intent-log/engine-types';
@@ -75,6 +76,20 @@ export interface AreaCaret {
 	 * in the area but not in a text.
 	 */
 	start?: number;
+	/** The last end of a range. */
+	end?: number;
+	direction?: CaretDirection;
+}
+
+/**
+ * Where a person is in one of the post's text fields, counted in the text
+ * this tab's own screen shows.
+ */
+export interface FieldCaretOnScreen {
+	/** The post field: `title`, `excerpt`, `meta.<key>`. */
+	field: string;
+	/** The caret, or the first end of a range. */
+	start: number;
 	/** The last end of a range. */
 	end?: number;
 	direction?: CaretDirection;
@@ -485,9 +500,23 @@ export function overlaySelection( caret: CaretState, onScreen = false ) {
 }
 
 /**
+ * Whether a caret is in one of the post's own text fields (the title, the
+ * excerpt, a text meta key). Such a caret is a place in a text like one in
+ * a block, and moves through edits the same way. Its block id is the
+ * reserved one.
+ *
+ * @param caret The caret.
+ * @return Whether it is.
+ */
+export function isFieldCaret( caret: SharedCaret ): caret is CaretState {
+	return ! isAreaCaret( caret ) && ENTITY_ID === caret.start.syncId;
+}
+
+/**
  * A caret as the presence field `editorState` holds it. Gutenberg's overlay
- * reads `selection`. It knows only blocks, so a caret in an area has none
- * there, and the plugin draws it from `area` itself.
+ * reads `selection`. It knows only blocks, so a caret outside them has
+ * none there, and the plugin draws it itself: from `area`, or from `field`
+ * when it is in one of the post's text fields.
  *
  * @param caret    The caret, or null when nothing is selected.
  * @param onScreen Whether it is this tab's own, measured on its screen.
@@ -496,13 +525,17 @@ export function overlaySelection( caret: CaretState, onScreen = false ) {
 export function presenceCaret(
 	caret: SharedCaret | null,
 	onScreen = false
-): { selection: object; area?: AreaCaret } {
+): { selection: object; area?: AreaCaret; field?: CaretState } {
 	if ( ! caret ) {
 		return { selection: { type: 'none' } };
 	}
 
 	if ( isAreaCaret( caret ) ) {
 		return { selection: { type: 'none' }, area: caret };
+	}
+
+	if ( isFieldCaret( caret ) ) {
+		return { selection: { type: 'none' }, field: caret };
 	}
 
 	return { selection: overlaySelection( caret, onScreen ) };

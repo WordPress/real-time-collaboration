@@ -1,7 +1,7 @@
 /**
  * Internal dependencies
  */
-import { makeBlock } from './intent-log/document.js';
+import { isBlockId, makeBlock } from './intent-log/document.js';
 import type { BlockSpec } from './intent-log/document.js';
 import { applyIntent } from './intent-log/reducer.js';
 import { mintSyncId } from './intent-log/sync-id.js';
@@ -266,6 +266,28 @@ export function serializeAttribute( value: unknown ): unknown {
 }
 
 /**
+ * Reads a saved block id. A block with the reserved entity id needs a new id.
+ *
+ * @param block The editor block.
+ * @return The saved block id, if any.
+ */
+export function savedSyncId(
+	block: Pick< BridgeBlock, 'attributes' >
+): string | undefined {
+	const { metadata } = block.attributes;
+
+	if (
+		! metadata ||
+		'object' !== typeof metadata ||
+		! ( 'syncId' in metadata )
+	) {
+		return undefined;
+	}
+
+	return isBlockId( metadata.syncId ) ? metadata.syncId : undefined;
+}
+
+/**
  * Maps one Gutenberg-shaped block (and its subtree) onto an engine block
  * spec, minting creation syncIds for blocks that lack one. Rich-text
  * attributes become codec fields (plain text + format spans).
@@ -292,7 +314,7 @@ export function blockToEngineSpec(
 	const metadata = {
 		...( attributes.metadata as Record< string, unknown > | undefined ),
 	};
-	let syncId = metadata.syncId as string | undefined;
+	let syncId = savedSyncId( block );
 	/*
 	 * Duplicate ids in one tree: the FIRST occurrence keeps the identity
 	 * (split policy: the head keeps its id); later occurrences re-mint.

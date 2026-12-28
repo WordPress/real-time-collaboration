@@ -13,12 +13,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-// Same environment gate as the plugin's diagnostics loader: never on a
-// production-shaped site.
-if (
-	! in_array( wp_get_environment_type(), array( 'local', 'development' ), true )
-	&& ! defined( 'WP_RTC_DIAGNOSTICS' )
-) {
+// Same gate as the plugin's diagnostics loader: only a site that sets the
+// constant to true is measured.
+if ( ! defined( 'WP_RTC_DIAGNOSTICS' ) || true !== WP_RTC_DIAGNOSTICS ) {
 	return;
 }
 
@@ -44,7 +41,7 @@ if ( ! class_exists( 'WP_RTC_Request_Log' ) ) {
 // server's InnoDB I/O counters as JSON and exits BEFORE any measurement
 // arms — the probe must never log itself as traffic, and it must work
 // with the plugin deactivated (the host benchmark's baseline phase
-// samples these counters at span boundaries). Same environment gate as
+// samples these counters at span boundaries). Same gate as
 // everything above; the counters are server load statistics, not site
 // content.
 // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only counters on a diagnostics-only lane.

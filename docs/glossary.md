@@ -61,7 +61,10 @@ use these terms freely; none of them is standard outside this project
   author is not allowed to publish, such as scripts (what `wp_kses_post`
   would strip). Intent-log holds it for review.
 - **Register** — one named field of the post that syncs separately from
-  the body: title, status, a taxonomy, one meta key.
+  the body: status, a taxonomy, one meta key. It is replaced as a whole.
+  The title, the excerpt and the meta keys a plugin names are not
+  registers. They are text that merges letter by letter
+  ([protocol.md](protocol.md#the-posts-text-fields)).
 - **LWW (last writer wins)** — the later change silently replaces the
   earlier one, with nobody told. (Standard CRDT term.)
 - **Sequester** — set aside an edit whose markup the author may not

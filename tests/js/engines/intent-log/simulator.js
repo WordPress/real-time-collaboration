@@ -162,13 +162,24 @@ const randInt = ( rng, maxExclusive ) => Math.floor( rng() * maxExclusive );
  * A "legacy post" genesis document: block identity minted deterministically
  * from the revision descriptor, exactly as independent clients would.
  *
- * @param {Revision} revision { postId, revisionId }.
+ * @param {Revision}                                                                                                revision { postId, revisionId }.
+ * @param {import('../../../../plugins/real-time-collaboration/src/engines/intent-log/document.js').EntityTextSpec} [entity] The post's own text fields. The simulations use none.
  * @return {EngineDocument} Document.
  */
-export function makeGenesisDoc( revision ) {
+export function makeGenesisDoc( revision, entity = {} ) {
 	/** @param {number[]} path */
 	const id = ( path ) => genesisSyncId( revision, path );
-	return createDocument( [
+	return createDocument( genesisBlocks( id ), {}, entity );
+}
+
+/**
+ * The blocks of the genesis document.
+ *
+ * @param {(path: number[]) => string} id Mints a block id from its path.
+ * @return {import('../../../../plugins/real-time-collaboration/src/engines/intent-log/document.js').BlockSpec[]} Block specs.
+ */
+function genesisBlocks( id ) {
+	return [
 		{
 			syncId: id( [ 0 ] ),
 			blockType: 'core/paragraph',
@@ -205,7 +216,7 @@ export function makeGenesisDoc( revision ) {
 			blockType: 'core/paragraph',
 			text: 'Which swept up the streets.',
 		},
-	] );
+	];
 }
 
 /**

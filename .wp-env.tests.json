@@ -14,6 +14,7 @@
     "WP_REDIS_DISABLE_BANNERS": true,
     "WP_REDIS_DISABLE_METRICS": true,
     "WP_RTC_WEBSOCKET_HOST": "localhost",
+    "WP_RTC_DIAGNOSTICS": true,
     "WP_COLLABORATION_TRANSPORT": "http-polling"
   },
   "lifecycleScripts": {

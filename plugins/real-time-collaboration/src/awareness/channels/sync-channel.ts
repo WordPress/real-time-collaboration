@@ -20,7 +20,11 @@
 /**
  * Internal dependencies
  */
-import type { AreaCaret } from '../../engines/intent-log-carets';
+import type {
+	AreaCaret,
+	CaretState,
+	FieldCaretOnScreen,
+} from '../../engines/intent-log-carets';
 import type { Channel, PeerIdentity, PeerRoster } from '../types';
 import type { PostEditorPresenceObject } from '../../editor/gutenberg-contract';
 
@@ -46,6 +50,11 @@ export interface AwarenessHost
 	onStateChange?: (
 		callback: ( states: AwarenessPeerState[] ) => void
 	) => () => void;
+	/**
+	 * Says where a caret in one of the post's text fields is on this tab's
+	 * screen. The live carets of the post set it (src/editor/carets.ts).
+	 */
+	placeFieldCaret?: ( caret: CaretState ) => FieldCaretOnScreen | null;
 }
 
 export interface AwarenessPeerState {
@@ -58,8 +67,11 @@ export interface AwarenessPeerState {
 		avatar_urls?: Record< string, string >;
 	};
 	wpRtcBlock?: string | null;
-	/** The peer's caret. `area` is set when it is outside the blocks. */
-	editorState?: { area?: AreaCaret };
+	/**
+	 * The peer's caret. Outside the blocks, `area` is set, or `field` when
+	 * the caret is in one of the post's text fields.
+	 */
+	editorState?: { area?: AreaCaret; field?: CaretState };
 }
 
 /** The awareness field the block name travels in. */

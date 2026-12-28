@@ -69,6 +69,43 @@ test( 'every vocabulary type is constructible with a valid payload', () => {
 	}
 } );
 
+test( 'only edit_text can address @entity', () => {
+	for ( const [ type, payload ] of Object.entries( VALID_PAYLOADS ) ) {
+		for ( const key of Object.keys( payload ) ) {
+			if ( ! key.endsWith( 'Id' ) ) {
+				continue;
+			}
+			const target = { ...payload, [ key ]: '@entity' };
+			const make = () => createIntent( type, target, ENVELOPE );
+			if ( type === IntentTypes.EDIT_TEXT ) {
+				assert.equal( make().payload.syncId, '@entity' );
+			} else {
+				assert.throws(
+					make,
+					/Invalid payload field/,
+					type + '.' + key
+				);
+			}
+		}
+	}
+} );
+
+test( 'an inserted block and its children cannot take the entity id', () => {
+	const type = IntentTypes.INSERT_BLOCK;
+	const payload = VALID_PAYLOADS[ type ];
+	const insert = ( block ) =>
+		createIntent( type, { ...payload, block }, ENVELOPE );
+	const reserved = { ...payload.block, syncId: '@entity' };
+	const parent = { ...payload.block, syncId: 'block@site' };
+
+	assert.doesNotThrow( () => insert( parent ) );
+	assert.throws( () => insert( reserved ), /Invalid payload field "block"/ );
+	assert.throws(
+		() => insert( { ...parent, children: [ reserved ] } ),
+		/Invalid payload field "block"/
+	);
+} );
+
 test( 'unknown type and malformed payloads are rejected', () => {
 	assert.throws(
 		() => createIntent( 'teleport_block', { syncId: 'b1' }, ENVELOPE ),

@@ -184,7 +184,8 @@ Test traps:
   `wp collaboration capture start|stop|list|export|drop` records real
   sessions for `tests/debugging/replay/`, and requests tagged
   `X-RTC-Test: 1` get per-request server metrics
-  (`wp collaboration bench-log report`).
+  (`wp collaboration bench-log report`). All but `storage status` need
+  the `WP_RTC_DIAGNOSTICS` constant, which both wp-env configs set.
 - The fuzzer writes `summary.md` with failure signatures and replay
   commands; `--shrink` bisects a failure; `RTC_FUZZ_LOG_SYNC=1` captures
   wire summaries. `tests/tools/observe-two-tab-sync.mjs` is the manual
@@ -296,6 +297,33 @@ before a big change. A durable lesson from an issue goes here.
   per-request caches refreshed only by `get_updates_after_cursor()`**,
   kept that way from the fallback storage on purpose. Do
   not decide anything from them before a read has run.
+- **The title, the excerpt and named text meta keys are not in
+  `doc.props`.** They are text outside the blocks (`doc.entity`), edited
+  with `edit_text` under the reserved id `@entity`, so they merge letter
+  by letter. The server names them once, in the room's first document
+  (the `wp_rtc_text_fields` filter), and every other post field is
+  still a `set_property` value. Code that walks the blocks never meets
+  them, and code that reads a post field must look in both places
+  (`textValueOf` in `plugins/real-time-collaboration/src/engines/intent-log-entity-text.ts`).
+  The rules: `docs/protocol.md` (The post's text fields).
+- **Some field elements cannot be found by a selector.** This Gutenberg
+  draws the settings panel from a list of the post's fields, with no
+  class that names a field. So the plugin finds the excerpt's row and
+  box by the label they show, which the editor's private
+  `getEntityFields` selector gives
+  (`plugins/real-time-collaboration/src/editor/areas/settings-panel.ts`).
+- **No caret is drawn in an `input` or a `textarea`.** A browser does
+  not say where the letters of one are on the screen, and measuring a
+  hidden copy of the text was off by a few pixels. A person in such a
+  field is shown as an avatar on it. Only rich text shows a caret
+  (`plugins/real-time-collaboration/src/editor/areas/area-carets.tsx`).
+- **A text field can show an older value than the editor holds.** The
+  excerpt box of some Gutenberg versions keeps its own copy and writes
+  the post when the person leaves it. Comparing its value with the
+  document reads someone else's newer letters as removed. The provider
+  keeps what the element showed (`stale` in
+  `plugins/real-time-collaboration/src/editor/post-fields.ts`) and
+  reads the change against that.
 - **The first copy of a post's blocks the server builds (genesis) must
   set `isValid: true`** on every block, or the editor renders them as
   invalid-content recovery blocks.
@@ -344,6 +372,12 @@ before a big change. A durable lesson from an issue goes here.
   because it makes no HTTP request. Run `npm run env:tests:stop`, then
   `WP_ENV_PORT=8889 npm run env:tests start`. A changed constant in the
   config needs the same restart.
+- **The Home and End keys do not move the caret in an `input` on
+  macOS.** A browser test that presses Home and types passes on Linux
+  (CI) and types at the wrong place on a Mac. Walk the caret with the
+  arrow keys (`caretInInput` in
+  `tests/e2e/specs/collaboration-text-fields.spec.ts`). Rich text, such
+  as a paragraph or the title, takes Home on both.
 - **A benchmark needs the machine awake.** A laptop that sleeps in the
   middle of `npm run bench` gives wrong per-minute numbers and no
   error. The sign is a run that took far longer than its settings say.

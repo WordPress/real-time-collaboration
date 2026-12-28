@@ -258,8 +258,15 @@ ${ Array.from(
 }
 
 /*
- * Live carets outside the blocks (src/editor/areas/). The caret, the
- * selected text and the place of the avatar mirror Gutenberg's overlay.
+ * The people outside the blocks (src/editor/areas/). The caret, the
+ * selected text and the place of the avatar above it mirror Gutenberg's
+ * overlay. On an element that is no rich text, the avatars sit in front
+ * of the element's label. Without a label they sit on the element's top
+ * corner, half over its edge, or in that corner.
+ *
+ * The layer itself has no z-index, so each thing in it is in front of the
+ * page by its own number: avatars on a field in a popover have to be in
+ * front of the popover, and the others must stay behind it.
  */
 .wp-rtc-area-layer {
 	position: absolute;
@@ -270,18 +277,13 @@ ${ Array.from(
 	overflow: visible;
 	pointer-events: none;
 	user-select: none;
-	z-index: 20000;
 }
 .wp-rtc-area-layer > * {
 	position: absolute;
+	z-index: 20000;
 }
 .wp-rtc-area-text {
 	opacity: 0.15;
-	border-radius: 2px;
-}
-.wp-rtc-area-outline {
-	outline-style: solid;
-	outline-width: var(--wp-admin-border-width-focus, 2px);
 	border-radius: 2px;
 }
 .wp-rtc-area-caret {
@@ -296,11 +298,33 @@ ${ Array.from(
 	55%, 95% { opacity: 0; }
 	100% { opacity: 1; }
 }
-.wp-rtc-area-badge {
-	z-index: 1;
+.wp-rtc-area-layer > .wp-rtc-area-badge {
+	z-index: 20001;
 	transform: translate(-11px, calc(-100% - 4px));
 	pointer-events: auto;
 	width: max-content;
+}
+.wp-rtc-area-avatars {
+	pointer-events: auto;
+	width: max-content;
+}
+.wp-rtc-area-avatars.is-label {
+	transform: translate(calc(-100% - 6px), -50%);
+}
+.wp-rtc-area-avatars.is-label.is-rtl {
+	transform: translate(6px, -50%);
+}
+.wp-rtc-area-avatars.is-corner {
+	transform: translate(calc(-100% + 8px), -50%);
+}
+.wp-rtc-area-avatars.is-corner.is-rtl {
+	transform: translate(-8px, -50%);
+}
+.wp-rtc-area-avatars.is-inside {
+	transform: translate(-100%, 0);
+}
+.wp-rtc-area-avatars.is-inside.is-rtl {
+	transform: none;
 }
 @media (prefers-reduced-motion: reduce) {
 	.wp-rtc-area-caret {

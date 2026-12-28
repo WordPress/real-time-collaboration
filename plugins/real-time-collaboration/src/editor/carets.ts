@@ -15,9 +15,12 @@ import {
 	type CaretDirection,
 	type CaretEnd,
 	type CaretState,
+	type FieldCaretOnScreen,
 	type OverlayEnd,
 	type TextPlace,
 } from '../engines/intent-log-carets';
+import { ENTITY_ID, textKindOf } from '../engines/intent-log-entity-text';
+import type { LocalAreaCaret } from './areas/watch';
 import type {
 	EditorSelection,
 	PostEditorPresenceObject,
@@ -42,9 +45,15 @@ import type { BlockIdentityTable } from './identity';
  * engine's document. The session puts the other tabs' carets into the
  * presence states.
  *
- * A caret outside the blocks, in the title for example, is an "area" caret
- * (src/editor/areas/). It goes out the same way and takes the place of the
- * caret in the blocks. The overlay cannot draw it, so the plugin does.
+ * A caret outside the blocks is in an "area" (src/editor/areas/). It goes
+ * out the same way and takes the place of the caret in the blocks. The
+ * overlay cannot draw it, so the plugin does.
+ *
+ * An area that edits one of the post's text fields (the title, the
+ * excerpt, a text meta key) has a caret like one in a block: a place in a
+ * text of the confirmed document, which every tab moves through the edits
+ * made since. Any other area sends the offsets on this tab's screen, or
+ * only its name.
  *
  * Nothing here is stored or sent to the server. See docs/protocol.md.
  */
@@ -80,6 +89,12 @@ export interface CaretPresenceObject extends PostEditorPresenceObject {
 	) => ResolvedCaret;
 	on: ( name: 'change', listener: () => void ) => void;
 	off: ( name: 'change', listener: () => void ) => void;
+	/**
+	 * The plugin's own member, not Gutenberg's: where a caret in one of
+	 * the post's text fields is on this screen. The layer that draws the
+	 * carets outside the blocks asks it (src/editor/areas/).
+	 */
+	placeFieldCaret?: ( caret: CaretState ) => FieldCaretOnScreen | null;
 }
 
 /**
@@ -155,7 +170,7 @@ export interface RecordCarets {
 	 *
 	 * @param area Where they are in it, or null when they are in none.
 	 */
-	areaChanged: ( area: AreaCaret | null ) => void;
+	areaChanged: ( area: LocalAreaCaret | null ) => void;
 
 	/** The browser's own selection moved. */
 	pageSelectionChanged: () => void;
@@ -302,7 +317,7 @@ export function createRecordCarets(
 	 * Where the person is outside the blocks. It goes before the selection:
 	 * the block editor keeps that while the person is in the sidebar.
 	 */
-	let area: AreaCaret | null = null;
+	let area: LocalAreaCaret | null = null;
 	/** The selection the direction of a waiting change is read from. */
 	let before: EditorSelection | undefined;
 	let hasBefore = false;
@@ -542,6 +557,112 @@ export function createRecordCarets(
 		return { ...sent, end };
 	};
 
+	/**
+	 * The person's place in an area, as a place in one of the post's text
+	 * fields on this tab's screen.
+	 *
+	 * @param place Where the person is.
+	 * @return The selection, or null when the area edits no text field of
+	 *         the document, or the person is in no text.
+	 */
+	const readFieldScreen = ( place: LocalAreaCaret ): CaretState | null => {
+		const doc = getShown();
+		const { field, start, end } = place;
+
+		if (
+			! doc ||
+			undefined === field ||
+			undefined === start ||
+			! textKindOf( doc, field )
+		) {
+			return null;
+		}
+
+		const stamp = { seq: session.getSeq(), author: session.authorTabId };
+		const at = ( offset: number ): CaretEnd => ( {
+			syncId: ENTITY_ID,
+			field,
+			offset,
+		} );
+
+		if ( undefined === end || end === start ) {
+			return { ...stamp, start: at( start ) };
+		}
+
+		return {
+			...stamp,
+			start: at( start ),
+			end: at( end ),
+			direction: place.direction ?? 'f',
+		};
+	};
+
+	/**
+	 * A place in an area as it travels when it is no place in a text
+	 * field of the document: the area's name, and the offsets on this
+	 * tab's screen when there are any.
+	 *
+	 * @param place Where the person is.
+	 * @return The caret to send.
+	 */
+	const nameOnly = ( place: LocalAreaCaret ): AreaCaret => {
+		const { field: _field, ...sent } = place;
+
+		return sent;
+	};
+
+	/**
+	 * Where someone's caret in one of the post's text fields is on this
+	 * tab's screen.
+	 *
+	 * @param caret The caret, in the confirmed document.
+	 * @return The offsets in the text this tab shows, or null when this
+	 *         tab's document has no such field.
+	 */
+	const placeFieldCaret = (
+		caret: CaretState
+	): FieldCaretOnScreen | null => {
+		const { start, end } = caret;
+		const { field, offset } = start;
+		const text =
+			undefined === field
+				? undefined
+				: getShown()?.entity?.fields[ field ]?.text;
+
+		if (
+			undefined === field ||
+			undefined === offset ||
+			undefined === text
+		) {
+			return null;
+		}
+
+		const rows = walk();
+		// A tab that is behind can hold a shorter text.
+		const onScreen = ( place: CaretEnd, rangeEnd?: CaretEnd ): number =>
+			Math.min(
+				text.length,
+				placeOnScreen(
+					{ syncId: ENTITY_ID, field, offset: place.offset ?? 0 },
+					rows,
+					rangeEnd
+				).offset
+			);
+		const first = onScreen( start, end );
+
+		if ( ! end ) {
+			return { field, start: first };
+		}
+
+		const last = onScreen( end );
+
+		if ( last <= first ) {
+			return { field, start: last };
+		}
+
+		return { field, start: first, end: last, direction: caret.direction };
+	};
+
 	const isAlone = (): boolean => awareness.getStates().size < 2;
 
 	/** Works the caret out, hands it to the session, and keeps a copy. */
@@ -555,9 +676,23 @@ export function createRecordCarets(
 		before = undefined;
 		hasBefore = false;
 
-		const screen = area ? null : readScreen();
+		// In an area, the caret in the blocks does not count: the block
+		// editor keeps it while the person is in the sidebar.
+		let screen: CaretState | null;
+		let named: AreaCaret | null = null;
 
-		session.setCaret( area ?? ( screen && toConfirmed( screen ) ) );
+		if ( area ) {
+			screen = readFieldScreen( area );
+
+			// An area that is no text field of the post travels by name.
+			if ( ! screen ) {
+				named = nameOnly( area );
+			}
+		} else {
+			screen = readScreen();
+		}
+
+		session.setCaret( named ?? ( screen && toConfirmed( screen ) ) );
 
 		// Every change of the tab's own state makes Gutenberg draw the
 		// whole editor frame again, which costs more than the key press
@@ -576,7 +711,7 @@ export function createRecordCarets(
 		 * count changes whenever what the editor shows did.
 		 */
 		awareness.setLocalStateField( CARET_FIELD, {
-			...presenceCaret( area ?? screen, true ),
+			...presenceCaret( named ?? screen, true ),
 			shown: shownCount,
 		} );
 	};
@@ -594,6 +729,7 @@ export function createRecordCarets(
 	awareness.equalityFieldChecks[ CARET_FIELD ] = ( a, b ) =>
 		JSON.stringify( a ?? null ) === JSON.stringify( b ?? null );
 	awareness.convertSelectionStateToAbsolute = resolve;
+	awareness.placeFieldCaret = placeFieldCaret;
 
 	/** Someone joined: the tab's own state is needed from now on. */
 	const presenceChanged = (): void => {

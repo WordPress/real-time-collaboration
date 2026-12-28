@@ -60,6 +60,13 @@ import type {
 import type { SyncConflict, SyncConflictTarget } from '../review/types';
 import { propertyText } from '../review/property-text';
 import type { IntentLogProposal } from './intent-log-session';
+import {
+	ENTITY_ID,
+	entityTextFieldOf,
+	textKindOf,
+	textValueOf,
+	toTextValue,
+} from './intent-log-entity-text';
 
 export interface ConflictDeps {
 	/** This client's optimistic document. */
@@ -349,9 +356,30 @@ function blockIdsOf( intent: IntentEnvelope ): string[] {
 	} else if ( 'merge_blocks' === intent.type ) {
 		names = [ 'survivorId', 'absorbedId' ];
 	}
-	return names
-		.map( ( name ) => payload[ name ] )
-		.filter( ( id ): id is string => 'string' === typeof id );
+	return (
+		names
+			.map( ( name ) => payload[ name ] )
+			// The post's own text fields are no block.
+			.filter(
+				( id ): id is string =>
+					'string' === typeof id && ENTITY_ID !== id
+			)
+	);
+}
+
+/**
+ * The property an edit writes: the one a `set_property` names, or the text
+ * field of the post an `edit_text` changes.
+ *
+ * @param intent Intent.
+ * @return The property name, or null for an edit to the blocks.
+ */
+function propertyOf( intent: IntentEnvelope ): string | null {
+	if ( 'set_property' === intent.type ) {
+		return String( intent.payload.name );
+	}
+
+	return entityTextFieldOf( intent );
 }
 
 /**
@@ -448,8 +476,8 @@ function groupProposals( open: IntentLogProposal[] ): Draft[] {
 		};
 		const propertyNames = new Set(
 			members
-				.filter( ( member ) => 'set_property' === member.intent.type )
-				.map( ( member ) => String( member.intent.payload.name ) )
+				.map( ( member ) => propertyOf( member.intent ) )
+				.filter( ( name ): name is string => null !== name )
 		);
 		if ( 0 === unit.blockIds.length && 1 === propertyNames.size ) {
 			unit.property = Array.from( propertyNames )[ 0 ];
@@ -633,9 +661,11 @@ function authorsDocument(
 				intent.authorTabId === authorTabId &&
 				! memberIds.has( intent.intentId ) &&
 				intent.baseSeq <= until &&
-				blockIdsOf( intent ).some( ( id ) =>
+				( blockIdsOf( intent ).some( ( id ) =>
 					draft.blockIds.includes( id )
-				)
+				) ||
+					( undefined !== draft.property &&
+						entityTextFieldOf( intent ) === draft.property ) )
 		)
 		.map( ( { intent } ) => asAuthored( intent ) );
 	const docAt = ( seq: number ): EngineDocument =>
@@ -808,7 +838,7 @@ export function buildConflictRecords(
 		// Without the base, the members apply onto the current document
 		// (which holds the author's accepted edits already): the closest
 		// reading of the author's intent still available.
-		const proposedDoc =
+		const proposedDocument = () =>
 			( baseDoc ? authorsDocument( draft, deps ) : null ) ??
 			applyIntents(
 				current,
@@ -821,9 +851,26 @@ export function buildConflictRecords(
 		if ( undefined !== draft.property ) {
 			const name = draft.property;
 			const last = draft.members.at( -1 );
-			base = baseDoc ? propertyText( baseDoc.props?.[ name ] ) : null;
-			proposed = propertyText( last?.intent.payload.value );
-			currentSide = propertyText( current.props?.[ name ] );
+			// A text field is shown as its author had it, with every
+			// set-aside change to it.
+			const sideOf = ( doc: EngineDocument ): string =>
+				textValueOf( doc, name ) ?? propertyText( doc.props?.[ name ] );
+			if ( baseDoc ) {
+				base = sideOf( baseDoc );
+			}
+
+			const field = last?.context?.proposedField;
+			const kind = textKindOf( current, name );
+			if ( 'set_property' === last?.intent.type ) {
+				proposed = propertyText( last.intent.payload.value );
+			} else if ( field && kind ) {
+				// Offsets against the author's base cannot be applied to
+				// today's text when that base has left the replica.
+				proposed = toTextValue( kind, field );
+			} else {
+				proposed = sideOf( proposedDocument() );
+			}
+			currentSide = sideOf( current );
 		} else {
 			if ( baseDoc ) {
 				base = deps.serializeBlocks(
@@ -833,7 +880,7 @@ export function buildConflictRecords(
 			}
 			const proposedSide = proposedBlocks(
 				draft.blockIds,
-				proposedDoc,
+				proposedDocument(),
 				current
 			);
 			proposed = deps.serializeBlocks(

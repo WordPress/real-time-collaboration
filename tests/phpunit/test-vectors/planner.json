@@ -46398,6 +46398,1009 @@
           ]
         }
       }
+    },
+    {
+      "name": "the post’s text fields, in a document that has them",
+      "genesis": {
+        "postId": 10,
+        "revisionId": 100,
+        "entity": {
+          "fields": {
+            "title": {
+              "text": "Hello wörld"
+            },
+            "excerpt": {
+              "text": "An excerpt"
+            }
+          },
+          "kinds": {
+            "title": "rich",
+            "excerpt": "plain"
+          }
+        }
+      },
+      "batches": [
+        [
+          {
+            "intentId": "entity-on-0",
+            "authorTabId": "alice",
+            "baseSeq": 0,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "insert": "Oh, "
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-1",
+            "authorTabId": "bob",
+            "baseSeq": 0,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "retain": 11
+                },
+                {
+                  "insert": "!"
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-2",
+            "authorTabId": "carol",
+            "baseSeq": 0,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "excerpt",
+              "ops": [
+                {
+                  "insert": "The"
+                },
+                {
+                  "delete": 2
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-3",
+            "authorTabId": "cora",
+            "baseSeq": 0,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
+              "field": "title",
+              "ops": [
+                {
+                  "insert": "x"
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-4",
+            "authorTabId": "dan",
+            "baseSeq": 4,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "retain": 10
+                },
+                {
+                  "insert": "planet"
+                },
+                {
+                  "delete": 5
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-5",
+            "authorTabId": "erin",
+            "baseSeq": 4,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "retain": 11
+                },
+                {
+                  "insert": "XYZ"
+                },
+                {
+                  "delete": 3
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-6",
+            "authorTabId": "frank",
+            "baseSeq": 5,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "insert": "😀 "
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-7",
+            "authorTabId": "grace",
+            "baseSeq": 5,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "retain": 4
+                },
+                {
+                  "retain": 5,
+                  "attributes": {
+                    "core/italic": true
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-8",
+            "authorTabId": "henry",
+            "baseSeq": 7,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "excerpt",
+              "ops": [
+                {
+                  "retain": 4
+                },
+                {
+                  "delete": 7
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-9",
+            "authorTabId": "ivy",
+            "baseSeq": 7,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "excerpt",
+              "ops": [
+                {
+                  "retain": 7
+                },
+                {
+                  "insert": "x"
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-10",
+            "authorTabId": "jack",
+            "baseSeq": 8,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "delete": 2
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-11",
+            "authorTabId": "kate",
+            "baseSeq": 8,
+            "txnId": "unit-1",
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "retain": 1
+                },
+                {
+                  "insert": "k"
+                }
+              ]
+            }
+          },
+          {
+            "intentId": "entity-on-12",
+            "authorTabId": "kate",
+            "baseSeq": 8,
+            "txnId": "unit-1",
+            "type": "edit_text",
+            "payload": {
+              "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
+              "field": "content",
+              "ops": [
+                {
+                  "insert": "K"
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-13",
+            "authorTabId": "liam",
+            "baseSeq": 9,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "excerpt",
+              "ops": [
+                {
+                  "insert": ">"
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-13",
+            "authorTabId": "liam",
+            "baseSeq": 9,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "excerpt",
+              "ops": [
+                {
+                  "insert": ">"
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-14",
+            "authorTabId": "mia",
+            "baseSeq": 10,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "slug",
+              "ops": [
+                {
+                  "insert": "x"
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-15",
+            "authorTabId": "mia",
+            "baseSeq": 11,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "retain": 400
+                },
+                {
+                  "insert": "x"
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-on-16",
+            "authorTabId": "noah",
+            "baseSeq": 12,
+            "txnId": null,
+            "type": "set_property",
+            "payload": {
+              "name": "status",
+              "value": "pending",
+              "seenVersion": 0
+            }
+          }
+        ]
+      ],
+      "expected": {
+        "verdicts": {
+          "entity-on-0": {
+            "status": "applied"
+          },
+          "entity-on-1": {
+            "status": "applied"
+          },
+          "entity-on-2": {
+            "status": "applied"
+          },
+          "entity-on-3": {
+            "status": "applied"
+          },
+          "entity-on-4": {
+            "status": "applied"
+          },
+          "entity-on-5": {
+            "status": "held",
+            "reason": "concurrent-replace-overlap"
+          },
+          "entity-on-6": {
+            "status": "applied"
+          },
+          "entity-on-7": {
+            "status": "applied"
+          },
+          "entity-on-8": {
+            "status": "applied"
+          },
+          "entity-on-9": {
+            "status": "held",
+            "reason": "position-in-deleted-range"
+          },
+          "entity-on-10": {
+            "status": "applied"
+          },
+          "entity-on-11": {
+            "status": "held",
+            "reason": "position-in-deleted-range"
+          },
+          "entity-on-12": {
+            "status": "held",
+            "reason": "position-in-deleted-range"
+          },
+          "entity-on-13": {
+            "status": "applied"
+          },
+          "entity-on-14": {
+            "status": "discarded",
+            "reason": "missing-target"
+          },
+          "entity-on-15": {
+            "status": "discarded",
+            "reason": "out-of-range"
+          },
+          "entity-on-16": {
+            "status": "applied"
+          }
+        },
+        "proposals": [
+          {
+            "intentId": "entity-on-5",
+            "authorTabId": "erin",
+            "reason": "concurrent-replace-overlap"
+          },
+          {
+            "intentId": "entity-on-9",
+            "authorTabId": "ivy",
+            "reason": "position-in-deleted-range"
+          },
+          {
+            "intentId": "entity-on-11",
+            "authorTabId": "kate",
+            "reason": "position-in-deleted-range"
+          },
+          {
+            "intentId": "entity-on-12",
+            "authorTabId": "kate",
+            "reason": "position-in-deleted-range"
+          }
+        ],
+        "log": [
+          {
+            "intentId": "entity-on-0",
+            "authorTabId": "alice",
+            "baseSeq": 0,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "insert": "Oh, "
+                }
+              ]
+            }
+          },
+          {
+            "intentId": "entity-on-1",
+            "authorTabId": "bob",
+            "baseSeq": 0,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "retain": 15
+                },
+                {
+                  "insert": "!"
+                }
+              ]
+            }
+          },
+          {
+            "intentId": "entity-on-2",
+            "authorTabId": "carol",
+            "baseSeq": 0,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "excerpt",
+              "ops": [
+                {
+                  "insert": "The"
+                },
+                {
+                  "delete": 2
+                }
+              ]
+            }
+          },
+          {
+            "intentId": "entity-on-3",
+            "authorTabId": "cora",
+            "baseSeq": 0,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
+              "field": "title",
+              "ops": [
+                {
+                  "insert": "x"
+                }
+              ]
+            }
+          },
+          {
+            "intentId": "entity-on-4",
+            "authorTabId": "dan",
+            "baseSeq": 4,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "retain": 10
+                },
+                {
+                  "insert": "planet"
+                },
+                {
+                  "delete": 5
+                }
+              ]
+            }
+          },
+          {
+            "intentId": "entity-on-6",
+            "authorTabId": "frank",
+            "baseSeq": 5,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "insert": "😀 "
+                }
+              ]
+            }
+          },
+          {
+            "intentId": "entity-on-7",
+            "authorTabId": "grace",
+            "baseSeq": 5,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "retain": 7
+                },
+                {
+                  "retain": 5,
+                  "attributes": {
+                    "core/italic": true
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "intentId": "entity-on-8",
+            "authorTabId": "henry",
+            "baseSeq": 7,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "excerpt",
+              "ops": [
+                {
+                  "retain": 4
+                },
+                {
+                  "delete": 7
+                }
+              ]
+            }
+          },
+          {
+            "intentId": "entity-on-10",
+            "authorTabId": "jack",
+            "baseSeq": 8,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "delete": 2
+                }
+              ]
+            }
+          },
+          {
+            "intentId": "entity-on-13",
+            "authorTabId": "liam",
+            "baseSeq": 9,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "excerpt",
+              "ops": [
+                {
+                  "insert": ">"
+                }
+              ]
+            }
+          },
+          {
+            "intentId": "entity-on-14",
+            "authorTabId": "mia",
+            "baseSeq": 10,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "slug",
+              "ops": [
+                {
+                  "insert": "x"
+                }
+              ]
+            }
+          },
+          {
+            "intentId": "entity-on-15",
+            "authorTabId": "mia",
+            "baseSeq": 11,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "retain": 400
+                },
+                {
+                  "insert": "x"
+                }
+              ]
+            }
+          },
+          {
+            "intentId": "entity-on-16",
+            "authorTabId": "noah",
+            "baseSeq": 12,
+            "txnId": null,
+            "type": "set_property",
+            "payload": {
+              "name": "status",
+              "value": "pending",
+              "seenVersion": 0
+            }
+          }
+        ],
+        "finalDoc": {
+          "root": [
+            {
+              "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
+              "blockType": "core/paragraph",
+              "attrs": {},
+              "attrVersions": {},
+              "fields": {
+                "content": {
+                  "text": "It was a dark and stormy night.",
+                  "formats": []
+                },
+                "title": {
+                  "text": "x",
+                  "formats": []
+                }
+              },
+              "syncParent": null,
+              "children": []
+            },
+            {
+              "syncId": "JPas3f_xc483ZCAQJN8rpA",
+              "blockType": "core/quote",
+              "attrs": {},
+              "attrVersions": {},
+              "fields": {
+                "citation": {
+                  "text": "Bulwer-Lytton",
+                  "formats": []
+                },
+                "content": {
+                  "text": "The rain fell in torrents.",
+                  "formats": []
+                }
+              },
+              "syncParent": null,
+              "children": []
+            },
+            {
+              "syncId": "8shFLQPZBdC4kzSPTv3pNw",
+              "blockType": "core/group",
+              "attrs": {},
+              "attrVersions": {},
+              "fields": {
+                "content": {
+                  "text": "",
+                  "formats": []
+                }
+              },
+              "syncParent": null,
+              "children": [
+                {
+                  "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
+                  "blockType": "core/paragraph",
+                  "attrs": {},
+                  "attrVersions": {},
+                  "fields": {
+                    "content": {
+                      "text": "Except at occasional intervals.",
+                      "formats": []
+                    }
+                  },
+                  "syncParent": null,
+                  "children": []
+                },
+                {
+                  "syncId": "06cQ7T4HOD6bI2cZ8vR9Hg",
+                  "blockType": "core/paragraph",
+                  "attrs": {},
+                  "attrVersions": {},
+                  "fields": {
+                    "content": {
+                      "text": "When it was checked by a violent gust.",
+                      "formats": []
+                    }
+                  },
+                  "syncParent": null,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "syncId": "OBBLT4bXZXuQulrYjzjx-g",
+              "blockType": "core/paragraph",
+              "attrs": {},
+              "attrVersions": {},
+              "fields": {
+                "content": {
+                  "text": "Which swept up the streets.",
+                  "formats": []
+                }
+              },
+              "syncParent": null,
+              "children": []
+            }
+          ],
+          "props": {
+            "status": "pending"
+          },
+          "propVersions": {
+            "status": 1
+          },
+          "entity": {
+            "fields": {
+              "excerpt": {
+                "text": ">The ",
+                "formats": []
+              },
+              "title": {
+                "text": " Oh, Hello planet!",
+                "formats": [
+                  {
+                    "start": 5,
+                    "end": 10,
+                    "format": "core/italic"
+                  }
+                ]
+              }
+            },
+            "kinds": {
+              "excerpt": "plain",
+              "title": "rich"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "the post’s text fields, in a document without",
+      "genesis": {
+        "postId": 10,
+        "revisionId": 100
+      },
+      "batches": [
+        [
+          {
+            "intentId": "entity-off-0",
+            "authorTabId": "alice",
+            "baseSeq": 0,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "insert": "Oh, "
+                }
+              ]
+            }
+          }
+        ],
+        [
+          {
+            "intentId": "entity-off-1",
+            "authorTabId": "bob",
+            "baseSeq": 1,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
+              "field": "title",
+              "ops": [
+                {
+                  "insert": "x"
+                }
+              ]
+            }
+          }
+        ]
+      ],
+      "expected": {
+        "verdicts": {
+          "entity-off-0": {
+            "status": "discarded",
+            "reason": "missing-target"
+          },
+          "entity-off-1": {
+            "status": "applied"
+          }
+        },
+        "proposals": [],
+        "log": [
+          {
+            "intentId": "entity-off-0",
+            "authorTabId": "alice",
+            "baseSeq": 0,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "@entity",
+              "field": "title",
+              "ops": [
+                {
+                  "insert": "Oh, "
+                }
+              ]
+            }
+          },
+          {
+            "intentId": "entity-off-1",
+            "authorTabId": "bob",
+            "baseSeq": 1,
+            "txnId": null,
+            "type": "edit_text",
+            "payload": {
+              "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
+              "field": "title",
+              "ops": [
+                {
+                  "insert": "x"
+                }
+              ]
+            }
+          }
+        ],
+        "finalDoc": {
+          "root": [
+            {
+              "syncId": "YXZHFp_JXACfQTPmR6Y6MQ",
+              "blockType": "core/paragraph",
+              "attrs": {},
+              "attrVersions": {},
+              "fields": {
+                "content": {
+                  "text": "It was a dark and stormy night.",
+                  "formats": []
+                },
+                "title": {
+                  "text": "x",
+                  "formats": []
+                }
+              },
+              "syncParent": null,
+              "children": []
+            },
+            {
+              "syncId": "JPas3f_xc483ZCAQJN8rpA",
+              "blockType": "core/quote",
+              "attrs": {},
+              "attrVersions": {},
+              "fields": {
+                "citation": {
+                  "text": "Bulwer-Lytton",
+                  "formats": []
+                },
+                "content": {
+                  "text": "The rain fell in torrents.",
+                  "formats": []
+                }
+              },
+              "syncParent": null,
+              "children": []
+            },
+            {
+              "syncId": "8shFLQPZBdC4kzSPTv3pNw",
+              "blockType": "core/group",
+              "attrs": {},
+              "attrVersions": {},
+              "fields": {
+                "content": {
+                  "text": "",
+                  "formats": []
+                }
+              },
+              "syncParent": null,
+              "children": [
+                {
+                  "syncId": "jQUFjqWOKNSb9m3j5yGFbw",
+                  "blockType": "core/paragraph",
+                  "attrs": {},
+                  "attrVersions": {},
+                  "fields": {
+                    "content": {
+                      "text": "Except at occasional intervals.",
+                      "formats": []
+                    }
+                  },
+                  "syncParent": null,
+                  "children": []
+                },
+                {
+                  "syncId": "06cQ7T4HOD6bI2cZ8vR9Hg",
+                  "blockType": "core/paragraph",
+                  "attrs": {},
+                  "attrVersions": {},
+                  "fields": {
+                    "content": {
+                      "text": "When it was checked by a violent gust.",
+                      "formats": []
+                    }
+                  },
+                  "syncParent": null,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "syncId": "OBBLT4bXZXuQulrYjzjx-g",
+              "blockType": "core/paragraph",
+              "attrs": {},
+              "attrVersions": {},
+              "fields": {
+                "content": {
+                  "text": "Which swept up the streets.",
+                  "formats": []
+                }
+              },
+              "syncParent": null,
+              "children": []
+            }
+          ]
+        }
+      }
     }
   ]
 }

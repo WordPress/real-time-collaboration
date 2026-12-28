@@ -175,27 +175,105 @@ What live carets do not do:
 
 #### Carets outside the blocks
 
-The title is not a block, so a caret there is an *area* caret: the area's
-name and an offset. The browser's own selection says where the person is.
-The sender's tab sends the caret again when it moves, and no receiver
-moves it. While a person is in an area, no caret of theirs is drawn in
-the blocks.
+The title, the excerpt and a field in the sidebar are not blocks. The
+editor keeps no caret for them, so the plugin reads it from the page:
+which element has focus, and where the browser's selection is in it.
+While a person is outside the blocks, no caret of theirs is drawn in the
+blocks.
 
-An area is a name and a way to find its element. The title is registered
-in `plugins/real-time-collaboration/src/editor/areas/index.ts`. A field in the sidebar would be one more
-call there:
+**In one of the post's text fields**
+([protocol.md](protocol.md#the-posts-text-fields)) the caret works as it
+does in a paragraph. It names the field and a letter, and each receiver
+moves it through the edits it holds. So it stays at its letter when
+someone types in front of it:
+
+```text
+Bob's caret is behind "Hello" in the title "Hello world".
+Alice types "Oh, " at the start.
+Bob's caret is still behind "Hello", in his own editor and on Alice's
+screen.
+```
+
+The same is true for the person's own caret. A browser puts the caret at
+the end of a text field whose value was replaced, so the plugin puts it
+back at its letter after it wrote someone else's change into the field.
+
+What the others see depends on the element. In rich text, as the title
+is, they see the person's caret and the text they selected. In an
+`input` or a `textarea`, as the sidebar has them, they see the person's
+avatar in front of the field's label and no caret: a browser does not
+say where the letters of such a field are on the screen. The avatar is
+enough to tell that someone is in the field. A field that shows no label
+has the avatar on its top corner. Text typed by two people in it merges
+all the same, and each person's own caret still stays at its letter.
+
+```text
+Bob types in the excerpt box.
+Alice's sidebar shows Bob's avatar in front of the label "Excerpt".
+Alice opens the excerpt box too: Bob's avatar is on the corner of the box.
+```
+
+The plugin has to know which element on the page shows which field.
+There are three ways, tried in this order:
+
+1. **Gutenberg's own element is registered** with a way to find it
+   (`registerCaretArea` in
+   `plugins/real-time-collaboration/src/editor/areas/index.ts`). The
+   title is found this way. This needs a class or another handle that
+   Gutenberg keeps (`plugins/real-time-collaboration/src/editor/gutenberg-contract.ts`).
+2. **A plugin marks its own element** with the field it edits. The mark
+   can be on the element or on a box around it, and it needs no script of
+   this plugin:
+
+   ```jsx
+   <TextControl
+       data-wp-rtc-field="meta.subtitle"
+       value={ meta.subtitle }
+       onChange={ ( subtitle ) => editPost( { meta: { subtitle } } ) }
+   />
+   ```
+
+   A field that merges but is not marked shows nobody, and the person's
+   own caret jumps to the end when someone else's change arrives.
+3. **A field of the editor's settings panel is found by its label**
+   (`plugins/real-time-collaboration/src/editor/areas/settings-panel.ts`).
+   The Gutenberg this plugin ships with draws that panel from a list of
+   the post's fields, with one component for every field and no class
+   that names the field. Each field is a row, and a button opens a box
+   to edit it. The row and the box both show the field's label, and the
+   editor says which field has which label. This is how the excerpt is
+   found, and it works for an empty field. A person in the box of any
+   other field of the panel (the slug, the date) is shown on that
+   field's row the same way.
+
+An element that writes the post only when the person leaves it (the
+excerpt box of some Gutenberg versions) does not show someone else's
+change while the person is in it. The plugin remembers what the element
+showed, and reads the person's change against that text when it arrives.
+Nobody's letters are lost.
+
+**Anywhere else**, the caret is an *area* caret: the area's name and an
+offset on the sender's screen. The sender's tab sends it again when it
+moves, and no receiver moves it. An area is a name and a way to find its
+element:
 
 ```ts
 registerCaretArea( {
-	name: 'excerpt',
-	find: () => document.querySelector( '.my-excerpt-field' ),
+	name: 'my-panel',
+	find: () => document.querySelector( '.my-panel' ),
 } );
 ```
 
-An element that is edited as rich text shows the caret and the selected
-text. Any other one, such as a plain text field or a panel, shows an
-outline and the person's avatar. A tab that does not know an area, or
-does not show it, draws nothing.
+An element of rich text shows the caret and the selected text. Any
+other one, such as a panel, shows the person's avatar in front of its
+label, or on its corner when it has none. A
+tab that does not know an area, or does not show it, draws nothing. An
+area can also say where to show people while its element is not on the
+page (`findClosed`), for example on the button that opens it.
+
+`tests/e2e/plugins/sidebar-text-fields.php` is a small plugin that shows
+all of this: meta fields in the post's own settings panel and in a
+sidebar of its own, three that merge and one that does not.
 
 ### Block presence, for a slow connection
 

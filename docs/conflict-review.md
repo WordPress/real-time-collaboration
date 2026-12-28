@@ -30,7 +30,8 @@ it together. The code is in `plugins/real-time-collaboration/src/review/`.
   and only such a person or the block's author may dismiss it. Any
   other decision is refused and the card stays open. An ordinary merge
   conflict can be decided by anyone who can edit the post.
-- A change with no block to show it on, such as a post title or a
+- A change with no block to show it on, such as a post's status, two
+  changes to the same words of the title, or a
   proposed new block, is listed in the **"Changes to review"** panel in
   the document sidebar, with "Use proposed" and "Keep current".
 - The card waits while its author is still typing in the block (1.2
@@ -140,8 +141,10 @@ survived.
 6. The dialogs mount block editors whose blocks carry the same ids as
    the document, so everything inside a dialog is wrapped in
    `ReviewSurface`, or cards would render inside the dialog.
-7. The bundled Gutenberg differs from its pin by one thing only: the
-   editor package exports its revision comparison. A standalone
+7. The bundled Gutenberg's editor package exports its revision
+   comparison as a hook and a component, in the shape proposed in
+   WordPress/gutenberg#88584 and listed under `local_changes` in
+   `gutenberg-pin.json`. A standalone
    Gutenberg does not have it, so the dialogs check `hasBlockDiff` and
    `hasCodeDiff` and fall back to a text comparison. A new use of those
    names needs the same check.

@@ -45,8 +45,8 @@
  * Every /wp-rtc/ request the two windows make is tagged with the
  * community RTC performance harness's headers (X-RTC-Test,
  * X-RTC-Scenario: editing|idle), so a site with this plugin's diagnostics
- * enabled (local/development wp-env, or the
- * WP_RTC_DIAGNOSTICS constant) records per-request
+ * enabled (the WP_RTC_DIAGNOSTICS constant, which
+ * this repo's wp-env configs set) records per-request
  * server-side metrics — dispatch ms, CPU ms, db_queries, db_time (needs
  * SAVEQUERIES), peak memory, concurrency — which this tool clears before
  * the run and folds into the summary afterwards (`serverSide`). Without
@@ -637,8 +637,7 @@ async function main() {
 		} else {
 			console.log(
 				'── no server-side metrics (site lacks the diagnostics request log; ' +
-					'run against a local/development env or define ' +
-					'WP_RTC_DIAGNOSTICS) ──'
+					'set WP_RTC_DIAGNOSTICS to true) ──'
 			);
 		}
 		console.log(

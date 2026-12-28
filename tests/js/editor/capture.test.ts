@@ -488,6 +488,26 @@ describe( 'capture: which block is which', () => {
 		expect( result.identityNeedsWrite ).toBe( true );
 	} );
 
+	it( 'gives a pasted block with the entity id a new block id', () => {
+		const { capture } = setup( [] );
+		const result = capture( [
+			{
+				type: 'insert',
+				block: paragraph( 'c-pasted', 'Pasted', {
+					metadata: { syncId: '@entity', name: 'Intro' },
+				} ),
+				parent: null,
+				before: null,
+			},
+		] );
+
+		expect( result.intents[ 0 ].payload.block ).toMatchObject( {
+			syncId: 'b1',
+			attrs: { metadata: { name: 'Intro' } },
+		} );
+		expect( result.identityNeedsWrite ).toBe( true );
+	} );
+
 	it( 'keeps the saved id of a block the document does not hold', () => {
 		const { capture } = setup( [ paragraph( 'c-1', 'One' ) ] );
 
