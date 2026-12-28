@@ -447,6 +447,11 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 * markup leaves out (it can be a default value), the engine's own
 		 * bookkeeping settings, and a change of formats only.
 		 *
+		 * A fourth kind is WordPress's own doing, not the saver's: for a
+		 * user without the `unfiltered_html` capability, the HTML filter
+		 * writes some characters of a setting, the title and the excerpt
+		 * as HTML entities (see is_filtered_form()).
+		 *
 		 * @since n.e.x.t
 		 *
 		 * @param array $record The record that describes `$doc`.
@@ -471,6 +476,17 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 				if ( 'set_attr' === $intent['type'] && '_' === substr( (string) $intent['payload']['key'], 0, 1 ) ) {
 					continue;
 				}
+				if ( 'set_attr' === $intent['type'] ) {
+					$block = WP_Intent_Log_Document::get_block( $doc, (string) $intent['payload']['syncId'] );
+					$key   = (string) $intent['payload']['key'];
+					if (
+						null !== $block &&
+						array_key_exists( $key, $block['attrs'] ) &&
+						self::is_filtered_form( $block['attrs'][ $key ], $intent['payload']['value'], 'attr' )
+					) {
+						continue;
+					}
+				}
 				if ( 'edit_text' === $intent['type'] && array() === WP_Intent_Log_Text_Ops::changes( $intent['payload']['ops'] ) ) {
 					continue;
 				}
@@ -494,7 +510,11 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 
 			$room_props = $doc['props'] ?? array();
 			foreach ( $props as $name => $value ) {
-				if ( array_key_exists( $name, $room_props ) && $room_props[ $name ] !== $value ) {
+				if (
+					array_key_exists( $name, $room_props ) &&
+					$room_props[ $name ] !== $value &&
+					! self::is_filtered_form( $room_props[ $name ], $value, (string) $name )
+				) {
 					$result['record']['props'][ $name ] = array(
 						'by'  => $user,
 						'new' => true,
@@ -503,6 +523,83 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 			}
 
 			return $result;
+		}
+
+		/**
+		 * Whether a saved value is the room's value as WordPress's HTML
+		 * filter writes it, and still reads the same.
+		 *
+		 * WordPress filters the content, the title and the excerpt that a
+		 * user without the `unfiltered_html` capability saves. On a
+		 * multisite that is every user but a super admin. The filter
+		 * writes some characters in a block's settings, in the title and
+		 * in the excerpt as HTML entities:
+		 *
+		 *     // In the room, and in the save request:
+		 *     { "url": "https://example.com/?a=1&b=2" }
+		 *     // In the saved post:
+		 *     { "url": "https://example.com/?a=1&amp;b=2" }
+		 *
+		 * The saver did not change the setting. Without this check it
+		 * would be credited to them in every revision they save, and no
+		 * save of theirs would be `exact`. Text is not affected: it is
+		 * compared after its HTML is read.
+		 *
+		 * A value the filter cuts something out of does not count. That
+		 * save did change what the revision holds, so it is credited to
+		 * the saver like any other change.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param mixed  $room_value  The value the room holds.
+		 * @param mixed  $saved_value The value in the saved post.
+		 * @param string $what        `attr` for a block setting, or the
+		 *                            name of a post field.
+		 * @return bool Whether the filter explains the difference.
+		 */
+		private static function is_filtered_form( $room_value, $saved_value, string $what ): bool {
+			if ( ! function_exists( 'wp_kses' ) || ! function_exists( 'filter_block_kses_value' ) ) {
+				return false;
+			}
+			if ( self::without_entities( $room_value ) !== self::without_entities( $saved_value ) ) {
+				return false;
+			}
+			if ( 'attr' === $what ) {
+				return filter_block_kses_value( $room_value, 'post', wp_allowed_protocols() ) === $saved_value;
+			}
+			if ( ! is_string( $room_value ) ) {
+				return false;
+			}
+
+			// The title is filtered with the short list of tags, the
+			// other fields with the list for post content.
+			$allowed = 'post';
+			if ( 'title' === $what ) {
+				$allowed = 'title_save_pre';
+			}
+
+			return wp_kses( $room_value, $allowed ) === $saved_value;
+		}
+
+		/**
+		 * A value with the HTML entities in its strings read back to
+		 * characters: `a &amp; b` becomes `a & b`.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param mixed $value A string, a list or a map of them, or
+		 *                     anything else.
+		 * @return mixed The same shape with every string decoded.
+		 */
+		private static function without_entities( $value ) {
+			if ( is_string( $value ) ) {
+				return html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+			}
+			if ( is_array( $value ) ) {
+				return array_map( array( self::class, 'without_entities' ), $value );
+			}
+
+			return $value;
 		}
 
 		/**

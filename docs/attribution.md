@@ -264,6 +264,19 @@ Special cases:
 - **A position older than the last save.** A tab that was behind saved
   after a tab that was ahead. The runs are right. The record says
   `"changes": false`, and `head` shows how far behind the content was.
+- **A saver whose HTML WordPress filters.** WordPress filters what a
+  user without the `unfiltered_html` capability saves. On a multisite
+  that is everyone but a super admin. In a block's settings, the title
+  and the excerpt, the filter writes `&`, `<` and `>` as HTML entities:
+
+  ```
+  In the room:        { "url": "https://example.com/?a=1&b=2" }
+  In the saved post:  { "url": "https://example.com/?a=1&amp;b=2" }
+  ```
+
+  A value that differs only in this way is not a change. It keeps the
+  writer it had, and the save can still be `exact`. A value the filter
+  cuts something out of is a change, and it is credited to the saver.
 - **Autosaves.** Skipped. An autosave is one user's draft copy and is
   overwritten.
 - **The length check fails for a block.** That block starts over as
@@ -484,6 +497,13 @@ of 1,000 rows. Deactivating it does not.
   read before the tab names its position. When someone else's edit
   arrives in between, that edit is credited as if the saver had removed
   it, in that one revision. The next revision has the right runs.
+- **The HTML filter can remove markup when a user saves.** A user
+  without the `unfiltered_html` capability saves a post that holds a
+  `<script>` or an `<iframe>` someone else wrote. WordPress removes it
+  from the saved content. The record lists it as removed by the saver,
+  and the save is not `exact`. The comparison works word by word, so
+  the spaces next to the removed part can be credited to the saver. In
+  a Custom HTML block, the text that is left can be too.
 - **Classic content has no lasting block id.** A classic block gets its
   id from its place in the post. When blocks move around it between two
   sessions, its record does not carry over to the next room.

@@ -584,6 +584,137 @@ class Tests_Collaboration_WpRtcRevisionAuthorship extends WP_UnitTestCase {
 		$this->assertSame( self::$ben, $record['props']['title']['by'] );
 	}
 
+	public function test_what_the_html_filter_rewrites_is_not_credited_to_the_saver() {
+		// An author may not save unfiltered HTML, so WordPress filters
+		// what they save. The filter writes "&" as "&amp;" in a block's
+		// settings and in the title. The author cannot put such a value
+		// into the room (the edit waits for approval), but can save a
+		// room that holds one: here the post's own embed, and a title
+		// that Ana typed.
+		$author  = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_id = self::factory()->post->create(
+			array(
+				'post_author'  => $author,
+				'post_title'   => 'Draft',
+				'post_content' => wp_slash( "<!-- wp:embed {\"url\":\"https://example.com/watch?v=abc&t=10\",\"type\":\"video\"} -->\n<figure class=\"wp-block-embed is-type-video\"><div class=\"wp-block-embed__wrapper\">\nhttps://example.com/watch?v=abc&amp;t=10\n</div></figure>\n<!-- /wp:embed -->" ),
+			)
+		);
+		$room    = 'postType/post:' . $post_id;
+		$embed   = WP_Intent_Log_Planner::genesis_sync_id( $post_id, 0, array( 0 ) );
+		$this->assertSame( 0, self::engine()->head_seq( $room ) );
+		$this->assertSame( 'https://example.com/watch?v=abc&t=10', self::engine()->document_at( $room, 0 )['root'][0]['attrs']['url'] );
+
+		wp_set_current_user( self::$ana );
+		$result = self::engine()->handle_updates(
+			$room,
+			300 + self::$ana,
+			0,
+			array(
+				array(
+					'type' => WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
+					'data' => wp_json_encode(
+						array(
+							'intentId' => wp_generate_uuid4(),
+							'baseSeq'  => 0,
+							'type'     => 'set_property',
+							'payload'  => array(
+								'name'        => 'title',
+								'value'       => 'Q & A',
+								'seenVersion' => 0,
+							),
+						)
+					),
+				),
+			),
+			array()
+		);
+		$this->assertSame( 'applied', $result['verdicts'][0]['status'], wp_json_encode( $result['verdicts'][0] ) );
+
+		$save = function ( string $excerpt ) use ( $post_id, $author, $room ): array {
+			wp_set_current_user( $author );
+			$request = new WP_REST_Request( 'POST', '/wp/v2/posts/' . $post_id );
+			$request->set_header( 'Content-Type', 'application/json' );
+			$request->set_body(
+				wp_json_encode(
+					array(
+						'title'             => 'Q & A',
+						'excerpt'           => $excerpt,
+						'content'           => self::engine()->materialize( $room ),
+						'collaboration_seq' => 1,
+					)
+				)
+			);
+			$this->assertSame( 200, rest_get_server()->dispatch( $request )->get_status() );
+
+			return wp_rtc_get_revision_authorship( self::newest_revision( $post_id ) );
+		};
+
+		$first = $save( 'One' );
+		// The filter did rewrite both.
+		$this->assertSame( 'Q &amp; A', get_post( $post_id )->post_title );
+		$this->assertStringContainsString( 'abc\u0026amp;t=10', get_post( $post_id )->post_content );
+
+		$this->assertTrue( $first['exact'] );
+		$this->assertArrayNotHasKey( 'attrs', $first['blocks'][ $embed ] );
+		// The title is still Ana's, from her edit in the room.
+		$this->assertSame(
+			array(
+				'by'  => self::$ana,
+				'new' => true,
+			),
+			$first['props']['title']
+		);
+
+		// The next save changes only the excerpt, so it has a revision
+		// and a record of its own. The filter rewrites the same values
+		// again, and they are still not the author's.
+		$second = $save( 'Two' );
+		$this->assertArrayHasKey( 'prev', $second );
+		$this->assertSame( $author, $second['props']['excerpt']['by'] );
+		$this->assertTrue( $second['exact'] );
+		$this->assertArrayNotHasKey( 'attrs', $second['blocks'][ $embed ] );
+		$this->assertSame( array( 'by' => self::$ana ), $second['props']['title'] );
+	}
+
+	public function test_a_setting_the_html_filter_cuts_is_credited_to_the_saver() {
+		// The filter removes the markup from this setting when an author
+		// saves. The revision then holds another value than the room, and
+		// that is this save's doing.
+		$author  = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_id = self::factory()->post->create(
+			array(
+				'post_author'  => $author,
+				'post_content' => wp_slash( "<!-- wp:paragraph {\"placeholder\":\"Type \\u003cscript\\u003ex()\\u003c/script\\u003e here\"} -->\n<p>Hello world</p>\n<!-- /wp:paragraph -->" ),
+			)
+		);
+		$room    = 'postType/post:' . $post_id;
+		$block   = WP_Intent_Log_Planner::genesis_sync_id( $post_id, 0, array( 0 ) );
+		$this->assertSame( 0, self::engine()->head_seq( $room ) );
+
+		$record = wp_rtc_get_revision_authorship( $this->save( $post_id, $author, self::engine()->materialize( $room ), 0 ) );
+
+		$this->assertStringNotContainsString( 'script', get_post( $post_id )->post_content );
+		$this->assertFalse( $record['exact'] );
+		$this->assertSame( $author, $record['blocks'][ $block ]['attrs']['placeholder']['by'] );
+	}
+
+	public function test_a_setting_changed_from_outside_is_still_credited_to_the_saver() {
+		list( $post_id, $room, $block_id ) = $this->make_room();
+
+		wp_set_current_user( self::$ben );
+		wp_update_post(
+			array(
+				'ID'           => $post_id,
+				'post_content' => wp_slash( "<!-- wp:paragraph {\"align\":\"center\"} -->\n<p class=\"has-text-align-center\">Hello world</p>\n<!-- /wp:paragraph -->" ),
+			)
+		);
+
+		$record = wp_rtc_get_revision_authorship( self::newest_revision( $post_id ) );
+		$this->assertFalse( $record['exact'] );
+		$this->assertSame( self::$ben, $record['blocks'][ $block_id ]['attrs']['align']['by'] );
+		$this->assertSame( 0, self::engine()->head_seq( $room ) );
+	}
+
 	public function test_a_save_does_not_reset_a_room_of_an_older_protocol() {
 		list( $post_id, $room, $block_id ) = $this->make_room();
 		$this->type( $room, self::$ana, $block_id, ' unsaved' );
