@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/WordPress/real-time-collaboration/compare/v0.3.0...v0.3.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* send afterRowId from the Playground demo's actors so the editor sees them ([#222](https://github.com/WordPress/real-time-collaboration/issues/222)) ([1a56cc8](https://github.com/WordPress/real-time-collaboration/commit/1a56cc83c6bb6c23b724686141daa0ec1402eb46))
+
 ## [0.3.0](https://github.com/WordPress/real-time-collaboration/compare/v0.2.1...v0.3.0) (2026-12-23)
 
 
