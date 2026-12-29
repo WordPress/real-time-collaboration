@@ -2852,6 +2852,9 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			'a quote inside single quotes'       => array( "<img alt='5\" nails' src=\"https://example.com/a.jpg\">" ),
 			'letters outside ASCII'              => array( '<img alt="Fünf — 五" src="https://example.com/ü.jpg?a=1&b=2"/>' ),
 			'spaces around a ; in a style'       => array( '<p style="color: red ; background-color: blue ;;">Styled</p>' ),
+			'a bare & in a textarea'             => array( '<textarea>Fish & Chips</textarea>' ),
+			'a textarea with attributes'         => array( "<textarea rows='2' name=\"note\">Fish & Chips</textarea >" ),
+			'a < in a quoted value'              => array( "<img alt='1 < 2' src=\"https://example.com/a.jpg\"/>" ),
 			'every one of them together'         => array( "<FIGURE Class='wp-block-image'><IMG SRC=\"https://example.com/a.jpg?w=8&h=6\" Style=\"width: 150px;\" Alt='Salt & pepper'/><br /></FIGURE>" ),
 		);
 	}
@@ -2960,6 +2963,20 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			'an address named twice, after a > in quotes' => array( '<a title=">" href="x" href="javascript:alert(1)">y</a>' ),
 			'an image source named twice'                 => array( '<img alt="" src="x.jpg" src="javascript:alert(1)"/>' ),
 			'a class named twice'                         => array( '<a class="a" class="a" href="x">y</a>' ),
+			'a textarea attribute named twice'            => array( '<textarea name="a" name="b">Fish & Chips</textarea>' ),
+			// To a browser each `javascript:` link below is text. This plugin's text codec reads it as a link.
+			'a link inside a closing tag'                 => array( '<div></p foo=a"b bar="</div><a href=javascript:alert(1)>x</a><p>"><div></div></p>' ),
+			'a link inside a quoted closing tag value'    => array( '<div></p bar="</div><a href=javascript:alert(1)>x</a><p>"><div></div></p>' ),
+			'a closing tag with an attribute'             => array( '<p class=\'a\'>x</p class="b">' ),
+			'a link after a quote in a bare value'        => array( '<div><img alt=a"b title="</div><a href=\'javascript:alert(1)\'>click</a>"><div></div>' ),
+			'a link after attributes parted by a slash'   => array( '<div><img/alt="a"/title="</div><a href=\'javascript:alert(1)\'>click</a>"><div></div>' ),
+			'a link after attributes with no space'       => array( '<div><img alt="a"title="</div><a href=\'javascript:alert(1)\'>click</a>"><div></div>' ),
+			'a link inside a textarea'                    => array( '<div><textarea></div><a href=javascript:alert(1)>x</a><p></textarea><div></div></p>' ),
+			'a quoted link inside a textarea'             => array( '<div class=\'a\'><textarea></div><a href="javascript:alert(1)">x</a><p></textarea><div></div></p>' ),
+			'a link inside a comment'                     => array( '<div class=\'a\'><!-- </div><a href="javascript:alert(1)">x</a> --><div></div>' ),
+			'a vertical tab between two addresses'        => array( "<a href=/safe\x0Bhref=javascript:alert(1)>x</a>" ),
+			'a no-break space between two addresses'      => array( "<a href=/safe\u{00A0}href=javascript:alert(1)>x</a>" ),
+			'a vertical tab before a quoted value'        => array( "<a title=\x0B\"x > y\" href=\"/safe\">x</a>" ),
 		);
 	}
 
@@ -2971,6 +2988,74 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	public function test_markup_the_filter_changes_needs_approval( string $html ) {
 		foreach ( self::edits_carrying( $html ) as $place => $intent ) {
 			$this->assertTrue( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "Not held as $place." );
+		}
+	}
+
+	/**
+	 * WordPress has two parsers for its filter. The old one cuts a tag at
+	 * the first `>`, a quoted one too, so it changes this image and the
+	 * image is held. The new one (WordPress 7.2) only rewrites it.
+	 */
+	public function test_a_greater_than_sign_in_a_quoted_value_follows_the_filter() {
+		if ( ! function_exists( 'wp_sanitize_html_kses' ) ) {
+			$this->markTestSkipped( 'This WordPress has only the old parser.' );
+		}
+
+		$image = '<img alt="1 > 0" src="example.jpg"/>';
+
+		add_filter( 'wp_kses_force_legacy_parser', '__return_false', 99 );
+		$this->assertSame( '<img alt="1 &gt; 0" src="example.jpg">', wp_kses_post( $image ) );
+		foreach ( self::edits_carrying( $image ) as $place => $intent ) {
+			$this->assertFalse( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "Held as $place with the new parser." );
+		}
+
+		add_filter( 'wp_kses_force_legacy_parser', '__return_true', 100 );
+		foreach ( self::edits_carrying( $image ) as $place => $intent ) {
+			$this->assertTrue( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "Not held as $place with the old parser." );
+		}
+	}
+
+	/**
+	 * The same unsafe markup, for the filter's old parser.
+	 *
+	 * @return array[] Fragments.
+	 */
+	public static function data_markup_the_old_parser_changes(): array {
+		$fragments = self::data_markup_the_filter_changes();
+
+		// The old parser keeps the `/` of `<div/>`, so an author can save it.
+		unset( $fragments['a closing / on an element that is not void'] );
+
+		return $fragments;
+	}
+
+	/**
+	 * @dataProvider data_markup_the_old_parser_changes
+	 *
+	 * @param string $html The fragment.
+	 */
+	public function test_markup_the_filter_changes_needs_approval_with_the_old_parser( string $html ) {
+		add_filter( 'wp_kses_force_legacy_parser', '__return_true', 100 );
+
+		foreach ( self::edits_carrying( $html ) as $place => $intent ) {
+			$this->assertTrue( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "Not held as $place." );
+		}
+	}
+
+	/**
+	 * This plugin's text codec reads markup with its own rules. What it
+	 * writes back for markup that needs no approval must need none
+	 * either, or the codec read something a browser does not.
+	 *
+	 * @dataProvider data_markup_the_filter_only_rewrites
+	 *
+	 * @param string $html The fragment.
+	 */
+	public function test_markup_that_needs_no_approval_reads_the_same_in_the_text_codec( string $html ) {
+		$written_back = WP_Intent_Log_Rich_Text::field_to_html( WP_Intent_Log_Rich_Text::html_to_field( $html ) );
+
+		foreach ( self::edits_carrying( $written_back ) as $place => $intent ) {
+			$this->assertFalse( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "Held as $place: $written_back" );
 		}
 	}
 
