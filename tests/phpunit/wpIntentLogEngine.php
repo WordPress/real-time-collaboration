@@ -2528,6 +2528,630 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$this->assertSame( 'held', $partial['verdicts'][0]['status'] );
 	}
 
+	/**
+	 * An insert_block intent for a block written as post content, read
+	 * the way the server reads a post. `$attrs` adds the attributes the
+	 * editor reads out of the markup (an image's `url`), which a tab
+	 * sends too.
+	 *
+	 * @param string $intent_id Intent id.
+	 * @param string $markup    The block as post content.
+	 * @param array  $attrs     Attributes to add.
+	 * @return array Typed update.
+	 */
+	private static function saved_block_intent( string $intent_id, string $markup, array $attrs = array() ): array {
+		$spec           = WP_Intent_Log_Engine::blocks_to_specs( parse_blocks( $markup ), self::$post_id, array( 9 ) )[0];
+		$spec['syncId'] = 'saved-nb';
+		$spec['attrs']  = array_merge( $spec['attrs'], $attrs );
+
+		return self::intent_update(
+			array(
+				'intentId' => $intent_id,
+				'baseSeq'  => 0,
+				'type'     => 'insert_block',
+				'payload'  => array(
+					'block'          => $spec,
+					'parentId'       => null,
+					'afterSiblingId' => self::paragraph_id(),
+				),
+			)
+		);
+	}
+
+	/**
+	 * Blocks as the editor saves them. The filter writes each of them
+	 * another way and removes nothing.
+	 *
+	 * @return array[] Block markup, attributes the editor adds.
+	 */
+	public static function data_blocks_the_filter_only_rewrites(): array {
+		return array(
+			'an empty image'                    => array(
+				'<!-- wp:image --><figure class="wp-block-image"><img alt=""/></figure><!-- /wp:image -->',
+			),
+			'an image with a query in its URL'  => array(
+				'<!-- wp:image --><figure class="wp-block-image"><img src="https://example.com/photo.jpg?w=800&amp;h=600" alt="Salt &amp; pepper"/></figure><!-- /wp:image -->',
+				array(
+					'url' => 'https://example.com/photo.jpg?w=800&h=600',
+					'alt' => 'Salt & pepper',
+				),
+			),
+			'an image with a caption'           => array(
+				'<!-- wp:image --><figure class="wp-block-image"><img src="https://example.com/photo.jpg" alt=""/><figcaption class="wp-element-caption">A caption</figcaption></figure><!-- /wp:image -->',
+				array( 'url' => 'https://example.com/photo.jpg' ),
+			),
+			'a separator'                       => array(
+				'<!-- wp:separator --><hr class="wp-block-separator has-alpha-channel-opacity"/><!-- /wp:separator -->',
+			),
+			'a file with a download button'     => array(
+				'<!-- wp:file {"href":"https://example.com/f.pdf"} --><div class="wp-block-file"><a href="https://example.com/f.pdf">A file</a><a href="https://example.com/f.pdf" class="wp-block-file__button wp-element-button" download>Download</a></div><!-- /wp:file -->',
+			),
+			'a cover with an image'             => array(
+				'<!-- wp:cover {"url":"https://example.com/c.jpg","dimRatio":50} --><div class="wp-block-cover"><img class="wp-block-cover__image-background" alt="" src="https://example.com/c.jpg" data-object-fit="cover"/><span aria-hidden="true" class="wp-block-cover__background has-background-dim"></span><div class="wp-block-cover__inner-container"></div></div><!-- /wp:cover -->',
+			),
+			'an embed with & in its URL'        => array(
+				'<!-- wp:embed {"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ\u0026t=10s","type":"video","providerNameSlug":"youtube"} --><figure class="wp-block-embed is-type-video is-provider-youtube wp-block-embed-youtube"><div class="wp-block-embed__wrapper">' . "\n" . 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&amp;t=10s' . "\n" . '</div></figure><!-- /wp:embed -->',
+			),
+			'an inline image with a style'      => array(
+				'<!-- wp:paragraph --><p>Text <img class="wp-image-12" style="width: 150px;" src="https://example.com/a.jpg" alt=""> more</p><!-- /wp:paragraph -->',
+			),
+			'custom HTML with single quotes'    => array(
+				"<!-- wp:html --><p class='x'>Tom & Jerry</p><!-- /wp:html -->",
+			),
+			'custom HTML with a style'          => array(
+				'<!-- wp:html --><p style="color: red;">Styled</p><!-- /wp:html -->',
+			),
+			'custom HTML as an attribute'       => array(
+				'<!-- wp:html --><!-- /wp:html -->',
+				array( 'content' => "<p class='x' style=\"color: red;\">Tom & Jerry<br /></p>" ),
+			),
+			'a link that opens in a new tab'    => array(
+				'<!-- wp:paragraph --><p>A <a href="https://example.com/?a=1&amp;b=2" target="_blank" rel="noreferrer noopener">link</a></p><!-- /wp:paragraph -->',
+			),
+			'text with < and > as an attribute' => array(
+				'<!-- wp:image --><figure class="wp-block-image"><img alt="1 &lt; 2 &gt; 0"/></figure><!-- /wp:image -->',
+				array( 'alt' => '1 < 2 > 0' ),
+			),
+		);
+	}
+
+	/**
+	 * @dataProvider data_blocks_the_filter_only_rewrites
+	 *
+	 * @param string $markup The block as post content.
+	 * @param array  $attrs  Attributes the editor adds.
+	 */
+	public function test_a_block_the_filter_only_rewrites_applies_for_a_filtered_author( string $markup, array $attrs = array() ) {
+		$this->revoke_unfiltered_html();
+
+		$response = $this->poll( array( self::saved_block_intent( 'harmless', $markup, $attrs ) ) );
+
+		$this->assertSame( 'applied', $response['verdicts'][0]['status'] );
+		$this->assertCount( 0, $this->proposal_rows() );
+	}
+
+	/**
+	 * The same blocks with something the filter removes. They stay next
+	 * to the blocks above on purpose: a looser comparison must not let
+	 * one of these through.
+	 *
+	 * @return array[] Block markup, attributes the editor adds.
+	 */
+	public static function data_blocks_the_filter_changes(): array {
+		return array(
+			'an image with an event attribute'           => array(
+				'<!-- wp:image --><figure class="wp-block-image"><img src="https://example.com/photo.jpg" alt="" onerror="alert(1)"/></figure><!-- /wp:image -->',
+			),
+			'an image wrapper with an event attribute'   => array(
+				'<!-- wp:image --><figure class="wp-block-image" onclick="alert(1)"><img alt=""/></figure><!-- /wp:image -->',
+			),
+			'an image linked to a script URL'            => array(
+				'<!-- wp:image --><figure class="wp-block-image"><a href="javascript:alert(1)"><img src="https://example.com/photo.jpg" alt=""/></a></figure><!-- /wp:image -->',
+			),
+			'an image with a script URL as an attribute' => array(
+				'<!-- wp:image --><figure class="wp-block-image"><img alt=""/></figure><!-- /wp:image -->',
+				array( 'caption' => '<a href="javascript:alert(1)">x</a>' ),
+			),
+			'a separator with an event attribute'        => array(
+				'<!-- wp:separator --><hr class="wp-block-separator" onmouseover="alert(1)"/><!-- /wp:separator -->',
+			),
+			'a file button with an event attribute'      => array(
+				'<!-- wp:file --><div class="wp-block-file"><a href="https://example.com/f.pdf" class="wp-block-file__button" download onclick="alert(1)">Download</a></div><!-- /wp:file -->',
+			),
+			'a script'                                   => array(
+				'<!-- wp:html --><script>alert(1)</script><!-- /wp:html -->',
+			),
+			'an iframe'                                  => array(
+				'<!-- wp:html --><iframe src="https://example.com/"></iframe><!-- /wp:html -->',
+			),
+			'a style the filter removes a part of'       => array(
+				'<!-- wp:html --><p style="color: red; behavior: url(x.htc);">Styled</p><!-- /wp:html -->',
+			),
+			'an inline image with an unsafe URL'         => array(
+				'<!-- wp:paragraph --><p>Text <img src="javascript:alert(1)" alt=""/> more</p><!-- /wp:paragraph -->',
+			),
+		);
+	}
+
+	/**
+	 * @dataProvider data_blocks_the_filter_changes
+	 *
+	 * @param string $markup The block as post content.
+	 * @param array  $attrs  Attributes the editor adds.
+	 */
+	public function test_a_block_the_filter_changes_is_held_for_a_filtered_author( string $markup, array $attrs = array() ) {
+		$this->revoke_unfiltered_html();
+
+		$response = $this->poll( array( self::saved_block_intent( 'unsafe', $markup, $attrs ) ) );
+
+		$this->assertSame(
+			array(
+				'intentId' => 'unsafe',
+				'status'   => 'held',
+				'reason'   => WP_Intent_Log_Engine::HOLD_REQUIRES_APPROVAL,
+			),
+			$response['verdicts'][0]
+		);
+	}
+
+	/**
+	 * One edit for each place an edit can carry markup, each carrying the
+	 * given fragment there.
+	 *
+	 * @param string $html The fragment.
+	 * @return array[] Intent envelopes, by the name of the place.
+	 */
+	private static function edits_carrying( string $html ): array {
+		// Raw HTML inside a block's text travels as a format with this name.
+		$raw_html = 'obj|' . wp_json_encode( array( 'html' => $html ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		$wrapper  = array(
+			'open'  => $html,
+			'close' => '',
+		);
+
+		$set_attr = static function ( string $key, $value ): array {
+			return array(
+				'intentId' => 'carry',
+				'type'     => 'set_attr',
+				'payload'  => array(
+					'syncId'      => 'carry-nb',
+					'key'         => $key,
+					'value'       => $value,
+					'seenVersion' => 0,
+				),
+			);
+		};
+
+		$insert_block = static function ( array $parts ): array {
+			return array(
+				'intentId' => 'carry',
+				'type'     => 'insert_block',
+				'payload'  => array(
+					'block'          => array_merge(
+						array(
+							'syncId'    => 'carry-nb',
+							'blockType' => 'core/html',
+						),
+						$parts
+					),
+					'parentId'       => null,
+					'afterSiblingId' => null,
+				),
+			);
+		};
+
+		$edit_text = static function ( array $ops ): array {
+			return array(
+				'intentId' => 'carry',
+				'type'     => 'edit_text',
+				'payload'  => array(
+					'syncId' => 'carry-nb',
+					'field'  => 'content',
+					'ops'    => $ops,
+				),
+			);
+		};
+
+		$text_with_raw_html = array(
+			'text'    => "\u{FFFC}",
+			'formats' => array(
+				array(
+					'start'  => 0,
+					'end'    => 1,
+					'format' => $raw_html,
+				),
+			),
+		);
+
+		return array(
+			'an attribute'                         => $set_attr( 'content', $html ),
+			'a value deep inside an attribute'     => $set_attr( 'body', array( array( 'cells' => array( array( 'content' => $html ) ) ) ) ),
+			'the outer element'                    => $set_attr( '_wrapper', $wrapper ),
+			'a post field'                         => array(
+				'intentId' => 'carry',
+				'type'     => 'set_property',
+				'payload'  => array(
+					'name'        => 'meta.note',
+					'value'       => array( 'note' => $html ),
+					'seenVersion' => 0,
+				),
+			),
+			'an attribute of a new block'          => $insert_block( array( 'attrs' => array( 'content' => $html ) ) ),
+			'the outer element of a new block'     => $insert_block( array( 'attrs' => array( '_wrapper' => $wrapper ) ) ),
+			'raw HTML in the text of a new block'  => $insert_block( array( 'fields' => array( 'content' => $text_with_raw_html ) ) ),
+			'raw HTML in the short text form'      => $insert_block( $text_with_raw_html ),
+			'a block inside a new block'           => $insert_block(
+				array(
+					'children' => array(
+						array(
+							'syncId'    => 'carry-child',
+							'blockType' => 'core/html',
+							'attrs'     => array( 'content' => $html ),
+						),
+					),
+				)
+			),
+			'raw HTML put on text'                 => $edit_text( self::format_steps( 0, 1, $raw_html ) ),
+			'raw HTML taken off text'              => $edit_text( self::format_steps( 2, 3, $raw_html, null ) ),
+			'raw HTML typed as an object'          => $edit_text(
+				array(
+					array(
+						'insert'     => "\u{FFFC}",
+						'attributes' => array( $raw_html => true ),
+					),
+				)
+			),
+			'raw HTML in one part of a split edit' => array(
+				'intentId'     => 'carry',
+				'type'         => 'edit_text',
+				'payload'      => array(
+					'syncId' => 'carry-nb',
+					'field'  => 'content',
+					'ops'    => array( array( 'retain' => 1 ) ),
+				),
+				'payloadParts' => array(
+					array(
+						'syncId' => 'carry-nb',
+						'field'  => 'content',
+						'ops'    => array( array( 'retain' => 1 ) ),
+					),
+					array(
+						'syncId' => 'carry-other',
+						'field'  => 'content',
+						'ops'    => self::format_steps( 0, 1, $raw_html ),
+					),
+				),
+			),
+		);
+	}
+
+	/**
+	 * Ways to write markup that the filter writes another way. A browser
+	 * reads the same content in both.
+	 *
+	 * @return array[] Fragments.
+	 */
+	public static function data_markup_the_filter_only_rewrites(): array {
+		return array(
+			'a void element closed with /'       => array( '<figure class="wp-block-image"><img alt=""/></figure>' ),
+			'a void element closed with space /' => array( 'One<br />two' ),
+			'attributes not in a to z order'     => array( '<img src="https://example.com/a.jpg" class="wp-image-12" alt="">' ),
+			'a bare & in an attribute'           => array( '<img src="https://example.com/a.jpg?w=800&h=600" alt=""/>' ),
+			'a bare & in text'                   => array( 'Salt & pepper' ),
+			'a bare & in a URL'                  => array( 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s' ),
+			'a bare < in text'                   => array( '1 < 2 and 3 > 2' ),
+			'single quotes'                      => array( "<p class='x'>Tom</p>" ),
+			'a table cell outside a table'       => array( "<td class='a'>cell</td>" ),
+			'capital letters'                    => array( '<P CLASS="x">Tom</P>' ),
+			'a ; at the end of a style'          => array( '<p style="color: red; background-color: blue;">Styled</p>' ),
+			'download with an empty value'       => array( '<a class="b" download="" href="https://example.com/f.pdf">x</a>' ),
+			'a value without quotes'             => array( '<a href=https://example.com/>x</a>' ),
+			'a space before the end of a tag'    => array( '<p class="x" >Tom</p >' ),
+			'a line break between attributes'    => array( "<img alt=\"\"\n\tsrc=\"https://example.com/a.jpg\">" ),
+			'a reference the filter writes anew' => array( 'Caf&#x00E9; &#X41; &unknown; &amp; &lt;b&gt;' ),
+			'a quote inside single quotes'       => array( "<img alt='5\" nails' src=\"https://example.com/a.jpg\">" ),
+			'letters outside ASCII'              => array( '<img alt="Fünf — 五" src="https://example.com/ü.jpg?a=1&b=2"/>' ),
+			'spaces around a ; in a style'       => array( '<p style="color: red ; background-color: blue ;;">Styled</p>' ),
+			'every one of them together'         => array( "<FIGURE Class='wp-block-image'><IMG SRC=\"https://example.com/a.jpg?w=8&h=6\" Style=\"width: 150px;\" Alt='Salt & pepper'/><br /></FIGURE>" ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_markup_the_filter_only_rewrites
+	 *
+	 * @param string $html The fragment.
+	 */
+	public function test_markup_the_filter_only_rewrites_needs_no_approval( string $html ) {
+		$this->assertNotSame( $html, wp_kses_post( $html ), 'The filter no longer rewrites this fragment, so it tests nothing.' );
+
+		foreach ( self::edits_carrying( $html ) as $place => $intent ) {
+			$this->assertFalse( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "Held as $place." );
+		}
+	}
+
+	/**
+	 * Markup the filter removes something from, in as many spellings as
+	 * the list above allows.
+	 *
+	 * @return array[] Fragments.
+	 */
+	public static function data_markup_the_filter_changes(): array {
+		return array(
+			'a script'                                    => array( '<script>alert(1)</script>' ),
+			// A reader that knows where a tag is allowed drops these tags, and the attribute with them.
+			'an event attribute on a table cell'          => array( '<td onclick="alert(1)">cell</td>' ),
+			'an event attribute on a table row'           => array( '<tr onclick="alert(1)"><td>x</td></tr>' ),
+			'an event attribute on a list item'           => array( '<li onclick="alert(1)">x' ),
+			'an event attribute on a caption'             => array( '<caption onclick="alert(1)">x</caption>' ),
+			'an event attribute'                          => array( '<img src="a.jpg" onerror="alert(1)"/>' ),
+			'an event attribute without quotes'           => array( '<img src=a.jpg onerror=alert(1) />' ),
+			'an event attribute in single quotes'         => array( "<a href='x' onclick='x()'>y</a>" ),
+			'an event attribute in capital letters'       => array( '<A HREF="x" ONCLICK="x()">y</A>' ),
+			'a script URL'                                => array( '<a href="javascript:alert(1)">x</a>' ),
+			'a script URL written with a reference'       => array( '<a href="&#106;avascript:alert(1)">x</a>' ),
+			'a script URL with a tab in it'               => array( '<a href="java&#9;script:alert(1)">x</a>' ),
+			'a data URL'                                  => array( '<img src="data:image/png;base64,AAAA" alt=""/>' ),
+			'an iframe'                                   => array( '<iframe src="https://example.com/"></iframe>' ),
+			'an object'                                   => array( '<object data="x.pdf" type="application/pdf"></object>' ),
+			'a form'                                      => array( '<form action="/x"><input name="a"></form>' ),
+			'a style element'                             => array( '<style>body{display:none}</style>' ),
+			'a meta element'                              => array( '<meta http-equiv="refresh" content="0;url=https://example.com/">' ),
+			'a base element'                              => array( '<base href="https://example.com/">' ),
+			'an svg that hides an image'                  => array( '<svg><style><img src=x onerror=alert(1)></style></svg>' ),
+			'a style with a removed declaration'          => array( '<p style="color:red;behavior:url(x.htc);">x</p>' ),
+			'a style with a line break in a value'        => array( '<p style="margin: 0' . "\n" . 'auto">x</p>' ),
+			'a tag that does not end'                     => array( '<img src=x onerror=alert(1) ' ),
+			'a tag with a wrong bracket'                  => array( '<script]alert(1);[/script]' ),
+			'an element that takes the rest as text'      => array( '<textarea><script>x</script>' ),
+			'a closing / on an element that is not void'  => array( '<div/>' ),
+			'download with a file name'                   => array( '<a download="f.pdf" href="https://example.com/f.pdf">x</a>' ),
+			'download beside an event attribute'          => array( '<a download="" onclick="x()" href="f.pdf">x</a>' ),
+			'a block comment the filter closes'           => array( '<p>a</p><!-- wp:foo -->' ),
+			'a script in capital letters'                 => array( '<SCRIPT>alert(1)</SCRIPT>' ),
+			'a script with a space in its end tag'        => array( '<script >alert(1)</script >' ),
+			// phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- Test data, never printed.
+			'a script source'                             => array( '<script src="https://example.com/x.js"></script>' ),
+			'an event attribute after a /'                => array( '<img/src="a.jpg"/onerror="alert(1)">' ),
+			'an event attribute after a line break'       => array( "<img src=\"a.jpg\"\nonerror=\"alert(1)\">" ),
+			'an event attribute on an end tag look-alike' => array( '<p>x</p><p onmouseover="x()">y</p>' ),
+			'a script URL in capital letters'             => array( '<a href="JaVaScRiPt:alert(1)">x</a>' ),
+			'a script URL after a space'                  => array( '<a href=" javascript:alert(1)">x</a>' ),
+			'a script URL with a line break in it'        => array( "<a href=\"java\nscript:alert(1)\">x</a>" ),
+			'a script URL with a named reference'         => array( '<a href="javascript&colon;alert(1)">x</a>' ),
+			'a script URL with a reference and no ;'      => array( '<a href="&#x6A&#x61vascript:alert(1)">x</a>' ),
+			'a vbscript URL'                              => array( '<a href="vbscript:x">x</a>' ),
+			'a script URL in an image source'             => array( '<img src="javascript:alert(1)" alt=""/>' ),
+			'a script URL in a form action'               => array( '<button formaction="javascript:alert(1)">x</button>' ),
+			'a style with an expression'                  => array( '<img src="x.jpg" alt="" style="width: expression(alert(1));">' ),
+			'a style with a script URL'                   => array( '<p style="color: red; background-image: url(javascript:alert(1));">x</p>' ),
+			'a style with a comment'                      => array( '<p style="color: red; /* x */ width: 5px;">x</p>' ),
+			// phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedStylesheet -- Test data, never printed.
+			'a link element'                              => array( '<link rel="stylesheet" href="https://example.com/x.css"/>' ),
+			'an embed element'                            => array( '<embed src="https://example.com/x.swf"/>' ),
+			'an input'                                    => array( '<input type="text" name="a" autofocus onfocus="x()"/>' ),
+			'math with a link'                            => array( '<math><mi xlink:href="javascript:alert(1)">x</mi></math>' ),
+			'an svg with an event attribute'              => array( '<svg onload="alert(1)"/>' ),
+			'an unknown element'                          => array( '<x-widget data-a="1">x</x-widget>' ),
+			'an attribute the filter does not know'       => array( '<p contenteditable="true">x</p>' ),
+			'a comment that ends early'                   => array( '<!--><script>alert(1)</script>-->' ),
+			'a comment that does not end'                 => array( '<p>x</p><!-- <script>alert(1)</script>' ),
+			'a character data section'                    => array( '<![CDATA[<script>alert(1)</script>]]>' ),
+			'a document type'                             => array( '<!DOCTYPE html><p>x</p>' ),
+			'a processing instruction'                    => array( '<?php echo 1; ?>' ),
+			'an end tag with no name'                     => array( '<p>x</>y</p>' ),
+			'an end tag with an event attribute'          => array( '<p>x</p onclick="x()"><embed src="x.swf">' ),
+			'a quote that does not end'                   => array( '<a href="x>y</a>' ),
+			'a tag cut after its name'                    => array( 'text <img' ),
+			'a tag cut inside a value'                    => array( '<a href="https://example.com/' ),
+			'a < before a letter in text'                 => array( '1 <b and no end' ),
+			'a null byte in a tag name'                   => array( "<scr\0ipt>alert(1)</scr\0ipt>" ),
+			'a null byte in a script URL'                 => array( "<a href=\"java\0script:alert(1)\">x</a>" ),
+			'a title element'                             => array( '<title><script>alert(1)</script></title>' ),
+			'an element the browser shows as text'        => array( '<xmp><script>alert(1)</script></xmp>' ),
+			'an element with no script support text'      => array( '<noscript><p title="</noscript><img src=x onerror=alert(1)>">' ),
+			/*
+			 * A browser reads the first of two attributes with one name,
+			 * and the text codec reads the last one.
+			 */
+			'an address named twice'                      => array( '<a href="x" href="javascript:alert(1)">y</a>' ),
+			'an address named twice, in capital letters'  => array( '<a href="x" HREF="javascript:alert(1)">y</a>' ),
+			'an address named twice, without a space'     => array( '<a href="x"href="javascript:alert(1)">y</a>' ),
+			'an address named twice, without quotes'      => array( '<a href=x href=javascript:alert(1)>y</a>' ),
+			'an address named twice, after a > in quotes' => array( '<a title=">" href="x" href="javascript:alert(1)">y</a>' ),
+			'an image source named twice'                 => array( '<img alt="" src="x.jpg" src="javascript:alert(1)"/>' ),
+			'a class named twice'                         => array( '<a class="a" class="a" href="x">y</a>' ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_markup_the_filter_changes
+	 *
+	 * @param string $html The fragment.
+	 */
+	public function test_markup_the_filter_changes_needs_approval( string $html ) {
+		foreach ( self::edits_carrying( $html ) as $place => $intent ) {
+			$this->assertTrue( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "Not held as $place." );
+		}
+	}
+
+	/**
+	 * Every fragment the filter only rewrites, with one unsafe thing
+	 * added to it. The comparison is loose about how markup is written,
+	 * so each way of writing it is tried with each addition.
+	 *
+	 * @return array[] Fragments.
+	 */
+	public static function data_rewritten_markup_with_something_unsafe_added(): array {
+		$around       = array(
+			'a script after it'            => array( '', '<script>alert(1)</script>' ),
+			'an iframe before it'          => array( '<iframe src="https://example.com/"></iframe>', '' ),
+			'a script URL around it'       => array( '<a href="javascript:alert(1)">', '</a>' ),
+			'an event attribute around it' => array( '<p onclick="alert(1)">', '</p>' ),
+			'a cut tag after it'           => array( '', '<img src=x onerror=alert(1) ' ),
+			'a cut tag before it'          => array( '<img src=x onerror="', '' ),
+		);
+		$on_first_tag = array(
+			'an event attribute on its first tag'       => ' onclick="alert(1)"',
+			'an event attribute without quotes on its first tag' => ' onclick=alert(1)',
+			'a script URL on its first tag'             => ' href="javascript:alert(1)"',
+			'an attribute named twice on its first tag' => ' title="a" title="b"',
+		);
+
+		$cases = array();
+		foreach ( self::data_markup_the_filter_only_rewrites() as $name => $arguments ) {
+			$html = $arguments[0];
+			foreach ( $around as $addition => $parts ) {
+				$cases[ "$name, $addition" ] = array( $parts[0] . $html . $parts[1] );
+			}
+			foreach ( $on_first_tag as $addition => $attribute ) {
+				$changed = preg_replace( '/<([a-z]+)/i', '<$1' . $attribute, $html, 1 );
+				// Text has no tag to add to.
+				if ( $changed !== $html ) {
+					$cases[ "$name, $addition" ] = array( $changed );
+				}
+			}
+		}
+
+		return $cases;
+	}
+
+	/**
+	 * @dataProvider data_rewritten_markup_with_something_unsafe_added
+	 *
+	 * @param string $html The fragment.
+	 */
+	public function test_rewritten_markup_with_something_unsafe_added_needs_approval( string $html ) {
+		foreach ( self::edits_carrying( $html ) as $place => $intent ) {
+			$this->assertTrue( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "Not held as $place." );
+		}
+	}
+
+	/**
+	 * Inline formats by their id: a tag name, then its attributes. The
+	 * engine writes the element itself, so the way it writes an
+	 * attribute (`download=""`) is judged here.
+	 *
+	 * @return array[] Format id, whether it needs approval.
+	 */
+	public static function data_inline_formats(): array {
+		return array(
+			'bold'                                   => array( 'strong', false ),
+			'a link with & in its address'           => array( 'a|{"href":"https://example.com/?a=1&b=2"}', false ),
+			'a link that opens in a new tab'         => array( 'a|{"href":"https://example.com/","rel":"noreferrer noopener","target":"_blank"}', false ),
+			'a download link'                        => array( 'a|{"class":"wp-block-file__button","download":"","href":"https://example.com/f.pdf"}', false ),
+			'a highlight with a style ending in ;'   => array( 'mark|{"class":"has-inline-color","style":"background-color: rgba(0, 0, 0, 0);"}', false ),
+			'a link with an event attribute'         => array( self::PROTECTED_LINK, true ),
+			'a link with a script URL'               => array( 'a|{"href":"javascript:alert(1)"}', true ),
+			'a download link with a script URL'      => array( 'a|{"download":"","href":"javascript:alert(1)"}', true ),
+			'a download link with an event'          => array( 'a|{"download":"","href":"https://example.com/f.pdf","onclick":"x()"}', true ),
+			'a download link with a file name'       => array( 'a|{"download":"f.pdf","href":"https://example.com/f.pdf"}', true ),
+			'a style the filter removes a part of'   => array( 'span|{"style":"color: red; behavior: url(x.htc);"}', true ),
+			'an attribute name that ends the tag'    => array( 'a|{"href":"https://example.com/","x><script>alert(1)</script":"1"}', true ),
+			'an attribute value that ends the quote' => array( 'a|{"href":"https://example.com/\\" onclick=\\"x()"}', false ),
+			'a script as a format'                   => array( 'script', true ),
+			'an iframe as a format'                  => array( 'iframe|{"src":"https://example.com/"}', true ),
+			'a tag name with an attribute in it'     => array( 'a onclick=x()', true ),
+			'attributes that cannot be read'         => array( 'a|{"href":', true ),
+			'an attribute that is not text'          => array( 'a|{"href":["https://example.com/"]}', true ),
+			'raw HTML that cannot be read'           => array( 'obj|{"html":5}', true ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_inline_formats
+	 *
+	 * @param string $format         The format id.
+	 * @param bool   $needs_approval Whether an author without the capability is held.
+	 */
+	public function test_inline_formats_are_judged_as_the_engine_writes_them( string $format, bool $needs_approval ) {
+		$turned_on  = array(
+			'intentId' => 'format',
+			'type'     => 'edit_text',
+			'payload'  => array(
+				'syncId' => 'format-nb',
+				'field'  => 'content',
+				'ops'    => self::format_steps( 0, 5, $format ),
+			),
+		);
+		$turned_off = $turned_on;
+
+		$turned_off['payload']['ops'] = self::format_steps( 0, 5, $format, null );
+
+		$in_a_new_block = array(
+			'intentId' => 'format',
+			'type'     => 'insert_block',
+			'payload'  => array(
+				'block'          => array(
+					'syncId'    => 'format-nb',
+					'blockType' => 'core/paragraph',
+					'fields'    => array(
+						'content' => array(
+							'text'    => 'Hello',
+							'formats' => array(
+								array(
+									'start'  => 0,
+									'end'    => 5,
+									'format' => $format,
+								),
+							),
+						),
+					),
+				),
+				'parentId'       => null,
+				'afterSiblingId' => null,
+			),
+		);
+
+		$this->assertSame( $needs_approval, WP_Intent_Log_Engine::intent_requires_unfiltered_html( $turned_on ), 'Turned on.' );
+		$this->assertSame( $needs_approval, WP_Intent_Log_Engine::intent_requires_unfiltered_html( $turned_off ), 'Turned off.' );
+		$this->assertSame( $needs_approval, WP_Intent_Log_Engine::intent_requires_unfiltered_html( $in_a_new_block ), 'In a new block.' );
+	}
+
+	public function test_core_blocks_as_the_editor_saves_them_need_no_approval() {
+		$fixtures = glob( dirname( __DIR__, 2 ) . '/gutenberg/test/integration/fixtures/blocks/*.serialized.html' );
+		if ( ! is_array( $fixtures ) || count( $fixtures ) < 300 ) {
+			$this->markTestSkipped( 'The Gutenberg copy has no block fixtures.' );
+		}
+
+		$held = array();
+		foreach ( $fixtures as $fixture ) {
+			/*
+			 * The fixtures keep their media inside the address (`data:`),
+			 * which the filter removes. A saved post names a file.
+			 */
+			$markup = preg_replace( '~data:(?:image|audio|video)/[^"\')]*~', 'https://example.com/media.bin', file_get_contents( $fixture ) );
+			foreach ( WP_Intent_Log_Engine::blocks_to_specs( parse_blocks( $markup ), self::$post_id, array( 9 ) ) as $spec ) {
+				$intent = array(
+					'intentId' => 'fixture',
+					'type'     => 'insert_block',
+					'payload'  => array(
+						'block'          => $spec,
+						'parentId'       => null,
+						'afterSiblingId' => null,
+					),
+				);
+				if ( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ) ) {
+					$held[] = basename( $fixture, '.serialized.html' );
+					break;
+				}
+			}
+		}
+
+		/*
+		 * The filter removes every attribute of the `<object>` that shows a
+		 * PDF, so a File block with the preview on is held, and rightly. A
+		 * new name in this list is a core block an author cannot add.
+		 */
+		$this->assertSame(
+			array(
+				'core__file__deprecated-4',
+				'core__file__pdf-preview',
+				'core__file__pdf-preview__deprecated-1',
+			),
+			$held
+		);
+	}
+
 	public function test_classic_content_syncs_as_freeform_and_materializes_bare() {
 		// A post mixing a block with a CLASSIC (comment-less) run.
 		$post_id = self::factory()->post->create(

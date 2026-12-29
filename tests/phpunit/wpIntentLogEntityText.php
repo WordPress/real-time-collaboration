@@ -399,6 +399,47 @@ class Tests_Collaboration_WpIntentLogEntityText extends WP_UnitTestCase {
 		$this->assertSame( 'Text', self::head( $room )['entity']['fields']['excerpt']['text'] );
 	}
 
+	/**
+	 * Text an author types into the excerpt. The filter writes `&` and
+	 * `<` another way and removes nothing from the first group.
+	 *
+	 * @return array[] The typed text, whether it is held.
+	 */
+	public static function data_plain_text_from_an_author(): array {
+		return array(
+			'an &'                          => array( ' Salt & pepper', false ),
+			'a < and a >'                   => array( ' 1 < 2 and 3 > 2', false ),
+			'an address with &'             => array( ' https://example.com/?a=1&b=2', false ),
+			'a tag the filter allows'       => array( " <em class='x'>more</em><br />", false ),
+			'a tag with an event attribute' => array( ' <em onclick="x()">more</em>', true ),
+			'an image with an event'        => array( ' <img src=x onerror=alert(1)>', true ),
+			'a link with a script URL'      => array( ' <a href="javascript:alert(1)">more</a>', true ),
+			'a link with its address twice' => array( ' <a href="x" href="javascript:alert(1)">more</a>', true ),
+			'a tag that does not end'       => array( ' <img src=x onerror=alert(1) ', true ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_plain_text_from_an_author
+	 *
+	 * @param string $typed The typed text.
+	 * @param bool   $held  Whether the edit is held.
+	 */
+	public function test_plain_text_is_held_only_when_the_filter_removes_something( string $typed, bool $held ) {
+		list( $room ) = self::open_room( array( 'post_excerpt' => 'Text' ) );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
+		$edit   = self::text_edit( 'typed', 'excerpt', WP_Intent_Log_Text_Ops::change_ops( 4, 0, $typed ) );
+		$answer = self::engine()->handle_updates( $room, 201, 0, array( $edit ), array() );
+
+		if ( $held ) {
+			$this->assertSame( 'requires-approval', self::verdict( $answer, 'typed' )['reason'] ?? null );
+			$this->assertSame( 'Text', self::head( $room )['entity']['fields']['excerpt']['text'] );
+		} else {
+			$this->assertSame( 'applied', self::verdict( $answer, 'typed' )['status'] );
+			$this->assertSame( 'Text' . $typed, self::head( $room )['entity']['fields']['excerpt']['text'] );
+		}
+	}
+
 	public function test_plain_text_allows_safe_edits_and_respects_unfiltered_html() {
 		list( $room ) = self::open_room( array( 'post_excerpt' => 'Text' ) );
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
