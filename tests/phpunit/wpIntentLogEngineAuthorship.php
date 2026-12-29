@@ -737,6 +737,164 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 		$this->assertSame( 3, $by_ben );
 	}
 
+	/**
+	 * Creates a post with two paragraphs, each "Hello world", and returns
+	 * its room and the paragraphs' ids.
+	 *
+	 * @return array{string, string, string} Room, first and second block id.
+	 */
+	private function make_room_of_two(): array {
+		$paragraph = "<!-- wp:paragraph -->\n<p>Hello world</p>\n<!-- /wp:paragraph -->";
+		$post_id   = self::factory()->post->create(
+			array(
+				'post_author'  => self::$ana,
+				'post_content' => $paragraph . "\n\n" . $paragraph,
+			)
+		);
+
+		return array(
+			'postType/post:' . $post_id,
+			WP_Intent_Log_Planner::genesis_sync_id( $post_id, 0, array( 0 ) ),
+			WP_Intent_Log_Planner::genesis_sync_id( $post_id, 0, array( 1 ) ),
+		);
+	}
+
+	/**
+	 * Sends several edits in one request and returns their ids and the
+	 * server's answers.
+	 *
+	 * @param string  $room    Room.
+	 * @param int     $user_id The user.
+	 * @param int     $base    The position the edits were made at.
+	 * @param array[] $edits   The edits: `type`, `payload` and more fields.
+	 * @return array{string[], string[]} The edits' ids and their verdicts.
+	 */
+	private function send_together( string $room, int $user_id, int $base, array $edits ): array {
+		wp_set_current_user( $user_id );
+		$ids  = array();
+		$rows = array();
+		foreach ( $edits as $edit ) {
+			$id     = wp_generate_uuid4();
+			$ids[]  = $id;
+			$rows[] = array(
+				'type' => WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
+				'data' => wp_json_encode(
+					array_merge(
+						array(
+							'intentId' => $id,
+							'baseSeq'  => $base,
+							'txnId'    => $id,
+						),
+						$edit
+					)
+				),
+			);
+		}
+		$result = self::engine()->handle_updates( $room, 300 + $user_id, 0, $rows, array() );
+		$this->assertIsArray( $result );
+
+		return array( $ids, wp_list_pluck( $result['verdicts'], 'status' ) );
+	}
+
+	/**
+	 * A text edit of a paragraph, for send_together().
+	 *
+	 * @param string $block_id The paragraph.
+	 * @param array  $ops      The steps.
+	 * @param array  $extra    More fields of the edit.
+	 * @return array The edit.
+	 */
+	private static function text_edit( string $block_id, array $ops, array $extra = array() ): array {
+		return array_merge(
+			array(
+				'type'    => 'edit_text',
+				'payload' => array(
+					'syncId' => $block_id,
+					'field'  => 'content',
+					'ops'    => $ops,
+				),
+			),
+			$extra
+		);
+	}
+
+	/**
+	 * Sets a word that Ben typed aside for review in each given
+	 * paragraph, and returns the edits' ids: Ana removes "world" while
+	 * Ben types inside it. Each paragraph is "Hello " afterwards.
+	 *
+	 * @param string   $room  Room.
+	 * @param string[] $words Block id => the word Ben types there.
+	 * @return string[] The ids of Ben's set-aside edits, in that order.
+	 */
+	private function hold_bens_words_in( string $room, array $words ): array {
+		$removals = array();
+		$typed    = array();
+		foreach ( $words as $block_id => $word ) {
+			$removals[] = self::text_edit( $block_id, array( array( 'retain' => 6 ), array( 'delete' => 5 ) ) );
+			$typed[]    = self::text_edit( $block_id, array( array( 'retain' => 8 ), array( 'insert' => $word ) ) );
+		}
+
+		self::engine()->head_seq( $room );
+		list( , $first )       = $this->send_together( $room, self::$ana, 0, $removals );
+		list( $held, $second ) = $this->send_together( $room, self::$ben, 0, $typed );
+		$this->assertSame( array_fill( 0, count( $words ), 'applied' ), $first );
+		$this->assertSame( array_fill( 0, count( $words ), 'held' ), $second );
+
+		return $held;
+	}
+
+	/**
+	 * How many units of a room's newest record each user wrote, over
+	 * all paragraphs.
+	 *
+	 * @param string $room Room.
+	 * @return array<int, int> User id => units.
+	 */
+	private static function units_by_user( string $room ): array {
+		$units  = array();
+		$record = self::engine()->authorship_at( $room, (int) self::engine()->head_seq( $room ) );
+		foreach ( $record['blocks'] as $block ) {
+			foreach ( $block['fields']['content'] as $run ) {
+				if ( empty( $run['removed'] ) ) {
+					$units[ $run['by'] ] = ( $units[ $run['by'] ] ?? 0 ) + $run['len'];
+				}
+			}
+		}
+
+		return $units;
+	}
+
+	public function test_an_edit_in_several_parts_gives_a_set_aside_text_once() {
+		list( $room, $first, $second ) = $this->make_room_of_two();
+		list( $held )                  = $this->hold_bens_words_in( $room, array( $first => 'cat' ) );
+
+		// One edit of Ana's inserts "cat" into both paragraphs. Ben
+		// wrote it once.
+		$insert               = array( array( 'insert' => 'cat' ) );
+		$edit                 = self::text_edit( $first, $insert, array( 'accepts' => array( $held ) ) );
+		$edit['payloadParts'] = array(
+			$edit['payload'],
+			array_merge( $edit['payload'], array( 'syncId' => $second ) ),
+		);
+		list( , $answers )    = $this->send_together( $room, self::$ana, 1, array( $edit ) );
+		$this->assertSame( array( 'applied' ), $answers );
+
+		$stored = self::newest_edit( $room );
+		$this->assertCount( 2, $stored['payloadParts'] );
+		$this->assertSame(
+			array(
+				'by'    => self::$ben,
+				'texts' => array( 'cat' ),
+			),
+			$stored['credit']
+		);
+
+		$units = self::units_by_user( $room );
+		$this->assertSame( 3, $units[ self::$ben ] );
+		$this->assertSame( 3, $units[ self::$ana ] );
+	}
+
 	public function test_a_tab_cannot_send_the_credit_itself() {
 		list( , $room, $block_id ) = $this->make_room();
 

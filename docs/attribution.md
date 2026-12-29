@@ -459,7 +459,8 @@ What `credit` covers:
 
 With this stamp, an edit that inserts "a red cat sat" gives 7 units to
 user 12 and 6 units to the reviewer. Each set-aside text is credited
-once per request. When two edits of a request name lists that share an
+once per request, also when one edit inserts it in two places (an edit
+in several parts). When two edits of a request name lists that share an
 item (`[ "a" ]` and `[ "a", "b" ]`), the item counts for the first list
 only.
 

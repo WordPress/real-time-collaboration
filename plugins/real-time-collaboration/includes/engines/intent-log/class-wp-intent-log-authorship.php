@@ -194,6 +194,9 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 *     // user 12's.
 		 *     array( 'by' => 12, 'whole' => true )
 		 *
+		 * Each text of the credit is given once per edit, also when the
+		 * edit has several parts (`payloadParts`).
+		 *
 		 * @since n.e.x.t
 		 *
 		 * @param array $record The record before the edit.
@@ -202,17 +205,40 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 * @return array The record after the edit.
 		 */
 		public static function apply_intent( array $record, array $doc, array $intent ): array {
-			if ( isset( $intent['payloadParts'] ) ) {
-				// One part at a time. Each part touches its own block.
-				foreach ( WP_Intent_Log_Document::payload_part_intents( $intent ) as $part ) {
-					$record = self::apply_intent( $record, $doc, $part );
+			// The writer's texts that no part of the edit has been
+			// given yet.
+			$texts  = array();
+			$credit = $intent['credit'] ?? null;
+			if ( is_array( $credit ) && is_array( $credit['texts'] ?? null ) ) {
+				$texts = $credit['texts'];
+			}
+
+			// One part at a time. Each part touches its own block.
+			foreach ( WP_Intent_Log_Document::payload_part_intents( $intent ) as $part ) {
+				$record = self::apply_part( $record, $doc, $part, $texts );
+				if ( isset( $intent['payloadParts'] ) ) {
 					$result = WP_Intent_Log_Document::apply_intent( $doc, $part );
 					$doc    = $result['doc'];
 				}
-
-				return $record;
 			}
 
+			return $record;
+		}
+
+		/**
+		 * The record after one part of an edit. An edit that was not
+		 * divided has one part: itself.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array    $record The record before the part.
+		 * @param array    $doc    The document before the part.
+		 * @param array    $intent The edit, with the part as its payload.
+		 * @param string[] $texts  The texts of the edit's `credit` that
+		 *                         are not given yet (by reference).
+		 * @return array The record after the part.
+		 */
+		private static function apply_part( array $record, array $doc, array $intent, array &$texts ): array {
 			$user = self::user_of( $intent['authorTabId'] ?? null );
 			// What the sender adds. `$whole` is the mark of the edit
 			// itself (a block added, a setting changed) and `$write`
@@ -233,10 +259,6 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 				);
 				if ( ! empty( $credit['whole'] ) ) {
 					$whole = $credited;
-				}
-				$texts = array();
-				if ( is_array( $credit['texts'] ?? null ) ) {
-					$texts = $credit['texts'];
 				}
 				$write = static function ( string $text ) use ( $mark, $credited, &$texts ): array {
 					return self::credited_runs( $text, $mark, $credited, $texts );
