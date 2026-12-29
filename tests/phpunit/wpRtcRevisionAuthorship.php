@@ -427,6 +427,64 @@ class Tests_Collaboration_WpRtcRevisionAuthorship extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_a_title_someone_changed_in_the_room_is_not_credited_to_the_saver() {
+		list( $post_id, $room ) = $this->make_room();
+
+		// Ana changes only the title, in the room.
+		wp_set_current_user( self::$ana );
+		$result = self::engine()->handle_updates(
+			$room,
+			300 + self::$ana,
+			0,
+			array(
+				array(
+					'type' => WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
+					'data' => wp_json_encode(
+						array(
+							'intentId' => wp_generate_uuid4(),
+							'baseSeq'  => 0,
+							'type'     => 'edit_text',
+							'payload'  => array(
+								'syncId' => WP_Intent_Log_Document::ENTITY_ID,
+								'field'  => 'title',
+								'ops'    => WP_Intent_Log_Text_Ops::change_ops( 7, 0, ' world' ),
+							),
+						)
+					),
+				),
+			),
+			array()
+		);
+		$this->assertSame( 'applied', $result['verdicts'][0]['status'] );
+
+		// Ben saves that title and names no position. The blocks are the
+		// same at the save before and at the newest position, and only
+		// the newest position has the saved title.
+		wp_set_current_user( self::$ben );
+		$request = new WP_REST_Request( 'POST', '/wp/v2/posts/' . $post_id );
+		$request->set_header( 'Content-Type', 'application/json' );
+		$request->set_body(
+			wp_json_encode(
+				array(
+					'title'   => 'A title world',
+					'content' => self::engine()->materialize( $room ),
+				)
+			)
+		);
+		$this->assertSame( 200, rest_get_server()->dispatch( $request )->get_status() );
+
+		$record = wp_rtc_get_revision_authorship( self::newest_revision( $post_id ) );
+		$this->assertSame( 1, $record['seq'] );
+		$this->assertTrue( $record['exact'] );
+		$this->assertSame(
+			array(
+				'by'  => self::$ana,
+				'new' => true,
+			),
+			$record['props']['title']
+		);
+	}
+
 	public function test_a_tab_that_is_behind_saves_a_record_without_changes() {
 		list( $post_id, $room, $block_id ) = $this->make_room();
 
@@ -792,10 +850,10 @@ class Tests_Collaboration_WpRtcRevisionAuthorship extends WP_UnitTestCase {
 		$this->type( $room, self::$ana, $block_id, ' one' );
 
 		$seen   = array();
-		$listen = static function ( $revision_id, $record, $json, $recorded_post_id ) use ( &$seen ) {
-			$seen[] = array( $revision_id, $record['seq'], $json, $recorded_post_id );
+		$listen = static function ( $revision_id, $record, $json, $recorded_post_id, $replaces ) use ( &$seen ) {
+			$seen[] = array( $revision_id, $record['seq'], $json, $recorded_post_id, $replaces );
 		};
-		add_action( 'wp_rtc_authorship_recorded', $listen, 10, 4 );
+		add_action( 'wp_rtc_authorship_recorded', $listen, 10, 5 );
 
 		try {
 			$revision_id = $this->save( $post_id, self::$ana, self::engine()->materialize( $room ), 1 );
@@ -804,9 +862,69 @@ class Tests_Collaboration_WpRtcRevisionAuthorship extends WP_UnitTestCase {
 		}
 
 		$this->assertSame(
-			array( array( $revision_id, 1, get_metadata( 'post', $revision_id, WP_RTC_Revision_Authorship::META_KEY, true ), $post_id ) ),
+			array( array( $revision_id, 1, get_metadata( 'post', $revision_id, WP_RTC_Revision_Authorship::META_KEY, true ), $post_id, false ) ),
 			$seen
 		);
+	}
+
+	public function test_the_action_says_when_a_restore_replaces_the_record_of_its_save() {
+		list( $post_id, $room, $block_id ) = $this->make_room();
+		$this->type( $room, self::$ana, $block_id, ' from Ana' );
+		$old = $this->save( $post_id, self::$ana, self::engine()->materialize( $room ), 1 );
+		$this->type( $room, self::$ben, $block_id, ' and Ben' );
+		$this->save( $post_id, self::$ben, self::engine()->materialize( $room ), 2 );
+
+		$seen   = array();
+		$listen = static function ( $revision_id, $record, $json, $recorded_post_id, $replaces ) use ( &$seen ) {
+			$seen[] = array( $revision_id, isset( $record['restoredFrom'] ), $replaces );
+		};
+		add_action( 'wp_rtc_authorship_recorded', $listen, 10, 5 );
+
+		try {
+			wp_set_current_user( self::$ben );
+			wp_restore_post_revision( $old );
+		} finally {
+			remove_action( 'wp_rtc_authorship_recorded', $listen );
+		}
+
+		// The record of the save first, then the one that takes its
+		// place, marked as such.
+		$restored = self::newest_revision( $post_id );
+		$this->assertSame(
+			array(
+				array( $restored, false, false ),
+				array( $restored, true, true ),
+			),
+			$seen
+		);
+	}
+
+	public function test_a_restore_writes_no_record_while_recording_is_off() {
+		list( $post_id, $room, $block_id ) = $this->make_room();
+		$this->type( $room, self::$ana, $block_id, ' from Ana' );
+		$old = $this->save( $post_id, self::$ana, self::engine()->materialize( $room ), 1 );
+		$this->type( $room, self::$ben, $block_id, ' and Ben' );
+		$this->save( $post_id, self::$ben, self::engine()->materialize( $room ), 2 );
+
+		$fired  = 0;
+		$listen = static function () use ( &$fired ) {
+			++$fired;
+		};
+		add_filter( 'wp_rtc_record_authorship', '__return_false' );
+		add_action( 'wp_rtc_authorship_recorded', $listen );
+
+		try {
+			wp_set_current_user( self::$ben );
+			wp_restore_post_revision( $old );
+		} finally {
+			remove_filter( 'wp_rtc_record_authorship', '__return_false' );
+			remove_action( 'wp_rtc_authorship_recorded', $listen );
+		}
+
+		$restored = self::newest_revision( $post_id );
+		$this->assertNotSame( $old, $restored );
+		$this->assertNull( wp_rtc_get_revision_authorship( $restored ) );
+		$this->assertSame( 0, $fired );
 	}
 
 	public function test_a_restored_revision_keeps_who_wrote_it_and_names_who_restored() {

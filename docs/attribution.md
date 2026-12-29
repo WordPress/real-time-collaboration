@@ -198,15 +198,22 @@ record is written:
 ```php
 add_action(
 	'wp_rtc_authorship_recorded',
-	function ( $revision_id, $record, $json, $post_id ) {
+	function ( $revision_id, $record, $json, $post_id, $replaces ) {
 		// $json is the record as stored. Its SHA-256 is the `prev.hash`
 		// of the post's next record.
-		my_audit_log_append( $post_id, $revision_id, $json );
+		my_audit_log_append( $post_id, $revision_id, $json, $replaces );
 	},
 	10,
-	4
+	5
 );
 ```
+
+The action fires twice for a restored revision. WordPress restores a
+revision by saving the post, so the record of that save is written
+first. The record with the restored revision's writers then takes its
+place, and `$replaces` is true. A log that only adds entries keeps
+both: the entry with `$replaces` is the record of that revision, and it
+is the one the post's next record names in `prev`.
 
 ## How a save works
 
@@ -237,6 +244,13 @@ The first position where the room's blocks equal the saved blocks is
 used, and the record says `"exact": true`. When none does, the position
 with the smallest difference is used, the difference is credited to
 the saver, and the record says `"exact": false`.
+
+The blocks are compared first. Between positions whose blocks differ
+from the saved blocks by the same amount, the one where fewer of the
+saved title and excerpt differ is used. So when someone changes only
+the title in the room and another person saves it without naming a
+position, the title stays with the person who changed it. `exact` is
+about the blocks alone.
 
 An example of why. Ben types a paragraph. Ana saves the post and names
 position 0, from before Ben typed. If the named position were trusted,
@@ -284,7 +298,9 @@ Special cases:
 - **Restoring a revision.** WordPress makes a new revision with the old
   content. The new revision gets the old revision's runs, with
   `restoredFrom`, `restoredBy` and `"changes": false`. This happens
-  only when the old record's `contentHash` fits the restored content.
+  only when the old record's `contentHash` fits the restored content,
+  and only when the save that the restore makes got a record itself. A
+  post with no room, or a room with the record turned off, gets none.
 - **Revisions turned off.** No record is written. The working record is
   still kept, so the first revision after they are turned on covers
   everything since the last one.
@@ -426,7 +442,9 @@ other person's, so the record credits them:
 4. The record stores the credited text as
    `{ "by": writer, "via": reviewer }`.
 5. The review items are closed as accepted in the same request. An item
-   gives credit once.
+   gives credit once. An edit that the server throws away
+   (`discarded`) puts nothing into the post, so it gets no credit and
+   its items stay open.
 
 What `credit` covers:
 
@@ -442,7 +460,9 @@ What `credit` covers:
 
 With this stamp, an edit that inserts "a red cat sat" gives 7 units to
 user 12 and 6 units to the reviewer. Each set-aside text is credited
-once per request.
+once per request. When two edits of a request name lists that share an
+item (`[ "a" ]` and `[ "a", "b" ]`), the item counts for the first list
+only.
 
 The words in the edit are what counts, not the `accepts` mark. A tab
 that names a review item on an edit with other text gets no credit for
@@ -468,9 +488,13 @@ add_filter( 'wp_rtc_record_authorship', '__return_false' );
 ```
 
 It receives the room's name as its second argument. While it is off, no
-record is stored with checkpoints and none is written on revisions. A
-room that was not recorded for a while starts again from "unknown" for
-the text it holds then.
+record is stored with checkpoints and none is written on revisions,
+also not for a restored revision. A room that was not recorded for a
+while starts again from "unknown" for the text it holds then: the room
+remembers the position of the newest edit it stored while the record
+was off (`intent_log_unrecorded_seq`), and everything it held there is
+by user `0`. The edits stored in that time are never credited, also
+when the record is turned on again before the next checkpoint.
 
 Deleting the plugin deletes every record (`uninstall.php`), in batches
 of 1,000 rows. Deactivating it does not.

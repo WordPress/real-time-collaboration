@@ -289,11 +289,17 @@ if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 				return;
 			}
 
+			// The save itself wrote no record: recording is off, or the
+			// post has no room. A restore then writes none either.
+			$own = self::get( $new_id );
+			if ( null === $own ) {
+				return;
+			}
+
 			// The position and exactness of the save itself, when it was
 			// matched to the room.
 			$head = array( 'exact' => false );
-			$own  = self::get( $new_id );
-			if ( null !== $own && isset( $own['seq'] ) ) {
+			if ( isset( $own['seq'] ) ) {
 				$head = array(
 					'seq'   => (int) $own['seq'],
 					'head'  => (int) ( $own['head'] ?? $own['seq'] ),
@@ -686,6 +692,12 @@ if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 			 * revision. A site that keeps its audit records outside
 			 * WordPress copies them from here.
 			 *
+			 * It fires twice for a restored revision. WordPress restores
+			 * by saving the post, so the record of that save is written
+			 * first, and the record with the restored revision's writers
+			 * then takes its place. The second time `$replaces` is true:
+			 * keep that record for the revision and drop the first.
+			 *
 			 * @since n.e.x.t
 			 *
 			 * @param int    $revision_id The revision.
@@ -693,8 +705,11 @@ if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 			 *                            wp_rtc_get_revision_authorship() gives it.
 			 * @param string $json        The record as it is stored.
 			 * @param int    $post_id     The post.
+			 * @param bool   $replaces    Whether the record takes the place
+			 *                            of one that was written for this
+			 *                            revision before.
 			 */
-			do_action( 'wp_rtc_authorship_recorded', $revision_id, $record, $json, (int) $revision->post_parent );
+			do_action( 'wp_rtc_authorship_recorded', $revision_id, $record, $json, (int) $revision->post_parent, null !== $own );
 
 			return $record;
 		}
