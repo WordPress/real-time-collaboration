@@ -264,6 +264,49 @@ describes them as protocol 6 sends them:
   of the edit's own type, beside the payload as it was made. The server
   stores rows it adjusts itself the same way.
 
+- **Credit for an accepted review item.** A reviewer's tab writes an
+  accepted review item into the post as ordinary edits. When the
+  reviewer changed nothing, each of those edits names the items it
+  applies:
+
+  ```json
+  { "type": "edit_text", "payload": { "…": "…" }, "baseSeq": 41,
+    "accepts": [ "<heldEditId>" ] }
+  ```
+
+  `accepts` is a list of 1 to 64 edit ids. One that is not such a list
+  makes the edit `invalid-payload`. A tab that applies more than 64
+  items with one edit sends the edit without `accepts`, and the edit is
+  then the reviewer's own. The server checks that every id is
+  an open review item, that one other user wrote all of them, and that
+  the sender may accept them. Then it compares the edit with those
+  set-aside edits and adds `credit` to the stored row: that user's id,
+  and what of theirs the edit holds.
+
+  ```json
+  { "credit": { "by": 12, "texts": [ "red cat" ] } }
+  { "credit": { "by": 12, "whole": true } }
+  ```
+
+  `texts` lists the texts the set-aside edits inserted that the edit
+  inserts too. `whole` says the edit makes a block of the same type
+  with the same texts, or the same setting with the same value. An edit that fails the check, or
+  that shares nothing with the set-aside edits, is stored as the
+  sender's own, with no `credit`. A tab never sends `credit`: an edit
+  that carries one is `invalid-payload`.
+
+  An edit that is stored with `credit` also closes the review items it
+  drew from: the server adds a `decided` row with `accepted` for each
+  one in the same request. An item that the edit names and that gave
+  it nothing stays open. An edit that is not `applied` gets no `credit`
+  and closes nothing. The tab's own decision for such an item is
+  answered as `decided` and stores nothing. So a tab sends a decision
+  after the edit that applies its item, or in the same request.
+
+  `credit` changes nothing in the document. It is read only for the
+  record of who wrote what ([attribution.md](attribution.md)). Both
+  fields are optional, so the protocol number did not change.
+
 A tab that speaks an older version is refused (409) and falls back to
 the post lock until it is reloaded. There is no conversion of stored
 edits: a room written under an older protocol is reset to the saved
@@ -355,6 +398,23 @@ The kind says how the stored value is written:
 How the editor shows other people in these fields (a caret in the title,
 an avatar on a field of the sidebar) is in
 [transports.md](transports.md#carets-outside-the-blocks).
+
+## What a tab adds to a save
+
+A save of the post goes to the core REST route, not to the routes
+above. Before it goes out, the tab sends its waiting edits. It also
+adds one field to the save request: the position its editor shows.
+
+```json
+{ "content": "…", "collaboration_seq": 41 }
+```
+
+The saved content is the room at that position plus the tab's own
+edits. The server uses the position to write who wrote what on the
+revision the save makes (`WP_RTC_Revision_Authorship`,
+[attribution.md](attribution.md)). The field changes nothing in the
+save itself. A save without it still gets a record, which is less
+exact. An autosave does not carry it.
 
 ## A writer that is not an editor tab
 

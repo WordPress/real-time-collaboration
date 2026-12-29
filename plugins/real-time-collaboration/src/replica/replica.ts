@@ -203,12 +203,24 @@ interface OutgoingEntry {
 	 * built for each request.
 	 */
 	edit?: IntentEnvelope;
+	/**
+	 * The review items an edit applies as they were, when a reviewer
+	 * accepted them unchanged (see `sentEditUpdate`).
+	 */
+	accepts?: string[];
 	/** Byte length of the update's data. */
 	dataSize: number;
 	/** What the update adds to a request: its JSON form plus a comma. */
 	cost: number;
 	mark: OutgoingMark;
 }
+
+/**
+ * The most review items one edit can name in `accepts`. The server
+ * refuses an edit with a longer list (`MAX_ACCEPTS` in
+ * class-wp-intent-log-engine.php).
+ */
+const MAX_ACCEPTS = 64;
 
 /**
  * The update that carries an edit, without the fields the server can
@@ -221,14 +233,23 @@ interface OutgoingEntry {
  *   one. The server gives an edit with no `baseSeq` the one of the edit
  *   before it. The first edit of a request always states its own.
  *
+ * It also carries `accepts`, when the edit applies review items that
+ * a reviewer accepted as they were: the ids of those items. The server
+ * checks them and credits the edit's content to the person who wrote
+ * the items (see docs/attribution.md). The core does not know the field.
+ * A list longer than the server takes is left out: the edit is then the
+ * reviewer's own, which is better than an edit the server refuses.
+ *
  * @param intent          The edit, as the core holds it.
  * @param previousBaseSeq The `baseSeq` of the edit before it in the
  *                        request, or null when it is the first.
+ * @param accepts         The review items the edit applies, if any.
  * @return The update to send.
  */
 function sentEditUpdate(
 	intent: IntentEnvelope,
-	previousBaseSeq: number | null
+	previousBaseSeq: number | null,
+	accepts?: string[]
 ): EngineUpdate {
 	const { intentId, authorTabId: _actorId, baseSeq, txnId, ...rest } = intent;
 	const sent: Record< string, unknown > = { intentId };
@@ -239,6 +260,10 @@ function sentEditUpdate(
 
 	if ( null !== txnId ) {
 		sent.txnId = txnId;
+	}
+
+	if ( accepts && accepts.length > 0 && accepts.length <= MAX_ACCEPTS ) {
+		sent.accepts = accepts;
 	}
 
 	return {
@@ -252,16 +277,20 @@ function sentEditUpdate(
  * that follows another one in a request can be a little shorter than
  * this (see `sentEditUpdate`), so the sizes are never too small.
  *
- * @param intent The edit, as it goes to the server.
+ * @param intent  The edit, as it goes to the server.
+ * @param accepts The review items the edit applies, if any.
  * @return The update, the byte length of its data, and what it adds to a
  *         request.
  */
-function editUpdate( intent: IntentEnvelope ): {
+function editUpdate(
+	intent: IntentEnvelope,
+	accepts?: string[]
+): {
 	update: EngineUpdate;
 	dataSize: number;
 	cost: number;
 } {
-	const update = sentEditUpdate( intent, null );
+	const update = sentEditUpdate( intent, null, accepts );
 
 	return {
 		update,
@@ -384,17 +413,19 @@ export interface Replica {
 	author: (
 		type: string,
 		payload: Record< string, unknown >,
-		options?: { txnId?: string }
+		options?: { txnId?: string; accepts?: string[] }
 	) => IntentEnvelope;
 
 	/**
 	 * Queues edits made on the document the person sees, by code other
 	 * than the editor. Each is made on top of the one before. `shown`
-	 * says the editor shows their content already.
+	 * says the editor shows their content already. `accepts` names the
+	 * review items the edits apply as they were, so the server can
+	 * credit their writer.
 	 */
 	authorHead: (
 		intents: AuthoredEdit[],
-		options?: { txnId?: string; shown?: boolean }
+		options?: { txnId?: string; shown?: boolean; accepts?: string[] }
 	) => IntentEnvelope[];
 
 	/**
@@ -611,7 +642,7 @@ export function createReplica(
 	const addEntry = (
 		entry: Pick<
 			OutgoingEntry,
-			'kind' | 'id' | 'update' | 'dataSize' | 'cost'
+			'kind' | 'id' | 'update' | 'dataSize' | 'cost' | 'accepts'
 		>
 	): void => {
 		outgoing.push( { ...entry, mark: 'not-sent' } );
@@ -665,19 +696,39 @@ export function createReplica(
 	/**
 	 * Adds an edit to the outgoing list.
 	 *
-	 * @param intent The edit.
+	 * @param intent  The edit.
+	 * @param accepts The review items the edit applies, if any.
 	 */
-	const addEdit = ( intent: IntentEnvelope ): void => {
-		const { dataSize, cost } = editUpdate( intent );
+	const addEdit = ( intent: IntentEnvelope, accepts?: string[] ): void => {
+		const { dataSize, cost } = editUpdate( intent, accepts );
 
 		addEntry( {
 			kind: 'intent',
 			id: intent.intentId,
 			update: null,
+			accepts,
 			dataSize,
 			cost,
 		} );
 	};
+
+	/**
+	 * Whether a review decision must wait for an edit that has not been
+	 * sent. The server credits the writer of a review item only while
+	 * the item is open, so the edit that applies the item must reach the
+	 * server before the decision that closes it, or together with it.
+	 *
+	 * @param entry An entry of the outgoing list.
+	 * @return Whether an unsent edit applies the item the entry decides.
+	 */
+	const waitsForEdit = ( entry: OutgoingEntry ): boolean =>
+		'decided' === entry.kind &&
+		outgoing.some(
+			( other ) =>
+				'intent' === other.kind &&
+				'not-sent' === other.mark &&
+				true === other.accepts?.includes( entry.id )
+		);
 
 	/**
 	 * Adds a review decision or a cancellation to the outgoing list.
@@ -1608,7 +1659,7 @@ export function createReplica(
 
 					// Usually the editor has yet to show this edit.
 					authorIntent( current, intent, true === options.shown );
-					addEdit( intent );
+					addEdit( intent, options.accepts );
 
 					return intent;
 				} );
@@ -1657,7 +1708,7 @@ export function createReplica(
 			}
 
 			together( () => {
-				authored.forEach( addEdit );
+				authored.forEach( ( intent ) => addEdit( intent ) );
 				afterCore();
 				events.change();
 			} );
@@ -1697,7 +1748,7 @@ export function createReplica(
 			);
 
 			together( () => {
-				authored.forEach( addEdit );
+				authored.forEach( ( intent ) => addEdit( intent ) );
 				afterCore();
 				events.change();
 			} );
@@ -1799,6 +1850,9 @@ export function createReplica(
 			const groupMayOpen = mayOpenGroup();
 			const group: OutgoingEntry[] = [];
 			let groupClosed = false;
+			// Review decisions and cancellations that fit. They are
+			// taken after the group is settled (see `waitsForEdit`).
+			const messages: OutgoingEntry[] = [];
 
 			for ( const entry of outgoing ) {
 				if ( 'in-flight' === entry.mark || 'refused' === entry.mark ) {
@@ -1837,8 +1891,7 @@ export function createReplica(
 					continue;
 				}
 
-				entry.mark = 'in-flight';
-				taken.push( entry );
+				messages.push( entry );
 			}
 
 			if ( groupClosed && group.length > 0 ) {
@@ -1868,13 +1921,32 @@ export function createReplica(
 				}
 			}
 
+			const sent = new Set( group );
+
+			for ( const entry of messages ) {
+				const waits =
+					'decided' === entry.kind &&
+					outgoing.some(
+						( other ) =>
+							'intent' === other.kind &&
+							'not-sent' === other.mark &&
+							! sent.has( other ) &&
+							true === other.accepts?.includes( entry.id )
+					);
+
+				if ( ! waits ) {
+					entry.mark = 'in-flight';
+					taken.push( entry );
+				}
+			}
+
 			if ( group.length > 0 ) {
 				// The core stamps each edit with this tab's position.
 				const members = takeToSend( current, group.length );
 
 				members.forEach( ( member, index ) => {
 					const entry = group[ index ];
-					const sized = editUpdate( member );
+					const sized = editUpdate( member, entry.accepts );
 
 					entry.update = sized.update;
 					entry.edit = member;
@@ -1903,7 +1975,11 @@ export function createReplica(
 
 				if ( entry.edit.baseSeq === previousBaseSeq ) {
 					updates.push(
-						sentEditUpdate( entry.edit, previousBaseSeq )
+						sentEditUpdate(
+							entry.edit,
+							previousBaseSeq,
+							entry.accepts
+						)
 					);
 				} else {
 					updates.push( entry.update );
@@ -1926,8 +2002,12 @@ export function createReplica(
 					return false;
 				}
 
-				// A new edit waits for the answer to the group before it.
-				return 'intent' !== entry.kind || mayOpenGroup();
+				// A new edit waits for the answer to the group before it,
+				// and so does a decision that must not pass it.
+				return (
+					( 'intent' !== entry.kind && ! waitsForEdit( entry ) ) ||
+					mayOpenGroup()
+				);
 			} ),
 
 		getUnansweredUpdates: () => {
@@ -1950,7 +2030,7 @@ export function createReplica(
 					return [];
 				}
 
-				return [ editUpdate( intent ).update ];
+				return [ editUpdate( intent, entry.accepts ).update ];
 			} );
 		},
 

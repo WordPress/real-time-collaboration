@@ -335,8 +335,15 @@ export function createReviewDecisions(
 	 * @param record  The record.
 	 * @param content The replacement, as saved block markup. Empty content
 	 *                removes the blocks.
+	 * @param accepts The set-aside edits the content applies as they
+	 *                were, when the reviewer changed nothing. The server
+	 *                credits the edits to their writer.
 	 */
-	const authorReplacement = ( record: ConflictRecord, content: string ) => {
+	const authorReplacement = (
+		record: ConflictRecord,
+		content: string,
+		accepts?: string[]
+	) => {
 		const doc = session.getDocument();
 
 		if ( ! doc ) {
@@ -398,6 +405,7 @@ export function createReviewDecisions(
 		options.onAuthored(
 			session.authorHead( derived.intents, {
 				txnId: globalThis.crypto.randomUUID(),
+				accepts,
 			} )
 		);
 	};
@@ -419,6 +427,15 @@ export function createReviewDecisions(
 		 * content, so the reviewer can put it back by hand.
 		 */
 		const { type, payload } = proposal.intent;
+		// The new edit is the set-aside one made again, so its content
+		// is credited to the person who wrote that one.
+		const authorAgain = (
+			editType: string,
+			editPayload: Record< string, unknown >
+		) =>
+			session.author( editType, editPayload, {
+				accepts: [ heldEditId ],
+			} );
 		const doc = session.getDocument();
 		const syncId = textOf( payload.syncId ) ?? '';
 		const field = textOf( payload.field ) ?? 'content';
@@ -453,7 +470,7 @@ export function createReviewDecisions(
 
 		if ( restoredText ) {
 			if ( holder ) {
-				session.author( 'edit_text', {
+				authorAgain( 'edit_text', {
 					syncId,
 					field,
 					ops: changeOps(
@@ -466,7 +483,7 @@ export function createReviewDecisions(
 				// The block is gone, so the text gets a paragraph of its
 				// own. A text field of the post that the room does not
 				// have has no place to put the text.
-				session.author( 'insert_block', {
+				authorAgain( 'insert_block', {
 					block: {
 						syncId: mintSyncId(),
 						blockType: 'core/paragraph',
@@ -479,7 +496,7 @@ export function createReviewDecisions(
 		} else if ( 'set_attr' === type && block ) {
 			const key = textOf( payload.key ) ?? '';
 
-			session.author( 'set_attr', {
+			authorAgain( 'set_attr', {
 				syncId,
 				key,
 				value: payload.value,
@@ -488,13 +505,13 @@ export function createReviewDecisions(
 		} else if ( 'set_property' === type && doc ) {
 			const name = textOf( payload.name ) ?? '';
 
-			session.author( 'set_property', {
+			authorAgain( 'set_property', {
 				name,
 				value: payload.value,
 				seenVersion: doc.propVersions?.[ name ] ?? 0,
 			} );
 		} else if ( restoredFormats.length > 0 ) {
-			session.author( 'edit_text', {
+			authorAgain( 'edit_text', {
 				syncId,
 				field,
 				ops: restoredFormats,
@@ -526,7 +543,7 @@ export function createReviewDecisions(
 				afterSiblingId = doc.root.at( -1 )?.syncId ?? null;
 			}
 
-			session.author( 'insert_block', {
+			authorAgain( 'insert_block', {
 				block: withNewIds( payload.block ),
 				parentId,
 				afterSiblingId,
@@ -572,6 +589,14 @@ export function createReviewDecisions(
 					return 'resolved';
 				}
 
+				// The proposed side, unchanged: the edits are the writer's
+				// words, and the server credits them to the writer.
+				let accepts: string[] | undefined;
+
+				if ( decision.content === record.conflict.proposed ) {
+					accepts = memberIds;
+				}
+
 				if ( doc && kind && undefined !== record.property ) {
 					// A text field of the post is brought to the chosen
 					// text by the edits that change the current text into
@@ -598,7 +623,7 @@ export function createReviewDecisions(
 							intents
 						);
 					}
-					session.authorHead( edits );
+					session.authorHead( edits, { accepts } );
 				} else if ( undefined !== record.property ) {
 					const original =
 						record.members.at( -1 )?.intent.payload.value;
@@ -613,16 +638,20 @@ export function createReviewDecisions(
 						}
 					}
 
-					session.author( 'set_property', {
-						name: record.property,
-						value,
-						seenVersion:
-							session.getDocument()?.propVersions?.[
-								record.property
-							] ?? 0,
-					} );
+					session.author(
+						'set_property',
+						{
+							name: record.property,
+							value,
+							seenVersion:
+								session.getDocument()?.propVersions?.[
+									record.property
+								] ?? 0,
+						},
+						{ accepts }
+					);
 				} else {
-					authorReplacement( record, decision.content );
+					authorReplacement( record, decision.content, accepts );
 				}
 			}
 

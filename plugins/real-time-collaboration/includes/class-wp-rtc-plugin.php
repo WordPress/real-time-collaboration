@@ -151,7 +151,12 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 			require_once $engines . 'intent-log/class-wp-intent-log-rich-text.php';
 			require_once $engines . 'intent-log/class-wp-intent-log-engine.php';
 			require_once $engines . 'intent-log/class-wp-intent-log-document-diff.php';
+			require_once $engines . 'intent-log/class-wp-intent-log-authorship.php';
+			require_once $engines . 'intent-log/class-wp-intent-log-room-authorship.php';
 			require_once $engines . 'intent-log/class-wp-intent-log-base-seq-preflight.php';
+
+			// Who wrote what, saved with each revision.
+			require_once $server . 'class-wp-rtc-revision-authorship.php';
 
 			$transports = WP_RTC_PATH . 'includes/transports/';
 			require_once $transports . 'class-wp-rtc-connection.php';
@@ -212,6 +217,7 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 			add_filter( 'wp_rtc_tab_list_backend', array( $this, 'filter_tab_list_backend' ) );
 			add_filter( 'wp_rtc_engines', array( $this, 'register_engines' ), 10, 2 );
 			WP_Intent_Log_Base_Seq_Preflight::register();
+			WP_RTC_Revision_Authorship::register();
 			add_filter( 'wp_rtc_transports', array( $this, 'register_transports' ), 10, 3 );
 			add_filter( 'wp_rtc_transport_client_config', array( $this, 'filter_transport_client_config' ), 10, 2 );
 			add_action( 'enqueue_block_editor_assets', array( $this, 'enqueue_editor_assets' ) );

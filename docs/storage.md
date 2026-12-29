@@ -35,6 +35,8 @@ with an underscore belong to the storage:
 | `generation` | The id of the room's first row; changes on every reset, so clients start over. |
 | `intent_log_checkpoint`, `intent_log_floor` | intent-log's latest full copy of the document (a checkpoint, saved every so often so older rows can be deleted) and the oldest row still kept (the floor). |
 | `intent_log_protocol` | The intent-log protocol version the room was written with. It is stored just before the room's first row. A room that has rows and a lower number, or no number, is reset to the saved post the next time it is opened. |
+| `intent_log_authorship` | intent-log's working record of who wrote what, as it is at the position where the room's stored history starts, with that position. One per room. Written when a room starts and at each checkpoint. See [attribution.md](attribution.md). |
+| `intent_log_saved_seq` | The position of the newest save that made a revision, or 0 for a room that was just made from the saved post. The working record forgets removed text there, and nothing before it counts as newly added. |
 
 The advisory channel keeps each tab's waiting handshake messages in
 options rows,

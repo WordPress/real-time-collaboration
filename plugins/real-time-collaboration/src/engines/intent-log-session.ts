@@ -141,17 +141,19 @@ export interface IntentLogSession extends EngineSessionCodec {
 	author: (
 		type: string,
 		payload: Record< string, unknown >,
-		options?: { txnId?: string }
+		options?: { txnId?: string; accepts?: string[] }
 	) => IntentEnvelope;
 
 	/**
 	 * Like `author`, for several edits, each made on top of the one
 	 * before. `shown` says the editor shows their content already (work
-	 * that is sent again).
+	 * that is sent again). `accepts` names the review items the edits
+	 * apply as they were: the server credits their content to the
+	 * person who wrote those items, not to the reviewer.
 	 */
 	authorHead: (
 		intents: AuthoredEdit[],
-		options?: { txnId?: string; shown?: boolean }
+		options?: { txnId?: string; shown?: boolean; accepts?: string[] }
 	) => IntentEnvelope[];
 
 	/**

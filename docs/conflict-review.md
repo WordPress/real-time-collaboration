@@ -110,7 +110,13 @@ edits, each brought to the newest of their positions and replayed
 there, with the blocks in between read from the current document. Accept writes the merged result as a new
 edit under the reviewer's account and closes the set-aside edits behind
 it. There is no server route: the result is an ordinary edit the server
-merges or sets aside. The author's own tab sets aside the typing that
+merges or sets aside. When the reviewer accepts the proposed side with
+no changes, the new edits name the set-aside edits they apply
+(`accepts`). The server compares them, credits the text they share to
+the person who wrote it (`credit` on the stored row), and closes the
+set-aside edits it took that text from as accepted itself. A result the reviewer
+changed stays the reviewer's. The record of who wrote what reads that
+credit ([attribution.md](attribution.md)). The author's own tab sets aside the typing that
 follows a set-aside keystroke while its editor still shows that
 keystroke (the set-aside mark, see `plugins/real-time-collaboration/src/engines/intent-log/SPEC.md`),
 so it joins the same record instead of landing at the wrong place. The

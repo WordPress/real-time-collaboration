@@ -53,6 +53,14 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 	 * per-tab client id preserves the planner's one-session-per-actor
 	 * authoring model. Client-sent authorTabId values are ignored.
 	 *
+	 * An edit that makes an accepted review item may carry `accepts`,
+	 * the ids of the set-aside edits it makes again. The server compares
+	 * it with those edits and stamps `credit`: the user who wrote them
+	 * and the texts of theirs that the edit holds (see credits_for()).
+	 * The items are then closed as accepted. A tab can never send
+	 * `credit` itself. The record of who wrote what
+	 * (WP_Intent_Log_Authorship) reads it.
+	 *
 	 * Compaction: a checkpoint snapshot row is appended once
 	 * `wp_rtc_intent_log_checkpoint_interval` intent rows (default 500)
 	 * accumulate since the previous checkpoint; history below the previous
@@ -113,6 +121,15 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @var string
 		 */
 		const PROTOCOL_META_KEY = 'intent_log_protocol';
+
+		/**
+		 * The most review items one accepting edit may name (see
+		 * is_usable_accepts()).
+		 *
+		 * @since n.e.x.t
+		 * @var int
+		 */
+		const MAX_ACCEPTS = 64;
 
 		/**
 		 * The edit types of earlier protocols. No tab may send them, and a
@@ -241,6 +258,14 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		private array $head_seq_stash = array();
 
 		/**
+		 * The rooms' records of who wrote what.
+		 *
+		 * @since n.e.x.t
+		 * @var WP_Intent_Log_Room_Authorship
+		 */
+		private $authorship;
+
+		/**
 		 * Constructor.
 		 *
 		 * @since 7.2.0
@@ -248,7 +273,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @param WP_RTC_Storage $storage Storage backend.
 		 */
 		public function __construct( WP_RTC_Storage $storage ) {
-			$this->storage = $storage;
+			$this->storage    = $storage;
+			$this->authorship = new WP_Intent_Log_Room_Authorship( $storage );
 		}
 
 		/**
@@ -568,9 +594,21 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				return $stored;
 			}
 
-			// 6. Store the result.
+			// 6. Store the result. An edit that makes an accepted review
+			// item is stamped with the item's writer. Only an edit that is
+			// applied counts: one that is thrown away puts nothing into
+			// the post, and must not use up a text that a later edit of
+			// the request does put there.
 			$told_by_row = array();
-			$stored      = $this->store_plan( $room, $client_id, $plan, $head_seq, $proposal_context, $state, $told_by_row );
+			$applied     = array();
+			foreach ( $plan['rows'] as $row ) {
+				if ( 'applied' === $row['verdict']['status'] ) {
+					$applied[] = $row['intent'];
+				}
+			}
+			$state['credits'] = self::credits_for( $applied, $state );
+			$state['used']    = array();
+			$stored           = $this->store_plan( $room, $client_id, $plan, $head_seq, $proposal_context, $state, $told_by_row );
 			if ( is_wp_error( $stored ) ) {
 				return $stored;
 			}
@@ -584,17 +622,33 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					++$accepted_count;
 				}
 			}
+
 			$checkpointed = $this->maybe_checkpoint(
 				$room,
 				$client_id,
 				$head_seq - $state['snapshot_seq'] + $accepted_count,
 				$head_seq + $accepted_count,
-				$plan['headDoc']
+				$plan['headDoc'],
+				$state
 			);
 			$this->note_commit( $room, $context, $lock_wait_ms, $state, $plan, $stale, $requires_approval, $head_seq + $accepted_count, $checkpointed );
 			$this->head_seq_stash[ $room ] = $head_seq + $accepted_count;
 
-			// 8. Review decisions, after the edits.
+			// 8. Review decisions, after the edits. A review item that an
+			// edit of this commit drew credit from is accepted by that:
+			// it cannot give credit a second time. The tab's own decision
+			// for it, in this request or a later one, changes nothing.
+			$used = array();
+			foreach ( array_keys( $state['used'] ) as $held_edit_id ) {
+				$used[] = array(
+					'heldEditId' => (string) $held_edit_id,
+					'decision'   => 'accepted',
+				);
+			}
+			$closed = $this->apply_decisions( $room, $client_id, $author_tab_id, $used, $state );
+			if ( is_wp_error( $closed ) ) {
+				return $closed;
+			}
 			$refused_decisions = $this->apply_decisions( $room, $client_id, $author_tab_id, $decoded['decisions'], $state );
 			if ( is_wp_error( $refused_decisions ) ) {
 				return $refused_decisions;
@@ -1002,6 +1056,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					$state['proposals_open'][ $intent_id ] = array(
 						'reason'      => self::HOLD_REQUIRES_APPROVAL,
 						'authorTabId' => $intent['authorTabId'],
+						'intent'      => $intent,
 					);
 					$state['settled'][ $intent_id ]        = array(
 						'status' => 'held',
@@ -1053,6 +1108,15 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					if ( $accepted['payload'] !== $row['intent']['payload'] || isset( $accepted['payloadParts'] ) ) {
 						$accepted['payloadAsSent'] = $row['intent']['payload'];
 					}
+
+					// The writer of the review items this edit makes again,
+					// and what of theirs it holds. Only the server writes
+					// this field. The items it drew from are closed with
+					// this commit. Only an applied edit has an entry here.
+					if ( isset( $state['credits'][ $intent_id ] ) ) {
+						$accepted['credit'] = $state['credits'][ $intent_id ]['credit'];
+						$state['used']     += $state['credits'][ $intent_id ]['items'];
+					}
 					$stored = $this->add_row( $room, $client_id, self::UPDATE_TYPE_INTENT, $accepted );
 				} elseif ( null !== $row['proposal'] ) {
 					/*
@@ -1070,6 +1134,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					$state['proposals_open'][ $intent_id ] = array(
 						'reason'      => $proposal['reason'],
 						'authorTabId' => $proposal['authorTabId'],
+						'intent'      => $row['intent'],
 					);
 				} else {
 					$stored = true;
@@ -1434,6 +1499,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$envelope_ok = ( ! array_key_exists( 'payloadParts', $intent ) || self::is_usable_payload_parts( $intent ) ) &&
 					! array_key_exists( 'payloadAsSent', $intent ) &&
 					! array_key_exists( 'absorbedLength', $intent ) &&
+					! array_key_exists( 'credit', $intent ) &&
+					( ! array_key_exists( 'accepts', $intent ) || self::is_usable_accepts( $intent['accepts'] ) ) &&
 					( ! array_key_exists( 'heldByTab', $intent ) || WP_Intent_Log_Planner::is_held_by_tab_mark( $intent['heldByTab'] ) ) &&
 					is_int( $intent['baseSeq'] ?? null ) && $intent['baseSeq'] >= 0 &&
 					$intent['baseSeq'] <= $head_seq &&
@@ -1500,6 +1567,173 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		}
 
 		/**
+		 * Whether the list of review items an edit says it makes again has
+		 * a usable shape: one to MAX_ACCEPTS ids, each a text that is not
+		 * empty. Whether the items are open is checked against the room,
+		 * in credits_for().
+		 *
+		 *     // The edit makes the set-aside edit "a1b2" again, unchanged.
+		 *     $intent['accepts'] = array( 'a1b2' );
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param mixed $accepts The `accepts` field of a decoded edit.
+		 * @return bool Whether the list is usable.
+		 */
+		private static function is_usable_accepts( $accepts ): bool {
+			if ( ! is_array( $accepts ) || array() === $accepts || count( $accepts ) > self::MAX_ACCEPTS ) {
+				return false;
+			}
+			if ( array_keys( $accepts ) !== range( 0, count( $accepts ) - 1 ) ) {
+				return false;
+			}
+			foreach ( $accepts as $id ) {
+				if ( ! is_string( $id ) || '' === $id ) {
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		/**
+		 * What to credit to the writer of a review item, for each edit
+		 * that makes an accepted item again.
+		 *
+		 * A reviewer who accepts a set-aside edit with no changes sends it
+		 * again as edits of their own, and names the set-aside edits in
+		 * `accepts`. The words are still the first writer's. An edit is
+		 * credited only when every item it names is open in this room,
+		 * all of them were written by one other user, and the sender may
+		 * accept them.
+		 *
+		 * The credit covers only what the set-aside edits hold themselves:
+		 *
+		 * - A text they inserted, where the new edit inserts it too.
+		 * - A block of the same type, or the same setting with the same
+		 *   value (`whole`).
+		 *
+		 * Each set-aside text is credited once per request. Two edits can
+		 * name lists that share an item (`[ a ]` and `[ a, b ]`). The item
+		 * then counts for the first list only. Anything else stays the
+		 * sender's: crediting a writer with words they did not write is
+		 * the worse mistake.
+		 *
+		 * An edit draws only from the items that gave it something: the
+		 * set-aside edits of the text field a matched text was typed
+		 * into, and the one that made the same block or setting. Only
+		 * those are closed. An item that is named and gave nothing stays
+		 * open, so the reviewer can still accept it.
+		 *
+		 *     // Item "a1b2" typed "red cat" into one paragraph and item
+		 *     // "c3d4" typed "dog" into another. The reviewer's edit
+		 *     // names both and inserts "a red cat sat".
+		 *     array(
+		 *         'credit' => array( 'by' => 12, 'texts' => array( 'red cat' ) ),
+		 *         'items'  => array( 'a1b2' => true ),
+		 *     )
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array[] $intents The decoded edits of a request that
+		 *                         were applied, in their order.
+		 * @param array   $state   Room state, with its open review items.
+		 * @return array<string, array{credit: array, items: array<string, true>}>
+		 *               Edit id => the `credit` to stamp on the stored
+		 *               edit, and the items it draws from.
+		 */
+		private static function credits_for( array $intents, array $state ): array {
+			$credits = array();
+			// The set-aside texts that no edit of this request has yet,
+			// by the list of items they come from. Each text names the
+			// items it comes from.
+			$left = array();
+			// The list each set-aside edit gives its content to: the first
+			// one of this request that names it.
+			$claimed = array();
+			// The set-aside edits that an edit of this request has made
+			// again as a whole.
+			$made = array();
+			foreach ( $intents as $intent ) {
+				if ( ! isset( $intent['accepts'] ) ) {
+					continue;
+				}
+				$sender = WP_Intent_Log_Authorship::user_of( $intent['authorTabId'] );
+				$writer = null;
+				$held   = array();
+				foreach ( array_unique( $intent['accepts'] ) as $held_edit_id ) {
+					$open = $state['proposals_open'][ $held_edit_id ] ?? null;
+					$user = 0;
+					if (
+						null !== $open &&
+						! isset( $state['decided'][ $held_edit_id ] ) &&
+						is_array( $open['intent'] ?? null ) &&
+						self::may_decide( $open, 'accepted' )
+					) {
+						$user = WP_Intent_Log_Authorship::user_of( $open['authorTabId'] ?? null );
+					}
+					if ( $user <= 0 || $user === $sender || ( null !== $writer && $writer !== $user ) ) {
+						$writer = null;
+						break;
+					}
+					$writer                = $user;
+					$held[ $held_edit_id ] = $open['intent'];
+				}
+				if ( null === $writer ) {
+					continue;
+				}
+
+				$key = implode( "\n", array_keys( $held ) );
+				if ( ! isset( $left[ $key ] ) ) {
+					$unclaimed = array();
+					foreach ( $held as $held_edit_id => $held_intent ) {
+						if ( ! isset( $claimed[ $held_edit_id ] ) ) {
+							$claimed[ $held_edit_id ]   = $key;
+							$unclaimed[ $held_edit_id ] = $held_intent;
+						}
+					}
+					$left[ $key ] = WP_Intent_Log_Authorship::inserted_texts_by_source( $unclaimed );
+				}
+
+				$credit = array( 'by' => $writer );
+				$items  = array();
+				foreach ( $held as $held_edit_id => $held_intent ) {
+					if (
+						$key === $claimed[ $held_edit_id ] &&
+						! isset( $made[ $held_edit_id ] ) &&
+						WP_Intent_Log_Authorship::makes_the_same( $intent, $held_intent )
+					) {
+						$credit['whole']        = true;
+						$made[ $held_edit_id ]  = true;
+						$items[ $held_edit_id ] = true;
+						break;
+					}
+				}
+
+				$inserted = WP_Intent_Log_Authorship::inserted_texts( array( $intent ) );
+				foreach ( $left[ $key ] as $index => $text ) {
+					foreach ( $inserted as $own ) {
+						if ( null !== WP_Intent_Log_Authorship::matching_part( $own, $text['text'] ) ) {
+							$credit['texts'][] = $text['text'];
+							$items            += array_fill_keys( $text['from'], true );
+							unset( $left[ $key ][ $index ] );
+							break;
+						}
+					}
+				}
+
+				if ( count( $credit ) > 1 ) {
+					$credits[ $intent['intentId'] ] = array(
+						'credit' => $credit,
+						'items'  => $items,
+					);
+				}
+			}
+
+			return $credits;
+		}
+
+		/**
 		 * Whether the parts a tab sent with an edit can be used.
 		 *
 		 * A tab adjusts the edits it has not sent around the rows it
@@ -1549,8 +1783,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *
 		 * @since 0.0.3
 		 *
-		 * @param array  $proposal   The open item: `reason` and `authorTabId`.
-		 * @param string $decision `restored` (approve) or `dismissed`.
+		 * @param array  $proposal The open item: `reason` and `authorTabId`.
+		 * @param string $decision `accepted` (approve) or `dismissed`.
 		 * @return bool Whether the decision is allowed.
 		 */
 		private static function may_decide( array $proposal, string $decision ): bool {
@@ -2015,9 +2249,12 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *                                   stored snapshot, after this commit.
 		 * @param int    $head_seq           Engine seq at the new head.
 		 * @param array  $head_doc           Document at the new head.
+		 * @param array  $state              Room state as it was loaded,
+		 *                                   with the rows of this commit
+		 *                                   under `accepted`.
 		 * @return bool Whether a checkpoint was appended.
 		 */
-		private function maybe_checkpoint( string $room, int $client_id, int $window_intent_rows, int $head_seq, array $head_doc ): bool {
+		private function maybe_checkpoint( string $room, int $client_id, int $window_intent_rows, int $head_seq, array $head_doc, array $state ): bool {
 			if ( ! method_exists( $this->storage, 'get_room_meta' ) || ! method_exists( $this->storage, 'set_room_meta' ) ) {
 				return false;
 			}
@@ -2126,6 +2363,23 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					'cursor' => $cursor,
 				)
 			);
+
+			// The record of who wrote what is stored for the position the
+			// history will start at, because the rows it is worked out
+			// from are about to go. A failure here must not fail the
+			// commit: the record then starts over as unknown.
+			$kept_seq = (int) $state['base_seq'];
+			if ( is_array( $previous ) && isset( $previous['cursor'] ) ) {
+				$kept_seq = (int) ( $previous['seq'] ?? $kept_seq );
+			}
+			try {
+				if ( $this->authorship->can_record() ) {
+					$this->authorship->checkpoint( $room, $state, $kept_seq );
+				}
+			} catch ( Throwable $error ) {
+				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
+				do_action( 'qm/debug', "wp-rtc: the authorship record of {$room} was not stored at the checkpoint (" . $error->getMessage() . ')' );
+			}
 
 			if ( is_array( $previous ) && isset( $previous['cursor'] ) ) {
 				// Trim everything BELOW the previous checkpoint row (it
@@ -2279,6 +2533,106 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			return WP_Intent_Log_Document::replay(
 				$from_doc,
 				array_slice( $state['log'], $from_seq - (int) $state['base_seq'], $seq - $from_seq )
+			);
+		}
+
+		/**
+		 * The record of who wrote what at a position of a room: the
+		 * working record, with the text removed since the last save still
+		 * in it (see WP_Intent_Log_Authorship).
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $room Room identifier.
+		 * @param int    $seq  A position inside the history the room keeps.
+		 * @return array|null The record, or null when the room cannot be
+		 *                    loaded, the position is outside its history,
+		 *                    or the storage cannot hold the record.
+		 */
+		public function authorship_at( string $room, int $seq ) {
+			if ( ! $this->authorship->can_record() ) {
+				return null;
+			}
+			$state = $this->load_room( $room );
+			if ( is_wp_error( $state ) || ! is_array( $state['genesis'] ?? null ) ) {
+				return null;
+			}
+			$found = $this->authorship->at( $room, $state, array( $seq ) );
+
+			return $found[ $seq ]['record'] ?? null;
+		}
+
+		/**
+		 * Works out the record of who wrote what for a save that made a
+		 * revision, hands it to the caller to write, and remembers the
+		 * saved position. How the save is matched to a position of the
+		 * room is in WP_Intent_Log_Room_Authorship::for_save().
+		 *
+		 * The room is only read, and it is read without the room lock:
+		 * comparing a long post can take a while, and people must be able
+		 * to keep typing. A lock of their own keeps the saves of one post
+		 * in order. The room lock is held only to store the saved
+		 * position at the end.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string   $room      Room identifier.
+		 * @param int|null $named_seq The position the saver named, or null.
+		 * @param array    $specs     The saved blocks, from blocks_to_specs().
+		 * @param array    $props     Saved post fields to compare with the
+		 *                            room's: name => value.
+		 * @param int      $user_id   The user who saved.
+		 * @param callable $store     Writes the revision record and gives
+		 *                            it back as written, or null when it
+		 *                            could not: fn( array $record ): ?array.
+		 * @return array|null|WP_Error The revision record that was written.
+		 *                             Null when none was: the storage
+		 *                             cannot hold the record, the room
+		 *                             cannot be read, or the write failed. An error when another
+		 *                             save of the post held the lock for
+		 *                             too long.
+		 */
+		public function save_authorship( string $room, ?int $named_seq, array $specs, array $props, int $user_id, callable $store ) {
+			if ( ! $this->authorship->can_record() ) {
+				return null;
+			}
+			// A room of an older protocol is reset when it is loaded. A
+			// save must not do that: the room can hold unsaved work.
+			$protocol = $this->storage->get_room_meta( $room, self::PROTOCOL_META_KEY );
+			if ( ! is_int( $protocol ) || $protocol < self::PROTOCOL_VERSION ) {
+				return null;
+			}
+
+			return WP_RTC_Room_Lock::run_for_room(
+				$room . ':authorship-save',
+				function () use ( $room, $named_seq, $specs, $props, $user_id, $store ) {
+					$state = $this->load_room( $room );
+					if ( is_wp_error( $state ) || ! is_array( $state['genesis'] ?? null ) ) {
+						return null;
+					}
+					$saved = $this->authorship->for_save( $room, $state, $named_seq, $specs, $props, $user_id );
+					if ( null === $saved ) {
+						return null;
+					}
+					$revision = $store( $saved['record'] );
+					if ( ! is_array( $revision ) ) {
+						return null;
+					}
+
+					$lock = $this->acquire_room_lock( $room );
+					if ( is_wp_error( $lock ) ) {
+						// The next revision then counts its changes from
+						// the save before this one.
+						return $revision;
+					}
+					try {
+						$this->authorship->mark_saved( $room, $saved['seq'] );
+					} finally {
+						$this->release_room_lock( $room );
+					}
+
+					return $revision;
+				}
 			);
 		}
 
@@ -2457,6 +2811,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 						$proposals_open[ $decoded['intent']['intentId'] ] = array(
 							'reason'      => $decoded['reason'],
 							'authorTabId' => $decoded['authorTabId'] ?? '',
+							'intent'      => $decoded['intent'],
 						);
 						break;
 					case self::UPDATE_TYPE_DECIDED:
@@ -2538,7 +2893,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				'log'            => $log,
 				'settled'        => $settled,
 				// Review lifecycle: open proposals (escalations minus
-				// decisions), each with its reason and author, and
+				// decisions), each with its reason, author and edit, and
 				// resolved ids, for decision validation.
 				'proposals_open' => $proposals_open,
 				'decided'        => $resolved,
@@ -2633,6 +2988,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		private function initialize_room( string $room ) {
 			$parsed  = WP_RTC_Config::parse_room( $room );
 			$genesis = array( 'root' => array() );
+			$post    = null;
 
 			if ( null !== $parsed && 'postType' === $parsed['entity_kind'] && ! empty( $parsed['object_id'] ) ) {
 				$post = get_post( (int) $parsed['object_id'] );
@@ -2672,6 +3028,27 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					__( 'Failed to store the room genesis snapshot.', 'real-time-collaboration' ),
 					array( 'status' => 500 )
 				);
+			}
+
+			/*
+			 * The room starts from the saved post. When a revision of the
+			 * post holds a record of who wrote that content, the room's
+			 * record starts from it. This carries authorship across a
+			 * reset of the room. Without one, every text the room starts
+			 * with is by "unknown". A failure here must not keep the room
+			 * from starting.
+			 */
+			try {
+				if ( $this->authorship->can_record() ) {
+					$record = null;
+					if ( $post instanceof WP_Post && class_exists( 'WP_RTC_Revision_Authorship' ) ) {
+						$record = WP_RTC_Revision_Authorship::record_for_new_room( $post, $genesis );
+					}
+					$this->authorship->start( $room, $genesis, $record );
+				}
+			} catch ( Throwable $error ) {
+				// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query Monitor's debug hook.
+				do_action( 'qm/debug', "wp-rtc: the authorship record of {$room} was not started (" . $error->getMessage() . ')' );
 			}
 
 			if ( ! $this->add_row( $room, 0, self::UPDATE_TYPE_SNAPSHOT, array( 'doc' => $genesis ) ) ) {
