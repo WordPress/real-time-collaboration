@@ -1714,8 +1714,17 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 
 		/**
 		 * Whether an HTML fragment carries markup the kses post filter would
-		 * alter — content a user without `unfiltered_html` could not have
-		 * authored through a normal filtered save.
+		 * remove or change: content a user without `unfiltered_html` could
+		 * not have authored through a normal filtered save.
+		 *
+		 * The filter also rewrites safe markup into the form it prefers, so
+		 * its answer is compared with the fragment as a browser reads both
+		 * (see markup_tokens()), not letter by letter. The block editor
+		 * writes `<img/>` and the filter writes `<img>`, for example.
+		 *
+		 *     '<img src="a.jpg?w=8&h=6" alt=""/>'   // Not protected: the filter writes
+		 *                                           // '<img alt="" src="a.jpg?w=8&amp;h=6">'.
+		 *     '<img src="a.jpg" onerror="x()"/>'    // Protected: the filter removes onerror.
 		 *
 		 * @since 7.2.0
 		 *
@@ -1723,7 +1732,193 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @return bool True when protected.
 		 */
 		private static function fragment_requires_unfiltered_html( string $html ): bool {
-			return wp_kses_post( $html ) !== $html;
+			$filtered = wp_kses_post( $html );
+			if ( $filtered === $html ) {
+				return false;
+			}
+			$tokens = self::markup_tokens( $html );
+			if ( null === $tokens ) {
+				// Markup that cannot be read to its end is protected.
+				return true;
+			}
+			if ( self::markup_tokens( $filtered ) === $tokens ) {
+				return false;
+			}
+
+			/*
+			 * The filter keeps a link's `download` attribute only when it
+			 * is written without a value, and the text codec writes it as
+			 * `download=""`. A browser reads both the same, so the filter
+			 * is asked about the form without a value too.
+			 */
+			$valueless = self::with_valueless_attributes( $html );
+
+			return $valueless === $html || self::markup_tokens( wp_kses_post( $valueless ) ) !== $tokens;
+		}
+
+		/**
+		 * An HTML fragment with every attribute that has an empty value
+		 * written without a value.
+		 *
+		 *     '<a download="" href="f.pdf">' // '<a download href="f.pdf">'
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $html Fragment.
+		 * @return string The fragment, written again.
+		 */
+		private static function with_valueless_attributes( string $html ): string {
+			$processor = new WP_HTML_Tag_Processor( $html );
+			while ( $processor->next_tag() ) {
+				foreach ( $processor->get_attribute_names_with_prefix( '' ) ?? array() as $name ) {
+					if ( '' === $processor->get_attribute( $name ) ) {
+						$processor->set_attribute( $name, true );
+					}
+				}
+			}
+
+			return $processor->get_updated_html();
+		}
+
+		/**
+		 * What a browser reads in an HTML fragment: its tags with their
+		 * attributes, its text and its comments, in order. Two fragments
+		 * with the same list give a browser the same content.
+		 *
+		 * How the markup is written is left out: the case of a tag or
+		 * attribute name, the order of the attributes, the quotes around a
+		 * value, the `/` that ends a void element (`<hr/>`), and whether a
+		 * character is written as itself or as a reference (`&`, `&amp;`).
+		 * In a `style` value, empty declarations and the spaces around a
+		 * `;` are left out too. Everything else counts, so a removed tag,
+		 * attribute or declaration gives a different list.
+		 *
+		 * A tag that names an attribute twice has no list. A browser reads
+		 * the first one, and this plugin's text codec reads the last one
+		 * (`parse_attributes()` in WP_Intent_Log_Rich_Text), so the two
+		 * would not see the same link here:
+		 *
+		 *     '<a href="/safe" href="javascript:x()">'
+		 *
+		 * WordPress's two readers must count the same attributes on a tag:
+		 * the HTML API, which keeps the first of a name, and
+		 * `wp_kses_attr_parse()`, which lists them all.
+		 *
+		 * `WP_HTML_Processor::normalize()` cannot do this work. It reads a
+		 * fragment as the content of a `<body>`, where a table cell is not
+		 * allowed, and drops the cell's tag with its attributes. A wrapper
+		 * is judged outside its table, so these two would look the same:
+		 *
+		 *     '<td onclick="x()">cell</td>' // normalize() gives 'cell'
+		 *     '<td>cell</td>'               // normalize() gives 'cell'
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $html Fragment.
+		 * @return array|null The list, or null when the fragment ends inside
+		 *                    a tag, holds something other than tags, text
+		 *                    and comments, or has a tag the two readers
+		 *                    read differently.
+		 */
+		private static function markup_tokens( string $html ): ?array {
+			$processor = new class( $html ) extends WP_HTML_Tag_Processor {
+				/**
+				 * The current tag as the fragment writes it.
+				 *
+				 * @return string The tag, from `<` to `>`.
+				 */
+				public function tag_source(): string {
+					$this->set_bookmark( 'tag' );
+					$span = $this->bookmarks['tag'];
+
+					return substr( $this->html, $span->start, $span->length );
+				}
+			};
+			$tokens    = array();
+			$text      = null;
+			while ( $processor->next_token() ) {
+				$type = $processor->get_token_type();
+				if ( '#text' === $type ) {
+					// One run of text can arrive in several pieces.
+					$text = ( $text ?? '' ) . $processor->get_modifiable_text();
+					continue;
+				}
+				if ( null !== $text ) {
+					$tokens[] = array( '#text', $text );
+					$text     = null;
+				}
+
+				if ( '#comment' === $type ) {
+					$tokens[] = array( $type, $processor->get_comment_type(), $processor->get_modifiable_text() );
+					continue;
+				}
+				if ( '#tag' !== $type ) {
+					return null;
+				}
+
+				$tag = $processor->get_tag();
+				if ( $processor->is_tag_closer() ) {
+					$tokens[] = array( '#closer', $tag );
+					continue;
+				}
+
+				$names = $processor->get_attribute_names_with_prefix( '' ) ?? array();
+				// The second reader answers with the tag's start, each attribute and its end.
+				$parts = wp_kses_attr_parse( $processor->tag_source() );
+				if ( ! is_array( $parts ) || count( $parts ) - 2 !== count( $names ) ) {
+					return null;
+				}
+
+				$attributes = array();
+				foreach ( $names as $name ) {
+					$value = $processor->get_attribute( $name );
+					// An attribute without a value has the empty value.
+					if ( ! is_string( $value ) ) {
+						$value = '';
+					}
+					if ( 'style' === $name ) {
+						$value = self::style_declarations( $value );
+					}
+					$attributes[ $name ] = $value;
+				}
+				ksort( $attributes );
+
+				// Only on a void element does the closing `/` mean nothing.
+				$self_closing = ! WP_HTML_Processor::is_void( $tag ) && $processor->has_self_closing_flag();
+				$tokens[]     = array( '#tag', $tag, $self_closing, $attributes, $processor->get_modifiable_text() );
+			}
+			if ( $processor->paused_at_incomplete_token() ) {
+				return null;
+			}
+			if ( null !== $text ) {
+				$tokens[] = array( '#text', $text );
+			}
+
+			return $tokens;
+		}
+
+		/**
+		 * The declarations of a `style` attribute value, in order. The
+		 * filter drops an empty declaration (a `;` at the end makes one)
+		 * and the spaces around a `;`.
+		 *
+		 *     'color: red; width: 5px;' // array( 'color: red', 'width: 5px' )
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $style The attribute value.
+		 * @return string[] The declarations that are not empty.
+		 */
+		private static function style_declarations( string $style ): array {
+			$declarations = array();
+			foreach ( explode( ';', $style ) as $declaration ) {
+				$declaration = trim( $declaration );
+				if ( '' !== $declaration ) {
+					$declarations[] = $declaration;
+				}
+			}
+
+			return $declarations;
 		}
 
 		/**

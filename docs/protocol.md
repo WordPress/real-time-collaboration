@@ -334,8 +334,9 @@ string. A name that is not a property of the post, or whose value is not
 text, is left out.
 
 For an author without `unfiltered_html`, the server checks the full
-`plain` value after each merged edit. If `wp_kses_post()` would change
-the value, the server holds the edit and its transaction for approval.
+`plain` value after each merged edit. If `wp_kses_post()` would remove
+or change something in the value, the server holds the edit and its
+transaction for approval.
 A held post text edit carries the author's text and formats in
 `context.proposedField`. Reviewers can still see the proposal after the
 server trims the original document from the log.
@@ -433,10 +434,27 @@ the plugin checks that the user may edit that entity (403 and the
 list of refused rooms otherwise). A tab's `client_id` and presence token
 are bound to the user who first used them. The engine checks each
 edit on the server before anyone else sees it. Markup the author may
-not publish (what `wp_kses_post` would change, for a user without
-`unfiltered_html`) is held for review. Only a user with
+not publish (what `wp_kses_post` would remove or change, for a user
+without `unfiltered_html`) is held for review. Only a user with
 `unfiltered_html` may approve a held edit, and only such a user or the
 edit's author may dismiss it.
+
+The filter also writes safe markup its own way, and that alone holds
+nothing. The server compares what a browser reads in the markup before
+and after the filter: the tags, their attributes and values, the text
+and the comments.
+
+| The author's markup | The filter writes | Held |
+| --- | --- | --- |
+| `<img src="a.jpg" alt=""/>` | `<img alt="" src="a.jpg">` | no |
+| `<p class='x'>Tom & Jerry</p>` | `<p class="x">Tom &amp; Jerry</p>` | no |
+| `<p style="color: red;">` | `<p style="color: red">` | no |
+| `<img src="a.jpg" onerror="x()"/>` | `<img src="a.jpg">` | yes |
+| `<a href="/a" href="javascript:x()">` | `<a href="/a">` | yes |
+
+The last row is held although a browser reads only the first `href`:
+other readers of the markup take the last one. Markup that ends inside
+a tag is held too.
 
 | Credential | Used for | Lives |
 | --- | --- | --- |
