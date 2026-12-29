@@ -6,7 +6,7 @@ import { describe, expect, it } from '@jest/globals';
 /**
  * WordPress dependencies
  */
-import { serialize, type Block } from '@wordpress/blocks';
+import { createBlock, serialize, type Block } from '@wordpress/blocks';
 
 /**
  * Internal dependencies
@@ -30,6 +30,7 @@ import type {
 } from '../../../plugins/real-time-collaboration/src/editor/gutenberg-contract';
 import { createBlockIdentityTable } from '../../../plugins/real-time-collaboration/src/editor/identity';
 import {
+	applyDerivedIntents,
 	deriveIntents,
 	engineDocumentToBlocks,
 } from '../../../plugins/real-time-collaboration/src/engines/intent-log-bridge';
@@ -66,6 +67,8 @@ const HTML = '<!-- wp:html -->\n<div class="x">Raw</div>\n<!-- /wp:html -->';
 interface Opened {
 	doc: EngineDocument;
 	blocks: EditorBlock[];
+	/** The editor's blocks for a later document. */
+	blocksOf: ( doc: EngineDocument ) => EditorBlock[];
 	/** Captures operations made on a document. */
 	capture: (
 		doc: EngineDocument,
@@ -98,6 +101,7 @@ function open( content: string ): Opened {
 	return {
 		doc,
 		blocks: builder.build( doc ),
+		blocksOf: ( from ) => builder.build( from ),
 		capture: ( from, operations ) =>
 			captureBlockOperations( from, operations, {
 				ids,
@@ -305,6 +309,163 @@ describe( 'editing a block of a post saved outside a session', () => {
 		expect( post.saved( result.doc ) ).toBe(
 			'<!-- wp:image {"linkDestination":"none"} -->\n<figure class="wp-block-image"><img src="https://example.com/photo.jpg" alt=""/></figure>\n<!-- /wp:image -->'
 		);
+	} );
+
+	it( 'removes a link that was changed after the post was opened', () => {
+		const post = open( LINKED_IMAGE );
+		const clientId = post.blocks[ 0 ].clientId;
+		const changed = post.capture( post.doc, [
+			{
+				type: 'set-attribute',
+				clientId,
+				attribute: 'href',
+				previousValue: 'https://example.com/to',
+				value: 'https://example.com/other',
+			},
+		] );
+		const result = post.capture( changed.doc, [
+			{
+				type: 'set-attribute',
+				clientId,
+				attribute: 'href',
+				previousValue: 'https://example.com/other',
+				value: undefined,
+			},
+			{
+				type: 'set-attribute',
+				clientId,
+				attribute: 'linkDestination',
+				previousValue: 'custom',
+				value: 'none',
+			},
+		] );
+
+		expect( getBlock( result.doc, 'g-0' )?.attrs ).not.toHaveProperty(
+			'href'
+		);
+		expect( post.saved( result.doc ) ).toBe(
+			'<!-- wp:image {"linkDestination":"none"} -->\n<figure class="wp-block-image"><img src="https://example.com/photo.jpg" alt=""/></figure>\n<!-- /wp:image -->'
+		);
+	} );
+
+	it( 'removes the link of a button that was changed after the post was opened', () => {
+		const post = open( BUTTONS );
+		const { clientId } = post.blocks[ 0 ].innerBlocks[ 0 ];
+		const changed = post.capture( post.doc, [
+			{
+				type: 'set-attribute',
+				clientId,
+				attribute: 'url',
+				previousValue: 'https://example.com/go',
+				value: 'https://example.com/other',
+			},
+		] );
+		const result = post.capture( changed.doc, [
+			{
+				type: 'set-attribute',
+				clientId,
+				attribute: 'url',
+				previousValue: 'https://example.com/other',
+				value: undefined,
+			},
+		] );
+
+		expect( post.saved( changed.doc ) ).toBe(
+			BUTTONS.replace( 'example.com/go', 'example.com/other' )
+		);
+		expect( post.saved( result.doc ) ).toBe(
+			BUTTONS.replace( ' href="https://example.com/go"', '' )
+		);
+	} );
+
+	it( 'removes the link of a button made after the post was opened', () => {
+		const post = open( BUTTONS );
+		const button = createBlock( 'core/button', {
+			text: 'New',
+			url: 'https://example.com/new',
+		} ) as EditorBlock;
+		const made = post.capture( post.doc, [
+			{
+				type: 'insert',
+				block: button,
+				parent: post.blocks[ 0 ].clientId,
+				before: null,
+			},
+		] );
+		const result = post.capture( made.doc, [
+			{
+				type: 'set-attribute',
+				clientId: button.clientId,
+				attribute: 'url',
+				previousValue: 'https://example.com/new',
+				value: undefined,
+			},
+		] );
+		const added =
+			'<!-- /wp:button -->\n\n<!-- wp:button -->\n<div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="https://example.com/new">New</a></div>\n<!-- /wp:button -->';
+
+		expect( post.saved( made.doc ) ).toBe(
+			BUTTONS.replace( '<!-- /wp:button -->', added )
+		);
+		expect( post.saved( result.doc ) ).toBe(
+			BUTTONS.replace(
+				'<!-- /wp:button -->',
+				added.replace( ' href="https://example.com/new"', '' )
+			)
+		);
+	} );
+
+	it( 'removes a changed link when the block arrives whole, and when two documents are compared', () => {
+		const post = open( LINKED_IMAGE );
+		const changed = post.capture( post.doc, [
+			{
+				type: 'set-attribute',
+				clientId: post.blocks[ 0 ].clientId,
+				attribute: 'href',
+				previousValue: 'https://example.com/to',
+				value: 'https://example.com/other',
+			},
+		] );
+		const [ shown ] = post.blocksOf( changed.doc );
+		// The block as the editor holds it once the link is removed.
+		const attributes = {
+			...Object.fromEntries(
+				Object.entries( shown.attributes ).filter(
+					( [ name ] ) => 'href' !== name
+				)
+			),
+			linkDestination: 'none',
+		};
+		const expected =
+			'<!-- wp:image {"linkDestination":"none"} -->\n<figure class="wp-block-image"><img src="https://example.com/photo.jpg" alt=""/></figure>\n<!-- /wp:image -->';
+
+		const replaced = post.capture( changed.doc, [
+			{ type: 'remove', clientId: shown.clientId },
+			{
+				type: 'insert',
+				block: { ...shown, attributes, clientId: 'again' },
+				parent: null,
+				before: null,
+			},
+		] );
+		const derived = deriveIntents(
+			changed.doc,
+			[ { ...shown, attributes } ],
+			{
+				richTextFields,
+				rawContent,
+				saveMarkup,
+				savedMarkup,
+				attributeDefaults,
+			}
+		);
+
+		expect( post.saved( replaced.doc ) ).toBe( expected );
+		expect(
+			post.saved(
+				applyDerivedIntents( changed.doc, derived?.intents ?? [] )
+			)
+		).toBe( expected );
 	} );
 
 	it( 'changes one cell of a table and keeps the others', () => {

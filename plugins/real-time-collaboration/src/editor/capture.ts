@@ -1745,7 +1745,8 @@ export function captureBlockOperations(
 	 * names only what changed, so an unchanged value is never sent.
 	 */
 	const needsSavedMarkup = new Set< string >();
-	// Attributes a block's saved markup gives that this batch cleared.
+	// Attributes this batch cleared. The saved markup a block still holds
+	// may give them.
 	const cleared = new Map< string, Set< string > >();
 
 	for ( const change of changes ) {
@@ -1845,10 +1846,12 @@ export function captureBlockOperations(
 					key: attribute,
 					seenVersion: block.attrVersions[ attribute ] ?? 0,
 				} );
-				needsSavedMarkup.add( syncId );
-			} else if ( undefined !== previousValue ) {
-				// The value came from the block's saved markup. Rendering
-				// the markup again without it is what removes it.
+			}
+
+			if ( isSet || undefined !== previousValue ) {
+				// A value the document does not state is read from the
+				// block's saved markup. So rendering the markup again
+				// without the value is what removes it.
 				cleared.set(
 					syncId,
 					( cleared.get( syncId ) ?? new Set() ).add( attribute )

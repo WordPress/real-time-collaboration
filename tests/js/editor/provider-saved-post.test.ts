@@ -286,6 +286,44 @@ describe( 'provider: a post saved outside a collaboration session', () => {
 		expect( second.saved() ).toBe( saved );
 	} );
 
+	it( 'shows a second person that a link was added and then removed', async () => {
+		const first = await openTab( POST );
+		const second = await openTab( POST );
+		const saved = serialize( parse( POST ) );
+		const { clientId } = first.blocks()[ 0 ];
+
+		first.edit( [
+			{
+				type: 'set-attribute',
+				clientId,
+				attribute: 'href',
+				previousValue: undefined,
+				value: 'https://example.com/to',
+			},
+		] );
+		first.sync();
+		second.sync();
+
+		expect( second.saved() ).toContain(
+			'<a href="https://example.com/to">'
+		);
+
+		first.edit( [
+			{
+				type: 'set-attribute',
+				clientId,
+				attribute: 'href',
+				previousValue: 'https://example.com/to',
+				value: undefined,
+			},
+		] );
+		first.sync();
+		second.sync();
+
+		expect( first.saved() ).toBe( saved );
+		expect( second.saved() ).toBe( saved );
+	} );
+
 	it( 'keeps both changes when two people change different things of one image', async () => {
 		const first = await openTab( POST );
 		const second = await openTab( POST );
@@ -317,6 +355,44 @@ describe( 'provider: a post saved outside a collaboration session', () => {
 			.replace( 'alt="A photo"', 'alt="A new text"' )
 			.replace( 'Image caption', 'Another caption' );
 
+		expect( first.saved() ).toBe( expected );
+		expect( second.saved() ).toBe( expected );
+	} );
+
+	it( 'keeps both changes when two people change different things of one image at the same moment', async () => {
+		const first = await openTab( POST );
+		const second = await openTab( POST );
+		const rows = wire.rowCount();
+
+		// Both change the image before either hears from the server.
+		first.edit( [
+			{
+				type: 'set-attribute',
+				clientId: first.blocks()[ 0 ].clientId,
+				attribute: 'alt',
+				previousValue: 'A photo',
+				value: 'A new text',
+			},
+		] );
+		second.edit( [
+			{
+				type: 'set-attribute',
+				clientId: second.blocks()[ 0 ].clientId,
+				attribute: 'caption',
+				previousValue: 'Image caption',
+				value: 'Another caption',
+			},
+		] );
+		first.sync();
+		second.sync();
+		first.sync();
+		second.sync();
+
+		const expected = serialize( parse( POST ) )
+			.replace( 'alt="A photo"', 'alt="A new text"' )
+			.replace( 'Image caption', 'Another caption' );
+
+		expect( wire.rowCount() ).toBeGreaterThan( rows );
 		expect( first.saved() ).toBe( expected );
 		expect( second.saved() ).toBe( expected );
 	} );
