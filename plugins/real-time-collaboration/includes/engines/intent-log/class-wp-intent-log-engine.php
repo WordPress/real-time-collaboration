@@ -595,9 +595,18 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			}
 
 			// 6. Store the result. An edit that makes an accepted review
-			// item is stamped with the item's writer.
-			$told_by_row      = array();
-			$state['credits'] = self::credits_for( $units, $state );
+			// item is stamped with the item's writer. Only an edit that is
+			// applied counts: one that is thrown away puts nothing into
+			// the post, and must not use up a text that a later edit of
+			// the request does put there.
+			$told_by_row = array();
+			$applied     = array();
+			foreach ( $plan['rows'] as $row ) {
+				if ( 'applied' === $row['verdict']['status'] ) {
+					$applied[] = $row['intent'];
+				}
+			}
+			$state['credits'] = self::credits_for( $applied, $state );
 			$state['used']    = array();
 			$stored           = $this->store_plan( $room, $client_id, $plan, $head_seq, $proposal_context, $state, $told_by_row );
 			if ( is_wp_error( $stored ) ) {
@@ -1103,9 +1112,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					// The writer of the review items this edit makes again,
 					// and what of theirs it holds. Only the server writes
 					// this field. The items are closed with this commit.
-					// An edit that is stored and thrown away at once put
-					// nothing into the post, so its items stay open.
-					if ( 'applied' === $row['verdict']['status'] && isset( $state['credits'][ $intent_id ] ) ) {
+					// Only an applied edit has an entry here.
+					if ( isset( $state['credits'][ $intent_id ] ) ) {
 						$accepted['credit'] = $state['credits'][ $intent_id ]['credit'];
 						$state['used']     += $state['credits'][ $intent_id ]['items'];
 					}
@@ -1620,13 +1628,14 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *
 		 * @since n.e.x.t
 		 *
-		 * @param array[] $units Units of decoded edits.
-		 * @param array   $state Room state, with its open review items.
+		 * @param array[] $intents The decoded edits of a request that
+		 *                         were applied, in their order.
+		 * @param array   $state   Room state, with its open review items.
 		 * @return array<string, array{credit: array, items: array<string, true>}>
 		 *               Edit id => the `credit` to stamp on the stored
 		 *               edit, and the items it draws from.
 		 */
-		private static function credits_for( array $units, array $state ): array {
+		private static function credits_for( array $intents, array $state ): array {
 			$credits = array();
 			// The set-aside texts that no edit of this request has yet,
 			// by the list of items they come from.
@@ -1637,78 +1646,76 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			// The set-aside edits that an edit of this request has made
 			// again as a whole.
 			$made = array();
-			foreach ( $units as $unit ) {
-				foreach ( $unit as $intent ) {
-					if ( ! isset( $intent['accepts'] ) ) {
-						continue;
+			foreach ( $intents as $intent ) {
+				if ( ! isset( $intent['accepts'] ) ) {
+					continue;
+				}
+				$sender = WP_Intent_Log_Authorship::user_of( $intent['authorTabId'] );
+				$writer = null;
+				$held   = array();
+				foreach ( array_unique( $intent['accepts'] ) as $held_edit_id ) {
+					$open = $state['proposals_open'][ $held_edit_id ] ?? null;
+					$user = 0;
+					if (
+						null !== $open &&
+						! isset( $state['decided'][ $held_edit_id ] ) &&
+						is_array( $open['intent'] ?? null ) &&
+						self::may_decide( $open, 'accepted' )
+					) {
+						$user = WP_Intent_Log_Authorship::user_of( $open['authorTabId'] ?? null );
 					}
-					$sender = WP_Intent_Log_Authorship::user_of( $intent['authorTabId'] );
-					$writer = null;
-					$held   = array();
-					foreach ( array_unique( $intent['accepts'] ) as $held_edit_id ) {
-						$open = $state['proposals_open'][ $held_edit_id ] ?? null;
-						$user = 0;
-						if (
-							null !== $open &&
-							! isset( $state['decided'][ $held_edit_id ] ) &&
-							is_array( $open['intent'] ?? null ) &&
-							self::may_decide( $open, 'accepted' )
-						) {
-							$user = WP_Intent_Log_Authorship::user_of( $open['authorTabId'] ?? null );
-						}
-						if ( $user <= 0 || $user === $sender || ( null !== $writer && $writer !== $user ) ) {
-							$writer = null;
-							break;
-						}
-						$writer                = $user;
-						$held[ $held_edit_id ] = $open['intent'];
+					if ( $user <= 0 || $user === $sender || ( null !== $writer && $writer !== $user ) ) {
+						$writer = null;
+						break;
 					}
-					if ( null === $writer ) {
-						continue;
-					}
+					$writer                = $user;
+					$held[ $held_edit_id ] = $open['intent'];
+				}
+				if ( null === $writer ) {
+					continue;
+				}
 
-					$key = implode( "\n", array_keys( $held ) );
-					if ( ! isset( $left[ $key ] ) ) {
-						$unclaimed = array();
-						foreach ( $held as $held_edit_id => $held_intent ) {
-							if ( ! isset( $claimed[ $held_edit_id ] ) ) {
-								$claimed[ $held_edit_id ] = $key;
-								$unclaimed[]              = $held_intent;
-							}
-						}
-						$left[ $key ] = WP_Intent_Log_Authorship::inserted_texts( $unclaimed );
-					}
-
-					$credit = array( 'by' => $writer );
+				$key = implode( "\n", array_keys( $held ) );
+				if ( ! isset( $left[ $key ] ) ) {
+					$unclaimed = array();
 					foreach ( $held as $held_edit_id => $held_intent ) {
-						if (
-							$key === $claimed[ $held_edit_id ] &&
-							! isset( $made[ $held_edit_id ] ) &&
-							WP_Intent_Log_Authorship::makes_the_same( $intent, $held_intent )
-						) {
-							$credit['whole']       = true;
-							$made[ $held_edit_id ] = true;
+						if ( ! isset( $claimed[ $held_edit_id ] ) ) {
+							$claimed[ $held_edit_id ] = $key;
+							$unclaimed[]              = $held_intent;
+						}
+					}
+					$left[ $key ] = WP_Intent_Log_Authorship::inserted_texts( $unclaimed );
+				}
+
+				$credit = array( 'by' => $writer );
+				foreach ( $held as $held_edit_id => $held_intent ) {
+					if (
+						$key === $claimed[ $held_edit_id ] &&
+						! isset( $made[ $held_edit_id ] ) &&
+						WP_Intent_Log_Authorship::makes_the_same( $intent, $held_intent )
+					) {
+						$credit['whole']       = true;
+						$made[ $held_edit_id ] = true;
+						break;
+					}
+				}
+
+				$inserted = WP_Intent_Log_Authorship::inserted_texts( array( $intent ) );
+				foreach ( $left[ $key ] as $index => $text ) {
+					foreach ( $inserted as $own ) {
+						if ( null !== WP_Intent_Log_Authorship::matching_part( $own, $text ) ) {
+							$credit['texts'][] = $text;
+							unset( $left[ $key ][ $index ] );
 							break;
 						}
 					}
+				}
 
-					$inserted = WP_Intent_Log_Authorship::inserted_texts( array( $intent ) );
-					foreach ( $left[ $key ] as $index => $text ) {
-						foreach ( $inserted as $own ) {
-							if ( null !== WP_Intent_Log_Authorship::matching_part( $own, $text ) ) {
-								$credit['texts'][] = $text;
-								unset( $left[ $key ][ $index ] );
-								break;
-							}
-						}
-					}
-
-					if ( count( $credit ) > 1 ) {
-						$credits[ $intent['intentId'] ] = array(
-							'credit' => $credit,
-							'items'  => array_fill_keys( array_keys( $held ), true ),
-						);
-					}
+				if ( count( $credit ) > 1 ) {
+					$credits[ $intent['intentId'] ] = array(
+						'credit' => $credit,
+						'items'  => array_fill_keys( array_keys( $held ), true ),
+					);
 				}
 			}
 

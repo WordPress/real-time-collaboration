@@ -895,6 +895,37 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 		$this->assertSame( 3, $units[ self::$ana ] );
 	}
 
+	public function test_an_edit_that_is_thrown_away_does_not_use_up_the_credit_of_a_later_one() {
+		list( , $room, $block_id ) = $this->make_room();
+		$held                      = $this->hold_bens_words( $room, $block_id );
+
+		// Ana accepts Ben's words twice in one request. The first edit
+		// names a place the paragraph does not have.
+		$accepts           = array( 'accepts' => array( $held ) );
+		list( , $answers ) = $this->send_together(
+			$room,
+			self::$ana,
+			1,
+			array(
+				self::text_edit( $block_id, array( array( 'retain' => 50 ), array( 'insert' => 'brave ' ) ), $accepts ),
+				self::text_edit( $block_id, array( array( 'insert' => 'brave ' ) ), $accepts ),
+			)
+		);
+		$this->assertSame( array( 'discarded', 'applied' ), $answers );
+
+		// The edit that put the words into the post gives them to Ben,
+		// and closes the item.
+		$this->assertSame(
+			array(
+				'by'    => self::$ben,
+				'texts' => array( 'brave ' ),
+			),
+			self::newest_edit( $room )['credit']
+		);
+		$this->assertSame( 6, self::units_by_user( $room )[ self::$ben ] );
+		$this->assertSame( array( $held ), wp_list_pluck( self::rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED ), 'heldEditId' ) );
+	}
+
 	public function test_a_tab_cannot_send_the_credit_itself() {
 		list( , $room, $block_id ) = $this->make_room();
 

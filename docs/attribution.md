@@ -442,8 +442,8 @@ other person's, so the record credits them:
    `{ "by": writer, "via": reviewer }`.
 5. The review items are closed as accepted in the same request. An item
    gives credit once. An edit that the server throws away
-   (`discarded`) puts nothing into the post, so it gets no credit and
-   its items stay open.
+   (`discarded`) puts nothing into the post, so it gets no credit, uses
+   up no text, and its items stay open.
 
 What `credit` covers:
 
