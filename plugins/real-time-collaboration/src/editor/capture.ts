@@ -15,12 +15,15 @@ import {
 	blockToEngineSpec,
 	diffFormats,
 	engineBlockToBlock,
+	markupOf,
+	sameField,
 	savedSyncId,
 	serializeAttribute,
 	type BridgeBlock,
 	type RawContentAdapter,
 	type RichTextFieldsResolver,
 	type SaveMarkupAdapter,
+	type SavedMarkupReader,
 } from '../engines/intent-log-bridge';
 import type {
 	BlockOperation,
@@ -131,6 +134,9 @@ export interface CaptureContext {
 	 */
 	saveMarkup?: SaveMarkupAdapter;
 
+	/** The editor shows what it reads, so a change is read against it. */
+	savedMarkup?: SavedMarkupReader;
+
 	/**
 	 * The default attribute values of a block type. A whole block that
 	 * arrives for a block the document already holds is compared with the
@@ -162,6 +168,12 @@ export interface CaptureContext {
 export interface CaptureResult {
 	/** The edits, in the order they apply. */
 	intents: CapturedIntent[];
+	/**
+	 * How many of the edits, from the first, only write down a text the
+	 * document left to the block's saved markup (see `stateText`). They
+	 * are not something the person did, so an undo must leave them.
+	 */
+	statedFirst: number;
 	/** The document after the edits. */
 	doc: EngineDocument;
 	counters: CaptureCounters;
@@ -587,6 +599,85 @@ export function captureBlockOperations(
 		}
 
 		return richTextFields( blockType );
+	};
+
+	/*
+	 * What the editor showed of a block before this batch. A block of the
+	 * server's first copy of a post leaves to its saved markup what the
+	 * block type reads from there, and the editor shows those values.
+	 */
+	const shownBlock = ( syncId: string ): BridgeBlock | null => {
+		const block = getBlock( doc, syncId );
+
+		if ( ! block ) {
+			return null;
+		}
+
+		return engineBlockToBlock(
+			{ ...block, children: [] },
+			richTextFields,
+			rawContent,
+			context.savedMarkup
+		);
+	};
+
+	/**
+	 * Writes a text into the document that the document left to the
+	 * block's saved markup, before the text is edited.
+	 *
+	 * A block of the server's first copy of a post has no field for a
+	 * button's text or an image's caption: the text is inside the block's
+	 * markup. An edit of such a text says "insert at letter 8", and the
+	 * document has no letters to count. So the text the editor showed is
+	 * written into its field first, as a whole. From then on the field is
+	 * the text, as it is for a block made in the editor.
+	 *
+	 * @param syncId   The block.
+	 * @param name     The text attribute.
+	 * @param previous The value the editor showed, when it gave one.
+	 */
+	const stateText = ( syncId: string, name: string, previous?: unknown ) => {
+		const block = getBlock( working, syncId );
+		const stored = block?.fields[ name ];
+
+		if (
+			! context.savedMarkup ||
+			! block ||
+			rawContent?.is( block.blockType ) ||
+			! richTextFields( block.blockType ).includes( name ) ||
+			// The usual keystroke: the editor showed the text the field
+			// holds, so the markup need not be read.
+			( stored &&
+				undefined !== previous &&
+				fieldOf( previous ).text === stored.text )
+		) {
+			return;
+		}
+
+		const shown = fieldOf( shownBlock( syncId )?.attributes[ name ] );
+
+		if ( shown.text === ( stored ?? EMPTY_FIELD ).text ) {
+			// The formats, if they differ, follow with the edit itself.
+			return;
+		}
+
+		if (
+			emit( 'set_text', {
+				syncId,
+				field: name,
+				newText: shown.text,
+				seenVersion: 0,
+			} )
+		) {
+			for ( const intent of diffFormats(
+				{ text: shown.text, formats: [] },
+				shown,
+				syncId,
+				name
+			) ) {
+				emit( intent.type, intent.payload );
+			}
+		}
 	};
 
 	/*
@@ -1018,6 +1109,38 @@ export function captureBlockOperations(
 		}
 	}
 
+	/*
+	 * Before anything else: write down the texts this batch edits that
+	 * the document left to a block's saved markup.
+	 */
+	for ( const change of changes ) {
+		if ( 'attribute' === change.kind ) {
+			stateText( change.syncId, change.attribute, change.previousValue );
+		}
+	}
+
+	for ( const [ syncId, pending ] of replaced ) {
+		if ( getBlock( doc, syncId )?.blockType !== pending.name ) {
+			continue;
+		}
+
+		const shown = shownBlock( syncId );
+
+		for ( const name of fieldNames( pending.name ) ) {
+			// The same text as before stays where it is.
+			if (
+				! sameField(
+					fieldOf( shown?.attributes[ name ] ),
+					fieldOf( pending.attributes[ name ] )
+				)
+			) {
+				stateText( syncId, name );
+			}
+		}
+	}
+
+	const statedFirst = intents.length;
+
 	/**
 	 * The editor form of a pending block, carrying its document id.
 	 *
@@ -1115,8 +1238,31 @@ export function captureBlockOperations(
 		previous: EngineField | undefined,
 		hint: CaretHint
 	) => {
-		const current =
-			getBlock( working, syncId )?.fields[ name ] ?? EMPTY_FIELD;
+		const target = getBlock( working, syncId );
+		const current = target?.fields[ name ] ?? EMPTY_FIELD;
+
+		if (
+			target &&
+			'content' === name &&
+			'_wrapper' in target.attrs &&
+			rawContent?.is( target.blockType )
+		) {
+			/*
+			 * The server's first copy of a post keeps the outer element of
+			 * a raw markup block apart. The editor holds the markup as a
+			 * whole, and from this edit on so does the document.
+			 */
+			if ( sameField( htmlToField( markupOf( target ) ), next ) ) {
+				return;
+			}
+
+			emit( 'remove_attr', {
+				syncId,
+				key: '_wrapper',
+				seenVersion: target.attrVersions._wrapper ?? 0,
+			} );
+		}
+
 		// The text before this batch. An earlier edit of the same batch
 		// (a split, a merge) may already have changed the working text.
 		const atStart = getBlock( doc, syncId )?.fields[ name ] ?? EMPTY_FIELD;
@@ -1514,7 +1660,19 @@ export function captureBlockOperations(
 			saveMarkup
 		);
 		const attrs = spec.attrs ?? {};
-		const defaults = context.attributeDefaults?.( pending.name ) ?? {};
+		// What the editor showed of the block, when it is the same type.
+		const before = getBlock( doc, syncId );
+		let shown: BridgeBlock | null = null;
+
+		if ( before?.blockType === pending.name ) {
+			shown = shownBlock( syncId );
+		}
+
+		// A value the block's saved markup gives counts as a default.
+		const defaults = {
+			...context.attributeDefaults?.( pending.name ),
+			...shown?.attributes,
+		};
 
 		for ( const [ key, value ] of Object.entries( attrs ) ) {
 			if ( undefined === value ) {
@@ -1557,13 +1715,28 @@ export function captureBlockOperations(
 		}
 
 		for ( const [ name, field ] of Object.entries( spec.fields ?? {} ) ) {
-			captureField(
-				syncId,
-				name,
-				{ text: field.text ?? '', formats: field.formats ?? [] },
-				undefined,
-				{}
-			);
+			const next = {
+				text: field.text ?? '',
+				formats: field.formats ?? [],
+			};
+
+			/*
+			 * A text the document leaves to the block's saved markup, and
+			 * that did not change, stays there. The field is missing, or
+			 * (a code block) it holds the markup around the text too.
+			 */
+			if (
+				shown &&
+				sameField( fieldOf( shown.attributes[ name ] ), next ) &&
+				sameField(
+					before?.fields[ name ] ?? EMPTY_FIELD,
+					block.fields[ name ] ?? EMPTY_FIELD
+				)
+			) {
+				continue;
+			}
+
+			captureField( syncId, name, next, undefined, {} );
 		}
 	}
 
@@ -1572,6 +1745,9 @@ export function captureBlockOperations(
 	 * names only what changed, so an unchanged value is never sent.
 	 */
 	const needsSavedMarkup = new Set< string >();
+	// Attributes this batch cleared. The saved markup a block still holds
+	// may give them.
+	const cleared = new Map< string, Set< string > >();
 
 	for ( const change of changes ) {
 		const block = getBlock( working, change.syncId );
@@ -1670,6 +1846,16 @@ export function captureBlockOperations(
 					key: attribute,
 					seenVersion: block.attrVersions[ attribute ] ?? 0,
 				} );
+			}
+
+			if ( isSet || undefined !== previousValue ) {
+				// A value the document does not state is read from the
+				// block's saved markup. So rendering the markup again
+				// without the value is what removes it.
+				cleared.set(
+					syncId,
+					( cleared.get( syncId ) ?? new Set() ).add( attribute )
+				);
 				needsSavedMarkup.add( syncId );
 			}
 
@@ -1708,12 +1894,23 @@ export function captureBlockOperations(
 				continue;
 			}
 
+			const rendered = engineBlockToBlock(
+				{ ...block, children: [] },
+				richTextFields,
+				rawContent,
+				context.savedMarkup
+			);
+
+			// The markup the block still holds gives a cleared value
+			// until it is rendered again.
+			for ( const attribute of cleared.get( syncId ) ?? [] ) {
+				if ( ! ( attribute in block.attrs ) ) {
+					delete rendered.attributes[ attribute ];
+				}
+			}
+
 			const spec = blockToEngineSpec(
-				engineBlockToBlock(
-					{ ...block, children: [] },
-					richTextFields,
-					rawContent
-				),
+				rendered,
 				richTextFields,
 				undefined,
 				undefined,
@@ -1756,6 +1953,7 @@ export function captureBlockOperations(
 
 	return {
 		intents,
+		statedFirst,
 		doc: working,
 		counters,
 		identityNeedsWrite,

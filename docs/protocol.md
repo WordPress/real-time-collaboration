@@ -356,6 +356,65 @@ How the editor shows other people in these fields (a caret in the title,
 an avatar on a field of the sidebar) is in
 [transports.md](transports.md#carets-outside-the-blocks).
 
+## A block from saved content
+
+The server builds a room's first document from the saved post. It knows
+no block type, so it cannot tell that an image has an address or that a
+table has rows. For each block it keeps three things:
+
+- the attributes of the block comment (`attrs`),
+- the block's outer element, in the `_wrapper` attribute,
+- the rest of the block's markup, in the `content` text field.
+
+```text
+saved markup : <figure class="wp-block-image"><img src="photo.jpg" alt="A photo"/>
+               <figcaption>Image caption</figcaption></figure>
+document     : attrs  { _wrapper: { open: '<figure class="wp-block-image">', close: '</figure>' } }
+               fields { content: '<img src="photo.jpg" alt="A photo"/><figcaption>…' }
+```
+
+The image's address, its alternative text and its caption are stated
+nowhere but in that markup. The browser reads them from it with the
+rules of the block type as it is registered now (`savedMarkup` in
+`plugins/real-time-collaboration/src/editor/block-types.ts`). So a
+block opens as it was saved when the current block type can read its
+markup.
+
+The editor's parser does more than that, and this read does not. These
+do not open as they were saved:
+
+- a block saved under an old name (`core-embed/youtube`), and a block
+  whose type is not registered: each is saved as nothing,
+- markup an older version of a block type wrote (a list from before
+  WordPress 6.1, a gallery from before 5.9, a paragraph centered with
+  the old `align` attribute).
+
+The Quote, List, Paragraph and Heading blocks of this Gutenberg bring
+such content to the current form when they are shown, so in a browser
+they look right. Nothing else does. Each case is a test in
+`tests/js/known-defects/saved-post-older-markup.test.ts`.
+
+A block made in the editor states everything: every attribute is in
+`attrs`, and every text (a caption, a button's text) has its own field.
+What the document states always wins over the markup. The two forms
+meet when a block from saved content is edited:
+
+| The person changes | What is sent |
+|--------------------|--------------|
+| An attribute (the alternative text) | `set_attr` for that one attribute, and the markup rendered again. The other values stay in the markup. |
+| A text that has no field yet (the caption) | First `set_text` with the text as it was, then the edit by letter. From then on the field holds the text. |
+| An attribute to nothing (the link is removed) | `remove_attr` when the document states the attribute, and the markup rendered again without the value. |
+| Nothing | Nothing. Opening a post sends no edit. |
+
+The `set_text` only writes down what was there, so an undo of the
+person's edit leaves it. When two people make the first edit to the
+same caption at the same moment, the second one goes to review.
+
+An attribute the document does not state is read from the markup. So a
+change that removes an attribute must also write markup without the
+value. With `remove_attr` alone, the old value comes back from the
+markup the block still holds.
+
 ## A writer that is not an editor tab
 
 A server-side agent, a script or a plugin can change a post while

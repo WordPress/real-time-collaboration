@@ -46,6 +46,7 @@ import {
 	rawContent,
 	richTextFields,
 	saveMarkup,
+	savedMarkup,
 	withAttributeDefaults,
 } from './block-types';
 import {
@@ -466,7 +467,7 @@ export function createIntentLogProvider(
 	};
 
 	const documentBlocks = ( doc: EngineDocument ): BridgeBlock[] =>
-		engineDocumentToBlocks( doc, richTextFields, rawContent );
+		engineDocumentToBlocks( doc, richTextFields, rawContent, savedMarkup );
 
 	/**
 	 * Hands captured edits to the session, as edits made on what the
@@ -700,6 +701,7 @@ export function createIntentLogProvider(
 			ids: state.ids,
 			richTextFields,
 			rawContent,
+			savedMarkup,
 		} );
 		const wasInStep = shown.doc === state.session.getDocument();
 		const envelopes = author( state, captured.intents );
@@ -1078,6 +1080,9 @@ export function createIntentLogProvider(
 		}
 
 		const intents: CapturedIntent[] = [];
+		// Texts the document left to a block's saved markup, written down
+		// before their first edit. They are not the person's work.
+		const stated: CapturedIntent[] = [];
 		let doc = shown.doc;
 		let needsCorrection = false;
 		const captureContext = {
@@ -1085,6 +1090,7 @@ export function createIntentLogProvider(
 			richTextFields,
 			rawContent,
 			saveMarkup,
+			savedMarkup,
 			attributeDefaults,
 			lookupSavedSyncId: ( clientId: string ) => {
 				const saved = state.savedIds.get( clientId );
@@ -1107,7 +1113,8 @@ export function createIntentLogProvider(
 				previousSelection: withSelection ? state.selection : undefined,
 			} );
 
-			intents.push( ...captured.intents );
+			stated.push( ...captured.intents.slice( 0, captured.statedFirst ) );
+			intents.push( ...captured.intents.slice( captured.statedFirst ) );
 			doc = captured.doc;
 
 			state.counters.stalePreviousValue +=
@@ -1198,6 +1205,7 @@ export function createIntentLogProvider(
 					richTextFields,
 					rawContent,
 					saveMarkup,
+					savedMarkup,
 				}
 			);
 
@@ -1208,6 +1216,11 @@ export function createIntentLogProvider(
 		}
 
 		const wasInStep = shown.doc === session.getDocument();
+
+		// They go first, and an undo of the batch leaves them: the text
+		// was there before the person changed it.
+		author( state, stated, { undoIgnore: true } );
+
 		const envelopes = author( state, intents, {
 			undoIgnore: batch.options.undoIgnore,
 		} );
@@ -1315,6 +1328,7 @@ export function createIntentLogProvider(
 						richTextFields,
 						rawContent,
 						saveMarkup,
+						savedMarkup,
 				  } )
 				: null;
 
@@ -1573,6 +1587,7 @@ export function createIntentLogProvider(
 					ids,
 					richTextFields,
 					rawContent,
+					savedMarkup,
 					withAttributeDefaults,
 				} ),
 				fields: createPostFieldsState( record ),
@@ -1581,6 +1596,7 @@ export function createIntentLogProvider(
 					richTextFields,
 					rawContent,
 					saveMarkup,
+					savedMarkup,
 					attributeDefaults,
 					// A decision is one undo step of its own.
 					onAuthored: ( envelopes ) =>
@@ -1687,6 +1703,7 @@ export function createIntentLogProvider(
 					richTextFields,
 					rawContent,
 					saveMarkup,
+					savedMarkup,
 				} );
 
 				if ( derived ) {

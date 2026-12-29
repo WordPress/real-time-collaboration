@@ -94,6 +94,129 @@ export type RichTextFieldsResolver = ( blockName: string ) => string[];
 export type SaveMarkupAdapter = ( block: BridgeBlock ) => string | null;
 
 /**
+ * Reads the attributes a block type takes from a block's saved markup: an
+ * image's address and alternative text, a table's rows, a button's text.
+ *
+ * The server builds a room's first document from saved content without
+ * knowing any block type. Such a block holds the attributes of its block
+ * comment, and its markup as a whole: the outer element in the `_wrapper`
+ * internal attr and the rest in the `content` field. The attributes the
+ * block type reads from that markup are stated nowhere else, so they are
+ * read from it here, the way the editor's parser reads them.
+ *
+ * @param blockName The block type.
+ * @param markup    The block's saved markup, without the blocks inside it.
+ * @param attrs     The attributes of the block comment.
+ * @return The attributes read from the markup, by name, as plain values
+ *         (text as a string of HTML). An attribute the markup does not
+ *         give is left out. Empty for a block type that is not registered.
+ */
+export type SavedMarkupReader = (
+	blockName: string,
+	markup: string,
+	attrs: Record< string, unknown >
+) => Record< string, unknown >;
+
+/** A text no saved markup holds, to find out where a block keeps its text. */
+const CONTENT_PROBE = 'wp-rtc-content-probe';
+
+/**
+ * The stripped outer element of a block, as the document keeps it.
+ *
+ * @param block The document block.
+ * @return The opening and the closing tag, or null when the block has none.
+ */
+function wrapperOf(
+	block: EngineBlock
+): { open: string; close: string } | null {
+	const wrapper = block.attrs._wrapper;
+
+	if ( ! wrapper || 'object' !== typeof wrapper ) {
+		return null;
+	}
+
+	const { open, close } = wrapper as { open?: unknown; close?: unknown };
+
+	if ( 'string' !== typeof open || 'string' !== typeof close ) {
+		return null;
+	}
+
+	return { open, close };
+}
+
+/**
+ * The markup a document block holds: its outer element, when the document
+ * keeps that apart, around its `content` field.
+ *
+ * @param block The document block.
+ * @return The markup. Empty when the block holds none.
+ */
+export function markupOf( block: EngineBlock ): string {
+	const wrapper = wrapperOf( block );
+	const content = block.fields.content;
+	let markup = '';
+
+	if ( content ) {
+		markup = fieldToHtml( content );
+	}
+
+	if ( wrapper ) {
+		markup = wrapper.open + markup + wrapper.close;
+	}
+
+	return markup;
+}
+
+/**
+ * Whether a block's `content` field holds its `content` attribute.
+ *
+ * It does for a block made in the editor, and for a block of the server's
+ * first document whose text sits right inside the outer element (a
+ * paragraph's `<p>`). It does not for a block of the first document whose
+ * text sits deeper (a code block's `<pre><code>`): there the field holds
+ * the markup around the text too.
+ *
+ * @param block  The document block.
+ * @param read   The attributes read from the block's markup.
+ * @param reader Reads a block type's attributes from markup.
+ * @return Whether the field can be handed to the editor as it is.
+ */
+function contentFieldIsAttribute(
+	block: EngineBlock,
+	read: Record< string, unknown >,
+	reader: SavedMarkupReader
+): boolean {
+	const wrapper = wrapperOf( block );
+	const field = block.fields.content;
+
+	// The markup does not hold the text where the block type looks for
+	// it, so the field is not saved markup.
+	if (
+		! wrapper ||
+		! field ||
+		'string' !== typeof read.content ||
+		'' === read.content
+	) {
+		return true;
+	}
+
+	if ( read.content === fieldToHtml( field ) ) {
+		return true;
+	}
+
+	// The two differ. When the block type reads its text from right
+	// inside the outer element, they are the same text written two ways.
+	return (
+		CONTENT_PROBE ===
+		reader(
+			block.blockType,
+			wrapper.open + CONTENT_PROBE + wrapper.close,
+			{}
+		).content
+	);
+}
+
+/**
  * The server genesis wrapper split, client twin: a single wrapper element
  * around the whole markup (matching `blocks_to_specs()`'s regex).
  *
@@ -218,6 +341,12 @@ export interface DeriveOptions {
 	 * document's existing wrapper/content untouched.
 	 */
 	saveMarkup?: SaveMarkupAdapter;
+
+	/**
+	 * Needed when the target blocks were built with it: a value the
+	 * document leaves to a block's saved markup is then not an edit.
+	 */
+	savedMarkup?: SavedMarkupReader;
 }
 
 /**
@@ -424,19 +553,25 @@ export function blockToEngineSpec(
 /**
  * Maps an engine block back to the serializable Gutenberg shape, with the
  * syncId riding in metadata and each RESOLVER-NAMED field serialized back
- * to its attribute through the codec. Fields the resolver does not name
- * (e.g. a server genesis content field for an attribute-less block) stay
- * engine-side.
+ * to its attribute through the codec.
+ *
+ * With a reader, what the document does not state is read from the
+ * block's saved markup (see SavedMarkupReader): an attribute that is not
+ * among the block's attrs, and a text the block has no field for. What the
+ * document states always wins. Without a reader such values stay
+ * engine-side, and the block is not fit to be shown.
  *
  * @param block    Engine block.
  * @param resolver Rich-text attribute names per block type.
  * @param raw      Raw-content block handling (core/html-style markup).
+ * @param reader   Reads a block type's attributes from saved markup.
  * @return Bridge block.
  */
 export function engineBlockToBlock(
 	block: EngineBlock,
 	resolver: RichTextFieldsResolver = defaultRichTextFields,
-	raw?: RawContentAdapter
+	raw?: RawContentAdapter,
+	reader?: SavedMarkupReader
 ): BridgeBlock {
 	const attributes: Record< string, unknown > = {};
 	for ( const [ key, value ] of Object.entries( block.attrs ) ) {
@@ -446,19 +581,24 @@ export function engineBlockToBlock(
 			attributes[ key ] = value;
 		}
 	}
+	const isRaw = !! raw?.is( block.blockType );
+	let read: Record< string, unknown > = {};
+	const markup = markupOf( block );
+	if ( reader && ! isRaw && '' !== markup ) {
+		read = reader( block.blockType, markup, attributes );
+	}
 	const metadata = {
 		...( attributes.metadata as Record< string, unknown > | undefined ),
 		syncId: block.syncId,
 	};
 	attributes.metadata = metadata;
-	if ( raw?.is( block.blockType ) ) {
+	if ( raw && isRaw ) {
 		// Raw-content block: the content field's HTML re-enters the
 		// block's own content model — innerContent fragments (core/html)
-		// or a raw content attribute (core/freeform).
-		const field = block.fields.content;
-		const html = field ? fieldToHtml( field ) : '';
-		const hydrated = raw.hydrate?.( block.blockType, html ) ?? {
-			innerContent: '' === html ? [] : [ html ],
+		// or a raw content attribute (core/freeform). The server's first
+		// document can keep the outer element of the markup apart.
+		const hydrated = raw.hydrate?.( block.blockType, markup ) ?? {
+			innerContent: '' === markup ? [] : [ markup ],
 		};
 		return {
 			name: block.blockType,
@@ -469,9 +609,27 @@ export function engineBlockToBlock(
 				: {} ),
 		};
 	}
-	for ( const name of resolver( block.blockType ) ) {
+	const fieldNames = resolver( block.blockType );
+	for ( const [ name, value ] of Object.entries( read ) ) {
+		if ( ! fieldNames.includes( name ) && ! ( name in block.attrs ) ) {
+			attributes[ name ] = value;
+		}
+	}
+	for ( const name of fieldNames ) {
 		const field = block.fields[ name ];
-		if (
+		const saved = read[ name ];
+		let fromMarkup = ! field;
+
+		if ( 'content' === name ) {
+			fromMarkup =
+				!! reader && ! contentFieldIsAttribute( block, read, reader );
+		}
+
+		if ( fromMarkup ) {
+			if ( 'string' === typeof saved ) {
+				attributes[ name ] = saved;
+			}
+		} else if (
 			field &&
 			( '' !== field.text || ( field.formats?.length ?? 0 ) > 0 )
 		) {
@@ -483,7 +641,7 @@ export function engineBlockToBlock(
 		name: block.blockType,
 		attributes,
 		innerBlocks: block.children.map( ( child ) =>
-			engineBlockToBlock( child, resolver, raw )
+			engineBlockToBlock( child, resolver, raw, reader )
 		),
 	};
 }
@@ -494,15 +652,17 @@ export function engineBlockToBlock(
  * @param doc      Engine document.
  * @param resolver Rich-text attribute names per block type.
  * @param raw      Raw-content block handling (core/html-style markup).
+ * @param reader   Reads a block type's attributes from saved markup.
  * @return Bridge blocks.
  */
 export function engineDocumentToBlocks(
 	doc: EngineDocument,
 	resolver: RichTextFieldsResolver = defaultRichTextFields,
-	raw?: RawContentAdapter
+	raw?: RawContentAdapter,
+	reader?: SavedMarkupReader
 ): BridgeBlock[] {
 	return doc.root.map( ( block ) =>
-		engineBlockToBlock( block, resolver, raw )
+		engineBlockToBlock( block, resolver, raw, reader )
 	);
 }
 
@@ -632,6 +792,20 @@ const specText = ( spec: Record< string, unknown > ): string =>
 
 const blockField = ( block: EngineBlock, name: string ): EngineField =>
 	block.fields[ name ] ?? { text: '', formats: [] };
+
+/**
+ * Whether two text fields hold the same text with the same formats.
+ *
+ * @param a One field.
+ * @param b The other field.
+ * @return Whether they are equal.
+ */
+export function sameField( a: EngineField, b: EngineField ): boolean {
+	return (
+		a.text === b.text &&
+		JSON.stringify( a.formats ?? [] ) === JSON.stringify( b.formats ?? [] )
+	);
+}
 
 /**
  * Splits two plain texts on their common prefix/suffix.
@@ -1047,12 +1221,37 @@ export function deriveIntents(
 		}
 	};
 	indexDocBlocks( doc.root );
+	const wholeTexts = new Set< string >();
+	const wholeMarkup = new Set< string >();
 	const fillUndefinedAttrs = ( specList: BlockSpec[] ) => {
 		for ( const spec of specList ) {
 			const attrs = spec.attrs as Record< string, unknown >;
 			const docBlock = docBlocksById.get( spec.syncId as string );
-			const defaults =
-				options.attributeDefaults?.( spec.blockType as string ) ?? {};
+			let shown: BlockSpec | null = null;
+
+			if (
+				options.savedMarkup &&
+				docBlock?.blockType === spec.blockType
+			) {
+				shown = blockToEngineSpec(
+					engineBlockToBlock(
+						{ ...docBlock, children: [] },
+						resolver,
+						raw,
+						options.savedMarkup
+					),
+					resolver,
+					undefined,
+					undefined,
+					raw
+				);
+			}
+
+			// A value the block's saved markup gives counts as a default.
+			const defaults = {
+				...options.attributeDefaults?.( spec.blockType as string ),
+				...shown?.attrs,
+			};
 
 			for ( const key of Object.keys( attrs ) ) {
 				if ( undefined === attrs[ key ] ) {
@@ -1077,10 +1276,37 @@ export function deriveIntents(
 				}
 			}
 
+			/*
+			 * A text the saved markup gives. Unchanged, it stays in the
+			 * form the document holds. Changed, it has no letters in the
+			 * document to be compared with, so it is written as a whole.
+			 */
+			for ( const name of fieldNamesFor(
+				spec.blockType,
+				resolver,
+				raw
+			) ) {
+				if ( ! docBlock || ! shown ) {
+					break;
+				}
+
+				const stored = blockField( docBlock, name );
+				const shownField = specField( shown, name );
+
+				if ( sameField( shownField, specField( spec, name ) ) ) {
+					( spec.fields ??= {} )[ name ] = stored;
+				} else if ( raw?.is( spec.blockType ) ) {
+					wholeMarkup.add( spec.syncId );
+				} else if ( stored.text !== shownField.text ) {
+					wholeTexts.add( `${ spec.syncId }\n${ name }` );
+				}
+			}
+
 			fillUndefinedAttrs( spec.children as BlockSpec[] );
 		}
 	};
 	fillUndefinedAttrs( specs );
+
 	const target = specsToDocument( specs );
 	const targetIds = collectSpecIds( specs, new Set() );
 	const fieldNames: RichTextFieldsResolver = ( name ) =>
@@ -1265,7 +1491,34 @@ export function deriveIntents(
 			}
 		}
 
+		// The markup of a raw markup block changed, and from now on the
+		// document holds it as a whole too.
+		if ( wholeMarkup.has( syncId ) && '_wrapper' in oldBlock.attrs ) {
+			intents.push( {
+				type: 'remove_attr',
+				payload: {
+					syncId,
+					key: '_wrapper',
+					seenVersion: oldBlock.attrVersions._wrapper ?? 0,
+				},
+			} );
+		}
+
 		for ( const field of entryFieldNames( syncId, newType ) ) {
+			if ( wholeTexts.has( `${ syncId }\n${ field }` ) ) {
+				// The formats follow below, with every other field's.
+				intents.push( {
+					type: 'set_text',
+					payload: {
+						syncId,
+						field,
+						newText: specField( entry.spec, field ).text,
+						seenVersion: 0,
+					},
+				} );
+				continue;
+			}
+
 			const textIntent = diffText(
 				blockField( oldBlock, field ),
 				specField( entry.spec, field ),

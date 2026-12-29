@@ -279,11 +279,11 @@ before a big change. A durable lesson from an issue goes here.
   not tied to one post are reset when a tab speaking the new engine
   arrives; per-post rooms are not, because they can hold unsaved
   content.
-- **The server's first copy of a post (genesis) has no default
-  attribute values.** It is built from the block comments, which leave
-  defaults out, while the editor's blocks always carry them (a
-  paragraph's `dropCap: false`). Sending an unchanged default as an
-  edit makes two tabs' first edits clash on every such block.
+- **The server's first copy of a post (genesis) holds only what the
+  block comments hold.** No default values (`dropCap: false`): one sent
+  as an edit makes two tabs' first edits clash. And nothing a block reads
+  from its markup (an image's address): the browser reads that with
+  `savedMarkup` (`docs/protocol.md`, A block from saved content).
 - **A tab takes its own unanswered typing out of its document before
   the server says it was set aside.** The tab sees the clash itself
   when the other person's edit arrives (`getPredictedHeld` in

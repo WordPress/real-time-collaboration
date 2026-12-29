@@ -29,6 +29,7 @@ import {
 	type RawContentAdapter,
 	type RichTextFieldsResolver,
 	type SaveMarkupAdapter,
+	type SavedMarkupReader,
 } from '../engines/intent-log-bridge';
 import {
 	buildConflictRecords,
@@ -59,6 +60,8 @@ export interface ReviewDecisionsOptions {
 	richTextFields: RichTextFieldsResolver;
 	rawContent?: RawContentAdapter;
 	saveMarkup?: SaveMarkupAdapter;
+	/** Reads the attributes a block type takes from saved markup. */
+	savedMarkup?: SavedMarkupReader;
 	/**
 	 * The default attribute values of a block type. An accepted merge is
 	 * parsed from markup, and parsed blocks carry default values that
@@ -278,10 +281,11 @@ export function createReviewDecisions(
 		richTextFields,
 		rawContent,
 		saveMarkup,
+		savedMarkup,
 		attributeDefaults,
 	} = options;
 	const blocksOf = ( doc: EngineDocument ): BridgeBlock[] =>
-		engineDocumentToBlocks( doc, richTextFields, rawContent );
+		engineDocumentToBlocks( doc, richTextFields, rawContent, savedMarkup );
 
 	/**
 	 * The open records: one per set-aside unit, overlapping units folded
@@ -389,6 +393,7 @@ export function createReviewDecisions(
 			richTextFields,
 			rawContent,
 			saveMarkup,
+			savedMarkup,
 		} );
 
 		if ( ! derived || 0 === derived.intents.length ) {
