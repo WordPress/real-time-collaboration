@@ -439,6 +439,45 @@ describe( 'the replica of one room', () => {
 			] );
 		} );
 
+		// The server takes 64 ids. One more and it refuses the edit, so
+		// the edit goes out as the reviewer's own.
+		it.each( [
+			[ 64, true ],
+			[ 65, false ],
+		] )(
+			'sends a list of %i accepted items with the edit: %s',
+			( count, isSent ) => {
+				const { replica } = setUp();
+				const ids = Array.from(
+					{ length: count },
+					( _, index ) => `item-${ index }`
+				);
+
+				replica.receive( [ copy( 'Hello' ) ] );
+				replica.author(
+					'edit_text',
+					{
+						syncId: 'p1',
+						field: 'content',
+						ops: changeOps( 5, 0, 'x' ),
+					},
+					{ accepts: ids }
+				);
+
+				const [ sent ] = replica.takeToSend( NO_LIMIT );
+
+				expect( sent.type ).toBe( INTENT_LOG_UPDATE_TYPES.INTENT );
+
+				let expected: string[] | undefined;
+
+				if ( isSent ) {
+					expected = ids;
+				}
+
+				expect( JSON.parse( sent.data ).accepts ).toEqual( expected );
+			}
+		);
+
 		it( 'stays within the size it is given, and keeps the order', () => {
 			const { replica } = setUp();
 

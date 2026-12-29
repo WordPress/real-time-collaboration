@@ -275,7 +275,9 @@ describes them as protocol 6 sends them:
   ```
 
   `accepts` is a list of 1 to 64 edit ids. One that is not such a list
-  makes the edit `invalid-payload`. The server checks that every id is
+  makes the edit `invalid-payload`. A tab that applies more than 64
+  items with one edit sends the edit without `accepts`, and the edit is
+  then the reviewer's own. The server checks that every id is
   an open review item, that one other user wrote all of them, and that
   the sender may accept them. Then it compares the edit with those
   set-aside edits and adds `credit` to the stored row: that user's id,

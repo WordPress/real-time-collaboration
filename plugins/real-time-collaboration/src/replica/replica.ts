@@ -216,6 +216,13 @@ interface OutgoingEntry {
 }
 
 /**
+ * The most review items one edit can name in `accepts`. The server
+ * refuses an edit with a longer list (`MAX_ACCEPTS` in
+ * class-wp-intent-log-engine.php).
+ */
+const MAX_ACCEPTS = 64;
+
+/**
  * The update that carries an edit, without the fields the server can
  * fill in itself:
  *
@@ -230,6 +237,8 @@ interface OutgoingEntry {
  * a reviewer accepted as they were: the ids of those items. The server
  * checks them and credits the edit's content to the person who wrote
  * the items (see docs/attribution.md). The core does not know the field.
+ * A list longer than the server takes is left out: the edit is then the
+ * reviewer's own, which is better than an edit the server refuses.
  *
  * @param intent          The edit, as the core holds it.
  * @param previousBaseSeq The `baseSeq` of the edit before it in the
@@ -253,7 +262,7 @@ function sentEditUpdate(
 		sent.txnId = txnId;
 	}
 
-	if ( accepts && accepts.length > 0 ) {
+	if ( accepts && accepts.length > 0 && accepts.length <= MAX_ACCEPTS ) {
 		sent.accepts = accepts;
 	}
 
