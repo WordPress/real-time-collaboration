@@ -449,8 +449,13 @@ and the comments.
 | `<img src="a.jpg" alt=""/>` | `<img alt="" src="a.jpg">` | no |
 | `<p class='x'>Tom & Jerry</p>` | `<p class="x">Tom &amp; Jerry</p>` | no |
 | `<p style="color: red;">` | `<p style="color: red">` | no |
+| `<p style="--label:'Buy; Now'">` | `<p style="--label:'Buy;Now'">` | yes |
 | `<img src="a.jpg" onerror="x()"/>` | `<img src="a.jpg">` | yes |
 | `<a href="/a" href="javascript:x()">` | `<a href="/a">` | yes |
+
+The `--label` row is held because the filter took a space out of a text
+in quotes, which changes what the page shows. Only a `;` that ends a
+declaration may lose the spaces around it.
 
 The last row is held although a browser reads only the first `href`:
 the plugin's own reader of markup takes the last one. For the same

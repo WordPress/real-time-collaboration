@@ -2024,15 +2024,77 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *
 		 *     'color: red; width: 5px;' // array( 'color: red', 'width: 5px' )
 		 *
+		 * Only a `;` that ends a declaration divides the value. The filter
+		 * itself divides at every `;`, so it also takes the spaces out of
+		 * a text in quotes, and that changes what the page shows:
+		 *
+		 *     "--label:'Buy; Now';" // array( "--label:'Buy; Now'" )
+		 *     "--label:'Buy;Now'"   // array( "--label:'Buy;Now'" ), what the filter writes.
+		 *
+		 * A `;` in quotes or in brackets ends nothing. Where it is not
+		 * sure what a `;` ends, the value is not divided at all, so any
+		 * change the filter makes to it counts:
+		 *
+		 * - The value has a backslash or a comment.
+		 * - A quote or a bracket is not closed, or a text in quotes has a
+		 *   line break.
+		 * - The value has a quote and also an address without quotes,
+		 *   `url(a.jpg)`. A browser reads a quote in such an address as a
+		 *   letter of it.
+		 *
 		 * @since n.e.x.t
 		 *
 		 * @param string $style The attribute value.
-		 * @return string[] The declarations that are not empty.
+		 * @return string[] The declarations that are not empty, or the whole
+		 *                  value under the key `whole`.
 		 */
 		private static function style_declarations( string $style ): array {
+			$whole = array( 'whole' => $style );
+			if ( false !== strpos( $style, '\\' ) || false !== strpos( $style, '/*' ) ) {
+				return $whole;
+			}
+			if ( false !== strpbrk( $style, '"\'' ) && 1 === preg_match( '~url\([ \t\n\f\r]*+(?!["\'])~i', $style ) ) {
+				return $whole;
+			}
+
+			$closers = array(
+				'(' => ')',
+				'[' => ']',
+				'{' => '}',
+			);
+			$open    = array();
+			$pieces  = array();
+			$start   = 0;
+			$length  = strlen( $style );
+			for ( $at = 0; $at < $length; $at++ ) {
+				$character = $style[ $at ];
+				if ( '"' === $character || "'" === $character ) {
+					// A text in quotes runs to the next quote of the same kind.
+					$end = strpos( $style, $character, $at + 1 );
+					if ( false === $end || false !== strpbrk( substr( $style, $at, $end - $at ), "\n\f\r" ) ) {
+						return $whole;
+					}
+					$at = $end;
+				} elseif ( isset( $closers[ $character ] ) ) {
+					$open[] = $closers[ $character ];
+				} elseif ( in_array( $character, $closers, true ) ) {
+					if ( array_pop( $open ) !== $character ) {
+						return $whole;
+					}
+				} elseif ( ';' === $character && 0 === count( $open ) ) {
+					$pieces[] = substr( $style, $start, $at - $start );
+					$start    = $at + 1;
+				}
+			}
+			if ( count( $open ) > 0 ) {
+				return $whole;
+			}
+			$pieces[] = substr( $style, $start );
+
 			$declarations = array();
-			foreach ( explode( ';', $style ) as $declaration ) {
-				$declaration = trim( $declaration );
+			foreach ( $pieces as $piece ) {
+				// The characters that are a space in a style sheet.
+				$declaration = trim( $piece, " \t\n\f\r" );
 				if ( '' !== $declaration ) {
 					$declarations[] = $declaration;
 				}
