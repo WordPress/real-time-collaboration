@@ -2855,6 +2855,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			'a bare & in a textarea'             => array( '<textarea>Fish & Chips</textarea>' ),
 			'a textarea with attributes'         => array( "<textarea rows='2' name=\"note\">Fish & Chips</textarea >" ),
 			'a < in a quoted value'              => array( "<img alt='1 < 2' src=\"https://example.com/a.jpg\"/>" ),
+			'a < that starts nothing in a value' => array( '<img alt="I <3 cats, 1 < 2 <" src="https://example.com/a.jpg"/>' ),
 			'every one of them together'         => array( "<FIGURE Class='wp-block-image'><IMG SRC=\"https://example.com/a.jpg?w=8&h=6\" Style=\"width: 150px;\" Alt='Salt & pepper'/><br /></FIGURE>" ),
 		);
 	}
@@ -2977,6 +2978,12 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			'a vertical tab between two addresses'        => array( "<a href=/safe\x0Bhref=javascript:alert(1)>x</a>" ),
 			'a no-break space between two addresses'      => array( "<a href=/safe\u{00A0}href=javascript:alert(1)>x</a>" ),
 			'a vertical tab before a quoted value'        => array( "<a title=\x0B\"x > y\" href=\"/safe\">x</a>" ),
+			// Inside a `<textarea>` or a `<script>` a browser ends the element at its closing tag, in a quoted value too.
+			'a textarea end and a tag in a quoted value'  => array( '<a title="</textarea><img src=x onerror=alert(1)>">x</a>' ),
+			'a script end and a tag in a quoted value'    => array( "<img alt='</script><img src=x onerror=alert(1)>' src=\"a.jpg\"/>" ),
+			'a tag start in a quoted value'               => array( '<img alt="see <figure 2" src="a.jpg"/>' ),
+			'a comment start in a quoted value'           => array( '<img alt="<!--" src="a.jpg"/>' ),
+			'a < in a value without quotes'               => array( '<a href=/a<b>x</a>' ),
 		);
 	}
 
@@ -3056,6 +3063,304 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 
 		foreach ( self::edits_carrying( $written_back ) as $place => $intent ) {
 			$this->assertFalse( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "Held as $place: $written_back" );
+		}
+	}
+
+	/**
+	 * The places of edits_carrying() where this plugin joins the markup
+	 * to other content: raw HTML inside a text field, and the opening
+	 * half of a block's wrapper.
+	 *
+	 * @param string $html Markup to carry.
+	 * @return array[] Edits, by the name of the place.
+	 */
+	private static function edits_joining( string $html ): array {
+		return array_intersect_key(
+			self::edits_carrying( $html ),
+			array_flip(
+				array(
+					'the outer element',
+					'the outer element of a new block',
+					'raw HTML in the text of a new block',
+					'raw HTML in the short text form',
+					'raw HTML put on text',
+					'raw HTML taken off text',
+					'raw HTML typed as an object',
+					'raw HTML in one part of a split edit',
+				)
+			)
+		);
+	}
+
+	/**
+	 * A new block whose text is made of these pieces, in order. A piece
+	 * in an array is raw HTML, and a string is typed text.
+	 *
+	 * @param array $pieces  The pieces.
+	 * @param array $formats Formats over the whole text.
+	 * @return array Edit.
+	 */
+	private static function block_of_pieces( array $pieces, array $formats = array() ): array {
+		$text  = '';
+		$spans = array();
+		foreach ( $pieces as $piece ) {
+			if ( is_array( $piece ) ) {
+				$start   = WP_Intent_Log_Document::text_length( $text );
+				$text   .= "\u{FFFC}";
+				$spans[] = array(
+					'start'  => $start,
+					'end'    => $start + 1,
+					'format' => 'obj|' . wp_json_encode( array( 'html' => $piece[0] ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ),
+				);
+			} else {
+				$text .= $piece;
+			}
+		}
+		foreach ( $formats as $format ) {
+			$spans[] = array(
+				'start'  => 0,
+				'end'    => WP_Intent_Log_Document::text_length( $text ),
+				'format' => $format,
+			);
+		}
+
+		return array(
+			'intentId' => 'pieces',
+			'type'     => 'insert_block',
+			'payload'  => array(
+				'block'          => array(
+					'syncId'    => 'pieces-nb',
+					'blockType' => 'core/paragraph',
+					'attrs'     => array(
+						'_wrapper' => array(
+							'open'  => '<p>',
+							'close' => '</p>',
+						),
+					),
+					'fields'    => array(
+						'content' => array(
+							'text'    => $text,
+							'formats' => $spans,
+						),
+					),
+				),
+				'parentId'       => null,
+				'afterSiblingId' => null,
+			),
+		);
+	}
+
+	/**
+	 * Each piece of raw HTML is judged alone, and the server writes the
+	 * pieces one after the other. Two pieces that are text alone must
+	 * not make a tag together.
+	 *
+	 *     '1 <' . 'img src=x onerror=alert(1)>'
+	 */
+	public function test_pieces_that_join_into_a_tag_need_approval() {
+		$this->assertTrue(
+			WP_Intent_Log_Engine::intent_requires_unfiltered_html( self::block_of_pieces( array( array( '1 <' ), array( 'img src=x onerror=alert(1)>' ) ) ) ),
+			'Two pieces of raw HTML.'
+		);
+		$this->assertTrue(
+			WP_Intent_Log_Engine::intent_requires_unfiltered_html( self::block_of_pieces( array( array( '1 <' ), 'img src=x onerror=alert(1) x=' ) ) ),
+			'A piece of raw HTML and typed text.'
+		);
+		$this->assertTrue(
+			WP_Intent_Log_Engine::intent_requires_unfiltered_html( self::block_of_pieces( array( array( '<b>bold</b> <' ), array( 'script>alert(1)</script>' ) ) ) ),
+			'Two pieces that make a script.'
+		);
+
+		// The same text in one piece is a real tag, and the filter removes it.
+		$this->assertTrue(
+			WP_Intent_Log_Engine::intent_requires_unfiltered_html( self::block_of_pieces( array( array( '1 <img src=x onerror=alert(1)>' ) ) ) ),
+			'One piece.'
+		);
+		// A `<` that the next piece cannot continue is only text.
+		$this->assertFalse(
+			WP_Intent_Log_Engine::intent_requires_unfiltered_html( self::block_of_pieces( array( array( '1 < 2' ), array( 'img src=x onerror=alert(1)>' ) ) ) ),
+			'Two pieces of text.'
+		);
+	}
+
+	/**
+	 * Raw HTML that ends with a `<`.
+	 *
+	 * @return array[] Fragments.
+	 */
+	public static function data_markup_that_ends_with_a_less_than_sign(): array {
+		return array(
+			'after text'         => array( '1 <' ),
+			'after a tag'        => array( '<b>bold</b> <' ),
+			'after another <'    => array( '1 <<' ),
+			'after a reference'  => array( 'Fish &amp; Chips <' ),
+			'after a line break' => array( "1\n<" ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_markup_that_ends_with_a_less_than_sign
+	 *
+	 * @param string $html The fragment.
+	 */
+	public function test_markup_that_ends_with_a_less_than_sign_needs_approval_where_it_is_joined( string $html ) {
+		$joined = self::edits_joining( $html );
+		$this->assertCount( 8, $joined );
+		foreach ( $joined as $place => $intent ) {
+			$this->assertTrue( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "Not held as $place." );
+		}
+
+		/*
+		 * A value this plugin joins to nothing can end with a `<`. A title
+		 * does for a moment while its author types `1 < 2`.
+		 */
+		foreach ( array_diff_key( self::edits_carrying( $html ), $joined ) as $place => $intent ) {
+			$this->assertFalse( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "Held as $place." );
+		}
+	}
+
+	/**
+	 * Raw HTML that changes how a browser reads the content after it.
+	 *
+	 * @return array[] Fragments.
+	 */
+	public static function data_markup_that_is_not_whole(): array {
+		return array(
+			'an open textarea'                 => array( '<textarea>' ),
+			'an open textarea with attributes' => array( '<textarea rows="2" name="note">' ),
+			'an open title'                    => array( '<title>' ),
+			'a tag that ends inside a value'   => array( '<div title="' ),
+			'a tag with no end'                => array( '<p><img alt="a" ' ),
+			'a comment with no end'            => array( '<p><!-- ' ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_markup_that_is_not_whole
+	 *
+	 * @param string $html The fragment.
+	 */
+	public function test_markup_that_is_not_whole_needs_approval_where_it_is_joined( string $html ) {
+		foreach ( array(
+			'new' => '__return_false',
+			'old' => '__return_true',
+		) as $parser => $forced ) {
+			add_filter( 'wp_kses_force_legacy_parser', $forced, 100 );
+			foreach ( self::edits_joining( $html ) as $place => $intent ) {
+				$this->assertTrue( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "Not held as $place with the $parser parser." );
+			}
+			remove_filter( 'wp_kses_force_legacy_parser', $forced, 100 );
+		}
+	}
+
+	/**
+	 * The two halves of a block's wrapper. The server writes the block's
+	 * text between them.
+	 *
+	 * @return array[] Opening half, closing half, whether it needs approval.
+	 */
+	public static function data_wrapper_halves(): array {
+		return array(
+			'a paragraph'                       => array( "<p class='a'>", '</p>', false ),
+			'an image with a caption'           => array( '<figure class="wp-block-image"><img src="https://example.com/a.jpg?w=8&h=6" alt=""/><figcaption class="wp-element-caption">', '</figcaption></figure>', false ),
+			'no wrapper'                        => array( '', '', false ),
+			// The text `" onmouseover="alert(1)` would become an attribute.
+			'a text that lands in a value'      => array( '<div title="', '"></div>', true ),
+			'a text that lands in a tag'        => array( '<p><img alt="a" ', '></p>', true ),
+			'a text that lands after a <'       => array( '<p>1 <', '</p>', true ),
+			'a text that lands in a comment'    => array( '<p><!-- ', ' --></p>', true ),
+			'a text that lands in a textarea'   => array( '<textarea>', '</textarea>', true ),
+			'a closing half that ends with a <' => array( '<p>', '</p><', true ),
+			'a closing half with an open tag'   => array( '<p>', '</p><div title="', true ),
+			'an event attribute'                => array( '<p onclick="alert(1)">', '</p>', true ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_wrapper_halves
+	 *
+	 * @param string $open           The opening half.
+	 * @param string $close          The closing half.
+	 * @param bool   $needs_approval Whether an author needs approval for it.
+	 */
+	public function test_each_half_of_a_wrapper_is_judged_alone( string $open, string $close, bool $needs_approval ) {
+		$wrapper  = array(
+			'open'  => $open,
+			'close' => $close,
+		);
+		$changed  = array(
+			'intentId' => 'wrap',
+			'type'     => 'set_attr',
+			'payload'  => array(
+				'syncId'      => 'wrap-nb',
+				'key'         => '_wrapper',
+				'value'       => $wrapper,
+				'seenVersion' => 0,
+			),
+		);
+		$inserted = array(
+			'intentId' => 'wrap',
+			'type'     => 'insert_block',
+			'payload'  => array(
+				'block'          => array(
+					'syncId'    => 'wrap-nb',
+					'blockType' => 'core/paragraph',
+					'attrs'     => array( '_wrapper' => $wrapper ),
+					'text'      => '" onmouseover="alert(1)',
+				),
+				'parentId'       => null,
+				'afterSiblingId' => null,
+			),
+		);
+
+		$this->assertSame( $needs_approval, WP_Intent_Log_Engine::intent_requires_unfiltered_html( $changed ), 'A changed wrapper.' );
+		$this->assertSame( $needs_approval, WP_Intent_Log_Engine::intent_requires_unfiltered_html( $inserted ), 'A new block.' );
+	}
+
+	/**
+	 * A browser reads the content of a `<textarea>` as text until the
+	 * first `</textarea>`, and it finds that one inside a quoted value.
+	 *
+	 *     '<textarea><a title="</textarea><img src=x onerror=alert(1)>">x</a></textarea>'
+	 */
+	public function test_raw_html_inside_a_textarea_cannot_end_it() {
+		$this->assertTrue(
+			WP_Intent_Log_Engine::intent_requires_unfiltered_html(
+				self::block_of_pieces( array( array( '<a title="</textarea><img src=x onerror=alert(1)>">x</a>' ) ), array( 'textarea' ) )
+			)
+		);
+		$this->assertFalse(
+			WP_Intent_Log_Engine::intent_requires_unfiltered_html(
+				self::block_of_pieces( array( array( '<a title=\'1 < 2\' href="/a">x</a>' ) ), array( 'textarea' ) )
+			)
+		);
+	}
+
+	/**
+	 * Any two pieces of raw HTML that need no approval alone must need
+	 * none when one is written after the other.
+	 */
+	public function test_two_pieces_that_need_no_approval_need_none_joined() {
+		$pieces = array_merge(
+			array_column( self::data_markup_the_filter_only_rewrites(), 0 ),
+			array( '1 <', '<', '</', '<!', '<!-', '<!--a-', '->', '-->', '--', '>', '/>', '"', "'", 'x=', '&', '&l', 't;b', '&#6', '0;', 'amp;', 'img src=x onerror=alert(1)>', 'script>alert(1)</script>', '/script>', '<b>', 'x</b>', '</p>', '<p>', '<a href="/a"', ' onclick="alert(1)">x</a>', '!-- x -->', 'a href="javascript:alert(1)">x</a>' )
+		);
+
+		$alone = array();
+		foreach ( $pieces as $piece ) {
+			if ( ! WP_Intent_Log_Engine::intent_requires_unfiltered_html( self::block_of_pieces( array( array( $piece ) ) ) ) ) {
+				$alone[] = $piece;
+			}
+		}
+		$this->assertGreaterThan( 30, count( $alone ) );
+
+		foreach ( $alone as $first ) {
+			foreach ( $alone as $second ) {
+				$this->assertFalse(
+					WP_Intent_Log_Engine::intent_requires_unfiltered_html( self::block_of_pieces( array( array( $first . $second ) ) ) ),
+					"These two need no approval alone:\n$first\n$second"
+				);
+			}
 		}
 	}
 
