@@ -52,16 +52,6 @@ if ( ! class_exists( 'WP_Intent_Log_Room_Authorship' ) ) {
 		const SAVED_META_KEY = 'intent_log_saved_seq';
 
 		/**
-		 * Room-meta key that holds the position of the newest edit that
-		 * was stored while the record was turned off (see is_recorded()).
-		 * Everything the room held at that position is by "unknown".
-		 *
-		 * @since n.e.x.t
-		 * @var string
-		 */
-		const UNRECORDED_META_KEY = 'intent_log_unrecorded_seq';
-
-		/**
 		 * The room storage.
 		 *
 		 * @since n.e.x.t
@@ -81,30 +71,16 @@ if ( ! class_exists( 'WP_Intent_Log_Room_Authorship' ) ) {
 		}
 
 		/**
-		 * Whether the record of who wrote what is kept for a room.
+		 * Whether the record of who wrote what can be kept. The storage
+		 * must be able to hold values for a room, and a storage that
+		 * replaces the plugin's own may not.
 		 *
 		 * @since n.e.x.t
 		 *
-		 * @param string $room Room identifier.
-		 * @return bool Whether the record is kept.
+		 * @return bool Whether the record can be kept.
 		 */
-		public function is_recorded( string $room ): bool {
-			if ( ! method_exists( $this->storage, 'get_room_meta' ) || ! method_exists( $this->storage, 'set_room_meta' ) ) {
-				return false;
-			}
-
-			/**
-			 * Filters whether the record of who wrote what is kept for a
-			 * room and saved with each revision of its post. Return false
-			 * to turn it off. A room that was not recorded for a while
-			 * starts again from "unknown" for the text it holds then.
-			 *
-			 * @since n.e.x.t
-			 *
-			 * @param bool   $enabled Default true.
-			 * @param string $room    Room identifier.
-			 */
-			return (bool) apply_filters( 'wp_rtc_record_authorship', true, $room );
+		public function can_record(): bool {
+			return method_exists( $this->storage, 'get_room_meta' ) && method_exists( $this->storage, 'set_room_meta' );
 		}
 
 		/**
@@ -119,44 +95,6 @@ if ( ! class_exists( 'WP_Intent_Log_Room_Authorship' ) ) {
 			$saved = $this->storage->get_room_meta( $room, self::SAVED_META_KEY );
 			if ( is_int( $saved ) && $saved >= 0 ) {
 				return $saved;
-			}
-
-			return null;
-		}
-
-		/**
-		 * Remembers the position of an edit that was stored while the
-		 * record was turned off. The caller holds the room lock.
-		 *
-		 * The stored edits still name their senders. Without this mark, a
-		 * room whose record is turned on again would credit them.
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param string $room Room identifier.
-		 * @param int    $seq  The room's position after the edit.
-		 * @return void
-		 */
-		public function mark_unrecorded( string $room, int $seq ): void {
-			if ( method_exists( $this->storage, 'set_room_meta' ) ) {
-				$this->storage->set_room_meta( $room, self::UNRECORDED_META_KEY, $seq );
-			}
-		}
-
-		/**
-		 * The position of the newest edit that was stored while the
-		 * record was turned off.
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param string $room Room identifier.
-		 * @return int|null The position, or null when the record was
-		 *                  never turned off for this room.
-		 */
-		private function unrecorded_seq( string $room ): ?int {
-			$seq = $this->storage->get_room_meta( $room, self::UNRECORDED_META_KEY );
-			if ( is_int( $seq ) && $seq >= 0 ) {
-				return $seq;
 			}
 
 			return null;
@@ -191,10 +129,6 @@ if ( ! class_exists( 'WP_Intent_Log_Room_Authorship' ) ) {
 		 * that do not fit start over as unknown, with a mark, and the
 		 * `wp_rtc_authorship_lost` action says so.
 		 *
-		 * When the record was turned off for a while, nothing is known up
-		 * to the newest edit of that time: the record at such a position
-		 * is "all unknown", and what is known starts again after it.
-		 *
 		 * @since n.e.x.t
 		 *
 		 * @param string $room    Room identifier.
@@ -223,11 +157,6 @@ if ( ! class_exists( 'WP_Intent_Log_Room_Authorship' ) ) {
 			if ( null !== $saved_seq && $saved_seq >= $base_seq && $saved_seq <= max( array_keys( $stops ) ) ) {
 				$stops[ $saved_seq ] = true;
 			}
-			// So is the newest edit that was stored with the record off.
-			$unrecorded_seq = $this->unrecorded_seq( $room );
-			if ( null !== $unrecorded_seq && $unrecorded_seq >= $base_seq && $unrecorded_seq <= max( array_keys( $stops ) ) ) {
-				$stops[ $unrecorded_seq ] = true;
-			}
 			ksort( $stops, SORT_NUMERIC );
 
 			$at     = $base_seq;
@@ -241,9 +170,6 @@ if ( ! class_exists( 'WP_Intent_Log_Room_Authorship' ) ) {
 				$doc    = $next['doc'];
 				$at     = $stop;
 
-				if ( null !== $unrecorded_seq && $stop <= $unrecorded_seq ) {
-					$record = WP_Intent_Log_Authorship::from_document( $doc );
-				}
 				if ( $stop === $saved_seq ) {
 					$record = WP_Intent_Log_Authorship::clean( $record );
 				}

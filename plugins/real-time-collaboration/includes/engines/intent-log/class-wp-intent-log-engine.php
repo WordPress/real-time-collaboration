@@ -614,13 +614,6 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				}
 			}
 
-			// Edits stored while the record of who wrote what is turned
-			// off must never be credited later, so the room remembers
-			// where the newest of them sits.
-			if ( $accepted_count > 0 && ! $this->authorship->is_recorded( $room ) ) {
-				$this->authorship->mark_unrecorded( $room, $head_seq + $accepted_count );
-			}
-
 			$checkpointed = $this->maybe_checkpoint(
 				$room,
 				$client_id,
@@ -2362,7 +2355,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$kept_seq = (int) ( $previous['seq'] ?? $kept_seq );
 			}
 			try {
-				if ( $this->authorship->is_recorded( $room ) ) {
+				if ( $this->authorship->can_record() ) {
 					$this->authorship->checkpoint( $room, $state, $kept_seq );
 				}
 			} catch ( Throwable $error ) {
@@ -2536,10 +2529,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @param int    $seq  A position inside the history the room keeps.
 		 * @return array|null The record, or null when the room cannot be
 		 *                    loaded, the position is outside its history,
-		 *                    or recording is turned off.
+		 *                    or the storage cannot hold the record.
 		 */
 		public function authorship_at( string $room, int $seq ) {
-			if ( ! $this->authorship->is_recorded( $room ) ) {
+			if ( ! $this->authorship->can_record() ) {
 				return null;
 			}
 			$state = $this->load_room( $room );
@@ -2575,14 +2568,14 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *                            it back as written, or null when it
 		 *                            could not: fn( array $record ): ?array.
 		 * @return array|null|WP_Error The revision record that was written.
-		 *                             Null when none was: recording is
-		 *                             off, the room cannot be read, or the
-		 *                             write failed. An error when another
+		 *                             Null when none was: the storage
+		 *                             cannot hold the record, the room
+		 *                             cannot be read, or the write failed. An error when another
 		 *                             save of the post held the lock for
 		 *                             too long.
 		 */
 		public function save_authorship( string $room, ?int $named_seq, array $specs, array $props, int $user_id, callable $store ) {
-			if ( ! $this->authorship->is_recorded( $room ) ) {
+			if ( ! $this->authorship->can_record() ) {
 				return null;
 			}
 			// A room of an older protocol is reset when it is loaded. A
@@ -3028,7 +3021,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			 * from starting.
 			 */
 			try {
-				if ( $this->authorship->is_recorded( $room ) ) {
+				if ( $this->authorship->can_record() ) {
 					$record = null;
 					if ( $post instanceof WP_Post && class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 						$record = WP_RTC_Revision_Authorship::record_for_new_room( $post, $genesis );

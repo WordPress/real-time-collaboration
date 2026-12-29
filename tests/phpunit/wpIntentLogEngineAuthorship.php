@@ -298,67 +298,6 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 		}
 	}
 
-	public function test_the_filter_turns_recording_off() {
-		$interval = static function () {
-			return 2;
-		};
-		add_filter( 'wp_rtc_intent_log_checkpoint_interval', $interval );
-		add_filter( 'wp_rtc_record_authorship', '__return_false' );
-
-		try {
-			list( , $room, $block_id ) = $this->make_room();
-			$this->type( $room, self::$ana, $block_id, ' one' );
-			$this->type( $room, self::$ben, $block_id, ' two' );
-			$this->type( $room, self::$ana, $block_id, ' three' );
-
-			$this->assertNull( self::engine()->authorship_at( $room, 3 ) );
-			$this->assertNull( ( new WP_RTC_Table_Storage() )->get_room_meta( $room, WP_Intent_Log_Room_Authorship::META_KEY ) );
-		} finally {
-			remove_filter( 'wp_rtc_intent_log_checkpoint_interval', $interval );
-			remove_filter( 'wp_rtc_record_authorship', '__return_false' );
-		}
-	}
-
-	public function test_edits_stored_while_recording_was_off_are_never_credited() {
-		list( , $room, $block_id ) = $this->make_room();
-		$this->type( $room, self::$ana, $block_id, ' one' );
-
-		// Recording is off while Ben types, and on again afterwards.
-		add_filter( 'wp_rtc_record_authorship', '__return_false' );
-		try {
-			$this->type( $room, self::$ben, $block_id, ' added' );
-		} finally {
-			remove_filter( 'wp_rtc_record_authorship', '__return_false' );
-		}
-		$this->type( $room, self::$ana, $block_id, ' two' );
-
-		$unknown = array( 'by' => 0 );
-
-		// Everything the room held when recording came back is unknown,
-		// also what Ana typed before it went off.
-		$this->assertSame(
-			array( array_merge( array( 'len' => 21 ), $unknown ) ),
-			self::engine()->authorship_at( $room, 2 )['blocks'][ $block_id ]['fields']['content']
-		);
-		// A position from before that time is unknown too.
-		$this->assertSame(
-			array( array_merge( array( 'len' => 15 ), $unknown ) ),
-			self::engine()->authorship_at( $room, 1 )['blocks'][ $block_id ]['fields']['content']
-		);
-		// What is typed afterwards is credited again.
-		$this->assertSame(
-			array(
-				array_merge( array( 'len' => 21 ), $unknown ),
-				array(
-					'len' => 4,
-					'by'  => self::$ana,
-					'new' => true,
-				),
-			),
-			self::engine()->authorship_at( $room, 3 )['blocks'][ $block_id ]['fields']['content']
-		);
-	}
-
 	public function test_a_room_starts_with_a_record_and_a_saved_position() {
 		list( , $room ) = $this->make_room();
 		self::engine()->head_seq( $room );

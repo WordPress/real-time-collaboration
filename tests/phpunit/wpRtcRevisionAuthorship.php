@@ -899,25 +899,27 @@ class Tests_Collaboration_WpRtcRevisionAuthorship extends WP_UnitTestCase {
 		);
 	}
 
-	public function test_a_restore_writes_no_record_while_recording_is_off() {
+	public function test_a_restore_writes_no_record_when_its_save_wrote_none() {
 		list( $post_id, $room, $block_id ) = $this->make_room();
 		$this->type( $room, self::$ana, $block_id, ' from Ana' );
 		$old = $this->save( $post_id, self::$ana, self::engine()->materialize( $room ), 1 );
 		$this->type( $room, self::$ben, $block_id, ' and Ben' );
 		$this->save( $post_id, self::$ben, self::engine()->materialize( $room ), 2 );
 
+		// The post has no room any more, so the save that the restore
+		// makes gets no record.
+		$this->assertTrue( ( new WP_RTC_Table_Storage() )->reset_room( $room ) );
+
 		$fired  = 0;
 		$listen = static function () use ( &$fired ) {
 			++$fired;
 		};
-		add_filter( 'wp_rtc_record_authorship', '__return_false' );
 		add_action( 'wp_rtc_authorship_recorded', $listen );
 
 		try {
 			wp_set_current_user( self::$ben );
 			wp_restore_post_revision( $old );
 		} finally {
-			remove_filter( 'wp_rtc_record_authorship', '__return_false' );
 			remove_action( 'wp_rtc_authorship_recorded', $listen );
 		}
 
@@ -1038,29 +1040,20 @@ class Tests_Collaboration_WpRtcRevisionAuthorship extends WP_UnitTestCase {
 		);
 	}
 
-	public function test_the_filter_turns_the_record_off() {
-		add_filter( 'wp_rtc_record_authorship', '__return_false' );
-
-		try {
-			list( $post_id, $room, $block_id ) = $this->make_room();
-			$this->type( $room, self::$ana, $block_id, ' from Ana' );
-			$revision_id = $this->save( $post_id, self::$ana, self::engine()->materialize( $room ), 1 );
-
-			$this->assertNull( wp_rtc_get_revision_authorship( $revision_id ) );
-		} finally {
-			remove_filter( 'wp_rtc_record_authorship', '__return_false' );
-		}
-	}
-
 	public function test_a_failure_in_the_record_does_not_fail_the_save() {
-		$fail = static function () {
-			throw new RuntimeException( 'broken' );
+		// Writing the record fails.
+		$fail = static function ( $check, $object_id, $meta_key ) {
+			if ( WP_RTC_Revision_Authorship::META_KEY === $meta_key ) {
+				throw new RuntimeException( 'broken' );
+			}
+
+			return $check;
 		};
 
 		list( $post_id, $room, $block_id ) = $this->make_room();
 		$this->type( $room, self::$ana, $block_id, ' from Ana' );
 		$content = self::engine()->materialize( $room );
-		add_filter( 'wp_rtc_record_authorship', $fail );
+		add_filter( 'update_post_metadata', $fail, 10, 3 );
 
 		try {
 			$revision_id = $this->save( $post_id, self::$ana, $content, 1 );
@@ -1069,7 +1062,7 @@ class Tests_Collaboration_WpRtcRevisionAuthorship extends WP_UnitTestCase {
 			$this->assertNull( wp_rtc_get_revision_authorship( $revision_id ) );
 			$this->assertStringContainsString( 'from Ana', get_post( $post_id )->post_content );
 		} finally {
-			remove_filter( 'wp_rtc_record_authorship', $fail );
+			remove_filter( 'update_post_metadata', $fail );
 		}
 	}
 

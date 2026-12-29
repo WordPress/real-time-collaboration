@@ -289,8 +289,8 @@ if ( ! class_exists( 'WP_RTC_Revision_Authorship' ) ) {
 				return;
 			}
 
-			// The save itself wrote no record: recording is off, or the
-			// post has no room. A restore then writes none either.
+			// The save itself wrote no record, as for a post with no
+			// room. A restore then writes none either.
 			$own = self::get( $new_id );
 			if ( null === $own ) {
 				return;

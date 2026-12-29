@@ -300,7 +300,7 @@ Special cases:
   `restoredFrom`, `restoredBy` and `"changes": false`. This happens
   only when the old record's `contentHash` fits the restored content,
   and only when the save that the restore makes got a record itself. A
-  post with no room, or a room with the record turned off, gets none.
+  post with no room gets none.
 - **Revisions turned off.** No record is written. The working record is
   still kept, so the first revision after they are turned on covers
   everything since the last one.
@@ -408,9 +408,8 @@ A room that has no stored record at all starts from "all unknown": one
 run per text with `by: 0`. This covers rooms that are older than the
 feature. A room whose stored record is for another position, or cannot
 be read, counts as lost: every block gets `lostAt`. This covers a
-record that could not be stored at a checkpoint, and a room that was
-not recorded for a while. A failure to work out or store the record
-never fails the edit that caused the checkpoint.
+record that could not be stored at a checkpoint. A failure to work out
+or store the record never fails the edit that caused the checkpoint.
 
 `wp collaboration rooms inspect <room> --authorship` prints the working
 record at the room's newest position (a development command).
@@ -479,25 +478,11 @@ The tab sends a review decision only after the edit that applies the
 item, or together with it. The server gives credit only while the item
 is open.
 
-## Turning it off, and deleting
+## Deleting
 
-The `wp_rtc_record_authorship` filter turns the record off for a room:
-
-```php
-add_filter( 'wp_rtc_record_authorship', '__return_false' );
-```
-
-It receives the room's name as its second argument. While it is off, no
-record is stored with checkpoints and none is written on revisions,
-also not for a restored revision. A room that was not recorded for a
-while starts again from "unknown" for the text it holds then: the room
-remembers the position of the newest edit it stored while the record
-was off (`intent_log_unrecorded_seq`), and everything it held there is
-by user `0`. The edits stored in that time are never credited, also
-when the record is turned on again before the next checkpoint.
-
-Deleting the plugin deletes every record (`uninstall.php`), in batches
-of 1,000 rows. Deactivating it does not.
+The record cannot be turned off. Deleting the plugin deletes every
+record (`uninstall.php`), in batches of 1,000 rows. Deactivating it
+does not.
 
 ## Known limits
 

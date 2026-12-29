@@ -37,7 +37,6 @@ with an underscore belong to the storage:
 | `intent_log_protocol` | The intent-log protocol version the room was written with. It is stored just before the room's first row. A room that has rows and a lower number, or no number, is reset to the saved post the next time it is opened. |
 | `intent_log_authorship` | intent-log's working record of who wrote what, as it is at the position where the room's stored history starts, with that position. One per room. Written when a room starts and at each checkpoint. See [attribution.md](attribution.md). |
 | `intent_log_saved_seq` | The position of the newest save that made a revision, or 0 for a room that was just made from the saved post. The working record forgets removed text there, and nothing before it counts as newly added. |
-| `intent_log_unrecorded_seq` | The position of the newest edit that was stored while the record of who wrote what was turned off (the `wp_rtc_record_authorship` filter). Everything the room held there is by "unknown". Written with each such edit, and never for a room whose record was always on. |
 
 The advisory channel keeps each tab's waiting handshake messages in
 options rows,
