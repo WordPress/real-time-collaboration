@@ -453,8 +453,11 @@ and the comments.
 | `<a href="/a" href="javascript:x()">` | `<a href="/a">` | yes |
 
 The last row is held although a browser reads only the first `href`:
-other readers of the markup take the last one. Markup that ends inside
-a tag is held too.
+the plugin's own reader of markup takes the last one. For the same
+reason, a tag that reader could split in another way than a browser is
+held when the filter rewrites it: a closing tag with attributes, a
+value without quotes that holds a quote, or a `<` inside a comment or
+a `<textarea>`. Markup that ends inside a tag is held too.
 
 | Credential | Used for | Lives |
 | --- | --- | --- |

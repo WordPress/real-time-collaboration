@@ -1793,16 +1793,19 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * `;` are left out too. Everything else counts, so a removed tag,
 		 * attribute or declaration gives a different list.
 		 *
-		 * A tag that names an attribute twice has no list. A browser reads
-		 * the first one, and this plugin's text codec reads the last one
-		 * (`parse_attributes()` in WP_Intent_Log_Rich_Text), so the two
-		 * would not see the same link here:
+		 * This plugin's text codec (WP_Intent_Log_Rich_Text) reads the same
+		 * markup with its own, simpler rules, and it must find the same
+		 * tags and attributes as a browser. So a fragment has no list when:
 		 *
-		 *     '<a href="/safe" href="javascript:x()">'
+		 * - A tag is not written plainly (see plain_tag_attribute_names()).
+		 * - A tag names an attribute twice. A browser reads the first one
+		 *   and the codec reads the last one (`parse_attributes()`), so the
+		 *   two would not see the same link here:
 		 *
-		 * WordPress's two readers must count the same attributes on a tag:
-		 * the HTML API, which keeps the first of a name, and
-		 * `wp_kses_attr_parse()`, which lists them all.
+		 *       '<a href="/safe" href="javascript:x()">'
+		 *
+		 * - A comment holds a `<`. To a browser it is text, and the codec
+		 *   can read a tag there.
 		 *
 		 * `WP_HTML_Processor::normalize()` cannot do this work. It reads a
 		 * fragment as the content of a `<body>`, where a table cell is not
@@ -1817,19 +1820,19 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @param string $html Fragment.
 		 * @return array|null The list, or null when the fragment ends inside
 		 *                    a tag, holds something other than tags, text
-		 *                    and comments, or has a tag the two readers
-		 *                    read differently.
+		 *                    and comments, or has a tag or comment the
+		 *                    codec could read differently.
 		 */
 		private static function markup_tokens( string $html ): ?array {
 			$processor = new class( $html ) extends WP_HTML_Tag_Processor {
 				/**
-				 * The current tag as the fragment writes it.
+				 * The current tag or comment as the fragment writes it.
 				 *
-				 * @return string The tag, from `<` to `>`.
+				 * @return string The token, from `<` to `>`.
 				 */
-				public function tag_source(): string {
-					$this->set_bookmark( 'tag' );
-					$span = $this->bookmarks['tag'];
+				public function token_source(): string {
+					$this->set_bookmark( 'token' );
+					$span = $this->bookmarks['token'];
 
 					return substr( $this->html, $span->start, $span->length );
 				}
@@ -1849,6 +1852,9 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				}
 
 				if ( '#comment' === $type ) {
+					if ( false !== strpos( $processor->token_source(), '<', 1 ) ) {
+						return null;
+					}
 					$tokens[] = array( $type, $processor->get_comment_type(), $processor->get_modifiable_text() );
 					continue;
 				}
@@ -1856,17 +1862,18 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					return null;
 				}
 
-				$tag = $processor->get_tag();
+				/*
+				 * The names as the tag writes them must be the names a
+				 * browser reads. A repeated name makes the first list longer.
+				 */
+				$tag   = $processor->get_tag();
+				$names = $processor->get_attribute_names_with_prefix( '' ) ?? array();
+				if ( self::plain_tag_attribute_names( $processor->token_source() ) !== $names ) {
+					return null;
+				}
 				if ( $processor->is_tag_closer() ) {
 					$tokens[] = array( '#closer', $tag );
 					continue;
-				}
-
-				$names = $processor->get_attribute_names_with_prefix( '' ) ?? array();
-				// The second reader answers with the tag's start, each attribute and its end.
-				$parts = wp_kses_attr_parse( $processor->tag_source() );
-				if ( ! is_array( $parts ) || count( $parts ) - 2 !== count( $names ) ) {
-					return null;
 				}
 
 				$attributes = array();
@@ -1895,6 +1902,69 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			}
 
 			return $tokens;
+		}
+
+		/**
+		 * The attribute names of a tag that is written plainly, in the
+		 * order the tag writes them. A name written twice is listed twice.
+		 *
+		 * A browser accepts many ways to write a tag. This plugin's text
+		 * codec reads fewer (`TAG_RE` in WP_Intent_Log_Rich_Text). Where it
+		 * cannot read a tag it looks for the next `<`, and that one can be
+		 * inside an attribute value. Its JavaScript copy also takes more
+		 * characters for a space than a browser does. A plainly written
+		 * tag is one that a browser and both copies of the codec split
+		 * into the same attributes:
+		 *
+		 *     '<img alt="1 > 0" src=a.jpg />' // array( 'alt', 'src' )
+		 *     '<a href="/a" href="/b">'       // array( 'href', 'href' )
+		 *     '</p>'                          // array()
+		 *     '<img alt=5"nails src=a.jpg>'   // null: a quote in a value without quotes.
+		 *     "<a href=/a\vhref=/b>"          // null: `\v` is a space to the codec only.
+		 *     '</p class="x">'                // null: a closing tag with an attribute.
+		 *
+		 * The rules: a space, a tab or a line break comes before each
+		 * attribute. A value is in double quotes, in single quotes, or it
+		 * is ASCII letters, digits and punctuation with no quote and no `>`.
+		 *
+		 * An element whose content is text and never markup (`<textarea>`)
+		 * comes whole, from its opening tag to its closing tag. Its text
+		 * must not hold a `<`, because the codec can read a tag there.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $source The tag as the fragment writes it.
+		 * @return string[]|null The names in lowercase, or null when the
+		 *                       tag is not written plainly.
+		 */
+		private static function plain_tag_attribute_names( string $source ): ?array {
+			$space = '[ \t\n\f\r]';
+			$tag   = '[a-zA-Z][a-zA-Z0-9-]*';
+			$name  = '[a-zA-Z_:][-a-zA-Z0-9_:.]*';
+			// Without quotes: the visible ASCII characters but `"`, `'` and `>`.
+			$bare  = '[\x21\x23-\x26\x28-\x3D\x3F-\x7E]+';
+			$value = '(?:' . $space . '*=' . $space . '*(?:"[^"]*"|\'[^\']*\'|' . $bare . '))?';
+
+			if ( 1 === preg_match( '~^</' . $tag . $space . '*>$~D', $source ) ) {
+				return array();
+			}
+			if ( 1 !== preg_match( '~^<(' . $tag . ')((?:' . $space . '+' . $name . $value . ')*)' . $space . '*/?>~', $source, $opening ) ) {
+				return null;
+			}
+
+			// What follows the opening tag: nothing, or text and the closing tag.
+			$content = substr( $source, strlen( $opening[0] ) );
+			if ( '' !== $content && 1 !== preg_match( '~^[^<]*</' . $opening[1] . $space . '*>$~Di', $content ) ) {
+				return null;
+			}
+
+			// Each attribute starts where the one before it ended.
+			$count = preg_match_all( '~\G' . $space . '+(' . $name . ')' . $value . '~', $opening[2], $attributes );
+			if ( false === $count || strlen( implode( '', $attributes[0] ) ) !== strlen( $opening[2] ) ) {
+				return null;
+			}
+
+			return array_map( 'strtolower', $attributes[1] );
 		}
 
 		/**
