@@ -459,6 +459,12 @@ held when the filter rewrites it: a closing tag with attributes, a
 value without quotes that holds a quote, or a `<` inside a comment or
 a `<textarea>`. Markup that ends inside a tag is held too.
 
+Raw HTML inside a block's text, and each half of a block's wrapper, is
+written next to other content. Such a piece is judged alone, so it must
+read the same whatever follows it. A piece that ends with a `<`, or
+inside a tag, a comment or a `<textarea>`, is held: `1 <` and
+`img src=x onerror=x()>` are both text alone and a tag together.
+
 | Credential | Used for | Lives |
 | --- | --- | --- |
 | Cookie + REST nonce | the REST routes | the WordPress session |

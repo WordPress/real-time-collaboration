@@ -1757,6 +1757,45 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		}
 
 		/**
+		 * Whether a piece of markup that this plugin joins to other content
+		 * carries markup its author may not publish. Such a piece is the
+		 * raw HTML inside a text field, or one half of a block's wrapper.
+		 *
+		 * A piece is judged alone, so it must also read the same with any
+		 * content before and after it. It needs approval when the content
+		 * after it could finish what it started:
+		 *
+		 *     '1 <'          // Then 'img src=x onerror=x()>' makes a tag.
+		 *     '<div title="' // Then '" onmouseover="x()' makes an attribute.
+		 *     '<textarea>'   // Then a tag is read as text.
+		 *
+		 * A value that stands alone (an attribute, the title) is not joined
+		 * by this plugin and can end with a `<`, as it does for a moment
+		 * while its author types `1 < 2`.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $html The piece.
+		 * @return bool True when protected.
+		 */
+		private static function joined_fragment_requires_unfiltered_html( string $html ): bool {
+			if ( '<' === substr( $html, -1 ) ) {
+				return true;
+			}
+
+			// A piece that ends inside a tag, a comment or a `<textarea>` is not whole.
+			$processor = new WP_HTML_Tag_Processor( $html );
+			while ( $processor->next_token() ) {
+				continue;
+			}
+			if ( $processor->paused_at_incomplete_token() ) {
+				return true;
+			}
+
+			return self::fragment_requires_unfiltered_html( $html );
+		}
+
+		/**
 		 * An HTML fragment with every attribute that has an empty value
 		 * written without a value.
 		 *
@@ -1925,7 +1964,16 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *
 		 * The rules: a space, a tab or a line break comes before each
 		 * attribute. A value is in double quotes, in single quotes, or it
-		 * is ASCII letters, digits and punctuation with no quote and no `>`.
+		 * is ASCII letters, digits and punctuation with no quote, no `<`
+		 * and no `>`.
+		 *
+		 * A quoted value can hold a `<`, but not one that could start a tag
+		 * or a comment: no letter, `/`, `!` or `?` comes after it. Inside a
+		 * `<textarea>` a browser reads a tag as text until `</textarea>`,
+		 * and it finds that one inside a quoted value too:
+		 *
+		 *     '<img alt="1 < 2" src="a.jpg">'                    // array( 'alt', 'src' )
+		 *     '<img alt="</textarea><img onerror=x()>" src="a">' // null
 		 *
 		 * An element whose content is text and never markup (`<textarea>`)
 		 * comes whole, from its opening tag to its closing tag. Its text
@@ -1941,9 +1989,11 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			$space = '[ \t\n\f\r]';
 			$tag   = '[a-zA-Z][a-zA-Z0-9-]*';
 			$name  = '[a-zA-Z_:][-a-zA-Z0-9_:.]*';
-			// Without quotes: the visible ASCII characters but `"`, `'` and `>`.
-			$bare  = '[\x21\x23-\x26\x28-\x3D\x3F-\x7E]+';
-			$value = '(?:' . $space . '*=' . $space . '*(?:"[^"]*"|\'[^\']*\'|' . $bare . '))?';
+			// Without quotes: the visible ASCII characters but `"`, `'`, `<` and `>`.
+			$bare = '[\x21\x23-\x26\x28-\x3B\x3D\x3F-\x7E]+';
+			// In quotes, a `<` must not be one that can start a tag or a comment.
+			$less  = '<(?![a-zA-Z/!?])';
+			$value = '(?:' . $space . '*=' . $space . '*(?:"(?>[^"<]+|' . $less . ')*"|\'(?>[^\'<]+|' . $less . ')*\'|' . $bare . '))?';
 
 			if ( 1 === preg_match( '~^</' . $tag . $space . '*>$~D', $source ) ) {
 				return array();
@@ -2013,7 +2063,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				if ( ! is_array( $args ) || ! is_string( $args['html'] ?? null ) ) {
 					return true;
 				}
-				return self::fragment_requires_unfiltered_html( $args['html'] );
+				return self::joined_fragment_requires_unfiltered_html( $args['html'] );
 			}
 			$decoded = WP_Intent_Log_Rich_Text::decode_format( $format );
 			if (
@@ -2046,7 +2096,14 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		/**
 		 * Whether a `_wrapper` internal attr would emit protected markup.
 		 * materialize() rebuilds the wrapper's open/close fragments VERBATIM
-		 * around the field content, so they are judged as a fragment.
+		 * around the field content, so they are judged as a fragment. The
+		 * content between them is not known here, so each half is also
+		 * judged as a piece that stands alone: an opening half that ends
+		 * inside a tag would take the content for its attributes.
+		 *
+		 * This wrapper is protected, for example:
+		 *
+		 *     array( 'open' => '<div title="', 'close' => '"></div>' )
 		 *
 		 * @since 7.2.0
 		 *
@@ -2062,6 +2119,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			if ( ! is_string( $open ) || ! is_string( $close ) ) {
 				return true;
 			}
+			if ( self::joined_fragment_requires_unfiltered_html( $open ) || self::joined_fragment_requires_unfiltered_html( $close ) ) {
+				return true;
+			}
+
 			return self::fragment_requires_unfiltered_html( $open . 'x' . $close );
 		}
 
