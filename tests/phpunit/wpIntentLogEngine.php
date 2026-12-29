@@ -3120,6 +3120,13 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			 * which the filter removes. A saved post names a file.
 			 */
 			$markup = preg_replace( '~data:(?:image|audio|video)/[^"\')]*~', 'https://example.com/media.bin', file_get_contents( $fixture ) );
+
+			/*
+			 * The filter keeps a PDF preview only for a file in this site's
+			 * own uploads. The fixtures name a site on port 8889, and the
+			 * tests site can be on another port.
+			 */
+			$markup = str_replace( 'http://localhost:8889/', self::uploads_origin() . '/', $markup );
 			foreach ( WP_Intent_Log_Engine::blocks_to_specs( parse_blocks( $markup ), self::$post_id, array( 9 ) ) as $spec ) {
 				$intent = array(
 					'intentId' => 'fixture',
@@ -3137,19 +3144,37 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			}
 		}
 
-		/*
-		 * The filter removes every attribute of the `<object>` that shows a
-		 * PDF, so a File block with the preview on is held, and rightly. A
-		 * new name in this list is a core block an author cannot add.
-		 */
-		$this->assertSame(
-			array(
-				'core__file__deprecated-4',
-				'core__file__pdf-preview',
-				'core__file__pdf-preview__deprecated-1',
-			),
-			$held
-		);
+		// A name in this list is a core block an author cannot add.
+		$this->assertSame( array(), $held );
+	}
+
+	/**
+	 * A File block can show its PDF on the page. The filter keeps that
+	 * preview only when the file is in this site's own uploads.
+	 */
+	public function test_a_pdf_preview_needs_approval_only_for_a_file_from_another_site() {
+		$preview = '<object class="wp-block-file__embed" data="%s/wp-content/uploads/2021/04/yolo.pdf" type="application/pdf" style="width:100%%;height:370px" aria-label="yolo"></object>';
+
+		foreach ( self::edits_carrying( sprintf( $preview, self::uploads_origin() ) ) as $place => $intent ) {
+			$this->assertFalse( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "A file in this site's uploads is held as $place." );
+		}
+
+		foreach ( self::edits_carrying( sprintf( $preview, 'https://another-site.example' ) ) as $place => $intent ) {
+			$this->assertTrue( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "A file on another site is not held as $place." );
+		}
+	}
+
+	/**
+	 * The start of the address of this site's uploads: scheme, host, port.
+	 */
+	private static function uploads_origin(): string {
+		$uploads = wp_parse_url( wp_upload_dir( null, false )['url'] );
+		$origin  = $uploads['scheme'] . '://' . $uploads['host'];
+		if ( isset( $uploads['port'] ) ) {
+			$origin .= ':' . $uploads['port'];
+		}
+
+		return $origin;
 	}
 
 	public function test_classic_content_syncs_as_freeform_and_materializes_bare() {
