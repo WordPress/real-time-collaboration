@@ -297,8 +297,9 @@ describes them as protocol 6 sends them:
 
   An edit that is stored with `credit` also closes the review items it
   drew from: the server adds a `decided` row with `accepted` for each
-  one in the same request. An edit that is not `applied` gets no
-  `credit` and closes nothing. The tab's own decision for such an item is
+  one in the same request. An item that the edit names and that gave
+  it nothing stays open. An edit that is not `applied` gets no `credit`
+  and closes nothing. The tab's own decision for such an item is
   answered as `decided` and stores nothing. So a tab sends a decision
   after the edit that applies its item, or in the same request.
 

@@ -440,10 +440,11 @@ other person's, so the record credits them:
    never send `credit` itself.
 4. The record stores the credited text as
    `{ "by": writer, "via": reviewer }`.
-5. The review items are closed as accepted in the same request. An item
-   gives credit once. An edit that the server throws away
-   (`discarded`) puts nothing into the post, so it gets no credit, uses
-   up no text, and its items stay open.
+5. The review items the edit drew from are closed as accepted in the
+   same request. An item gives credit once. An item that is named and
+   gave nothing stays open, so it can still be accepted. An edit that
+   the server throws away (`discarded`) puts nothing into the post, so
+   it gets no credit, uses up no text, and its items stay open.
 
 What `credit` covers:
 
@@ -463,6 +464,13 @@ once per request, also when one edit inserts it in two places (an edit
 in several parts). When two edits of a request name lists that share an
 item (`[ "a" ]` and `[ "a", "b" ]`), the item counts for the first list
 only.
+
+An edit draws from the items that gave it something: the set-aside
+edits of the text a matched text was typed into, and the one that made
+the same block or setting. Set-aside edits of one text count together,
+because their typing is joined. Say item `a` typed "cat" into one
+paragraph and item `b` typed "dog" into another. An edit that names
+both and inserts only "dog" closes `b`, and `a` stays open.
 
 The words in the edit are what counts, not the `accepts` mark. A tab
 that names a review item on an edit with other text gets no credit for

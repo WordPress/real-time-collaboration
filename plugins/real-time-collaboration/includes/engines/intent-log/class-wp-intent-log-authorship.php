@@ -971,11 +971,40 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 * @return string[] The texts that are not empty.
 		 */
 		public static function inserted_texts( array $intents ): array {
-			$texts  = array();
-			$typing = array();
-			foreach ( $intents as $intent ) {
+			return array_column( self::inserted_texts_by_source( $intents ), 'text' );
+		}
+
+		/**
+		 * The texts a list of edits inserts (see inserted_texts()), each
+		 * with the edits it comes from.
+		 *
+		 * The text edits of one field count together, because their
+		 * typing is joined. Every edit of the field is a source of every
+		 * text that was typed into it:
+		 *
+		 *     // Edits "a1", "b2" and "c3" type "c", "a" and "t" into one
+		 *     // paragraph. Edit "d4" types "dog" into another.
+		 *     array(
+		 *         array( 'text' => 'cat', 'from' => array( 'a1', 'b2', 'c3' ) ),
+		 *         array( 'text' => 'dog', 'from' => array( 'd4' ) ),
+		 *     )
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array[] $intents Edits, in the order they were made. The
+		 *                         keys name them.
+		 * @return array<int, array{text: string, from: array}> The texts
+		 *               that are not empty, each with the keys of the
+		 *               edits it comes from.
+		 */
+		public static function inserted_texts_by_source( array $intents ): array {
+			$found   = array();
+			$typing  = array();
+			$typists = array();
+			foreach ( $intents as $key => $intent ) {
 				foreach ( WP_Intent_Log_Document::payload_part_intents( $intent ) as $part ) {
 					$payload = $part['payload'] ?? array();
+					$texts   = array();
 					switch ( $part['type'] ?? '' ) {
 						case 'edit_text':
 							if ( ! is_array( $payload['ops'] ?? null ) ) {
@@ -986,7 +1015,8 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 							if ( isset( $typing[ $field ] ) ) {
 								$edit = $typing[ $field ]->compose( $edit );
 							}
-							$typing[ $field ] = $edit;
+							$typing[ $field ]          = $edit;
+							$typists[ $field ][ $key ] = true;
 							break;
 
 						case 'set_text':
@@ -999,21 +1029,32 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 							}
 							break;
 					}
+
+					foreach ( $texts as $text ) {
+						$found[] = array(
+							'text' => $text,
+							'from' => array( $key ),
+						);
+					}
 				}
 			}
-			foreach ( $typing as $edit ) {
+			foreach ( $typing as $field => $edit ) {
+				$from = array_keys( $typists[ $field ] );
 				$edit->forEach(
-					static function ( $op ) use ( &$texts ): void {
-						$texts[] = $op->insert ?? '';
+					static function ( $op ) use ( &$found, $from ): void {
+						$found[] = array(
+							'text' => $op->insert ?? '',
+							'from' => $from,
+						);
 					}
 				);
 			}
 
 			return array_values(
 				array_filter(
-					$texts,
-					static function ( $text ): bool {
-						return is_string( $text ) && '' !== $text;
+					$found,
+					static function ( $entry ): bool {
+						return is_string( $entry['text'] ) && '' !== $entry['text'];
 					}
 				)
 			);

@@ -926,6 +926,58 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 		$this->assertSame( array( $held ), wp_list_pluck( self::rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED ), 'heldEditId' ) );
 	}
 
+	public function test_a_named_review_item_that_gave_nothing_stays_open() {
+		list( $room, $first, $second ) = $this->make_room_of_two();
+		list( $cat, $dog )             = $this->hold_bens_words_in(
+			$room,
+			array(
+				$first  => 'cat',
+				$second => 'dog',
+			)
+		);
+
+		// Ana's first edit names the "cat" item and inserts another
+		// word. Her second edit names both items and inserts "dog".
+		list( , $answers ) = $this->send_together(
+			$room,
+			self::$ana,
+			2,
+			array(
+				self::text_edit( $first, array( array( 'insert' => 'none' ) ), array( 'accepts' => array( $cat ) ) ),
+				self::text_edit( $second, array( array( 'insert' => 'dog' ) ), array( 'accepts' => array( $cat, $dog ) ) ),
+			)
+		);
+		$this->assertSame( array( 'applied', 'applied' ), $answers );
+		$this->assertSame(
+			array(
+				'by'    => self::$ben,
+				'texts' => array( 'dog' ),
+			),
+			self::newest_edit( $room )['credit']
+		);
+
+		// Only the item that gave its text is closed.
+		$this->assertSame( array( $dog ), wp_list_pluck( self::rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED ), 'heldEditId' ) );
+
+		// Ana can still accept "cat".
+		list( , $answers ) = $this->send_together(
+			$room,
+			self::$ana,
+			4,
+			array( self::text_edit( $first, array( array( 'insert' => 'cat' ) ), array( 'accepts' => array( $cat ) ) ) )
+		);
+		$this->assertSame( array( 'applied' ), $answers );
+		$this->assertSame(
+			array(
+				'by'    => self::$ben,
+				'texts' => array( 'cat' ),
+			),
+			self::newest_edit( $room )['credit']
+		);
+		$this->assertSame( array( $dog, $cat ), wp_list_pluck( self::rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED ), 'heldEditId' ) );
+		$this->assertSame( 6, self::units_by_user( $room )[ self::$ben ] );
+	}
+
 	public function test_a_tab_cannot_send_the_credit_itself() {
 		list( , $room, $block_id ) = $this->make_room();
 

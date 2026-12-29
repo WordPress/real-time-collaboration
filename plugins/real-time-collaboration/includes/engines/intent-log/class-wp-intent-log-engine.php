@@ -1111,8 +1111,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 
 					// The writer of the review items this edit makes again,
 					// and what of theirs it holds. Only the server writes
-					// this field. The items are closed with this commit.
-					// Only an applied edit has an entry here.
+					// this field. The items it drew from are closed with
+					// this commit. Only an applied edit has an entry here.
 					if ( isset( $state['credits'][ $intent_id ] ) ) {
 						$accepted['credit'] = $state['credits'][ $intent_id ]['credit'];
 						$state['used']     += $state['credits'][ $intent_id ]['items'];
@@ -1619,11 +1619,18 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * sender's: crediting a writer with words they did not write is
 		 * the worse mistake.
 		 *
-		 *     // The set-aside edits typed "red cat". The reviewer's edit
-		 *     // inserts "a red cat sat".
+		 * An edit draws only from the items that gave it something: the
+		 * set-aside edits of the text field a matched text was typed
+		 * into, and the one that made the same block or setting. Only
+		 * those are closed. An item that is named and gave nothing stays
+		 * open, so the reviewer can still accept it.
+		 *
+		 *     // Item "a1b2" typed "red cat" into one paragraph and item
+		 *     // "c3d4" typed "dog" into another. The reviewer's edit
+		 *     // names both and inserts "a red cat sat".
 		 *     array(
 		 *         'credit' => array( 'by' => 12, 'texts' => array( 'red cat' ) ),
-		 *         'items'  => array( 'a1b2' => true, 'c3d4' => true ),
+		 *         'items'  => array( 'a1b2' => true ),
 		 *     )
 		 *
 		 * @since n.e.x.t
@@ -1638,7 +1645,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		private static function credits_for( array $intents, array $state ): array {
 			$credits = array();
 			// The set-aside texts that no edit of this request has yet,
-			// by the list of items they come from.
+			// by the list of items they come from. Each text names the
+			// items it comes from.
 			$left = array();
 			// The list each set-aside edit gives its content to: the first
 			// one of this request that names it.
@@ -1680,22 +1688,24 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					$unclaimed = array();
 					foreach ( $held as $held_edit_id => $held_intent ) {
 						if ( ! isset( $claimed[ $held_edit_id ] ) ) {
-							$claimed[ $held_edit_id ] = $key;
-							$unclaimed[]              = $held_intent;
+							$claimed[ $held_edit_id ]   = $key;
+							$unclaimed[ $held_edit_id ] = $held_intent;
 						}
 					}
-					$left[ $key ] = WP_Intent_Log_Authorship::inserted_texts( $unclaimed );
+					$left[ $key ] = WP_Intent_Log_Authorship::inserted_texts_by_source( $unclaimed );
 				}
 
 				$credit = array( 'by' => $writer );
+				$items  = array();
 				foreach ( $held as $held_edit_id => $held_intent ) {
 					if (
 						$key === $claimed[ $held_edit_id ] &&
 						! isset( $made[ $held_edit_id ] ) &&
 						WP_Intent_Log_Authorship::makes_the_same( $intent, $held_intent )
 					) {
-						$credit['whole']       = true;
-						$made[ $held_edit_id ] = true;
+						$credit['whole']        = true;
+						$made[ $held_edit_id ]  = true;
+						$items[ $held_edit_id ] = true;
 						break;
 					}
 				}
@@ -1703,8 +1713,9 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				$inserted = WP_Intent_Log_Authorship::inserted_texts( array( $intent ) );
 				foreach ( $left[ $key ] as $index => $text ) {
 					foreach ( $inserted as $own ) {
-						if ( null !== WP_Intent_Log_Authorship::matching_part( $own, $text ) ) {
-							$credit['texts'][] = $text;
+						if ( null !== WP_Intent_Log_Authorship::matching_part( $own, $text['text'] ) ) {
+							$credit['texts'][] = $text['text'];
+							$items            += array_fill_keys( $text['from'], true );
 							unset( $left[ $key ][ $index ] );
 							break;
 						}
@@ -1714,7 +1725,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				if ( count( $credit ) > 1 ) {
 					$credits[ $intent['intentId'] ] = array(
 						'credit' => $credit,
-						'items'  => array_fill_keys( array_keys( $held ), true ),
+						'items'  => $items,
 					);
 				}
 			}
