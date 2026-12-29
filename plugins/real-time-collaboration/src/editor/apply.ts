@@ -19,6 +19,7 @@ import {
 	engineBlockToBlock,
 	type RawContentAdapter,
 	type RichTextFieldsResolver,
+	type SavedMarkupReader,
 } from '../engines/intent-log-bridge';
 import {
 	movePlaceThroughRow,
@@ -65,6 +66,9 @@ export interface EditorBlockBuilderOptions {
 
 	/** How blocks whose content is raw markup are written. */
 	rawContent?: RawContentAdapter;
+
+	/** Without it an image from saved content has no address. */
+	savedMarkup?: SavedMarkupReader;
 
 	/**
 	 * Adds a block type's default values to attributes that leave them
@@ -116,7 +120,7 @@ interface BuiltBlock {
 export function createEditorBlockBuilder(
 	options: EditorBlockBuilderOptions
 ): EditorBlockBuilder {
-	const { ids, richTextFields, rawContent } = options;
+	const { ids, richTextFields, rawContent, savedMarkup } = options;
 	const mintClientId =
 		options.mintClientId ?? ( () => globalThis.crypto.randomUUID() );
 	let built = new Map< string, BuiltBlock >();
@@ -166,7 +170,8 @@ export function createEditorBlockBuilder(
 		const bridge = engineBlockToBlock(
 			{ ...block, children: [] },
 			richTextFields,
-			rawContent
+			rawContent,
+			savedMarkup
 		);
 		let attributes = bridge.attributes;
 

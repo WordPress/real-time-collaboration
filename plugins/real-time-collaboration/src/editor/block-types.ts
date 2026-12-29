@@ -3,20 +3,25 @@
  */
 // eslint-disable-next-line import/no-unresolved -- Provided by the editor runtime.
 import {
+	getBlockAttributes,
 	getBlockContent,
 	getBlockType,
 	getSaveContent,
+	hasBlockSupport,
+	parseWithAttributeSchema,
 	type Block,
 } from '@wordpress/blocks';
 
 /**
  * Internal dependencies
  */
-import type {
-	BridgeBlock,
-	RawContentAdapter,
-	RichTextFieldsResolver,
-	SaveMarkupAdapter,
+import {
+	serializeAttribute,
+	type BridgeBlock,
+	type RawContentAdapter,
+	type RichTextFieldsResolver,
+	type SaveMarkupAdapter,
+	type SavedMarkupReader,
 } from '../engines/intent-log-bridge';
 
 /*
@@ -196,4 +201,75 @@ export const saveMarkup: SaveMarkupAdapter = ( block: BridgeBlock ) => {
 	} catch {
 		return null;
 	}
+};
+
+/**
+ * Reads the attributes a block type takes from a block's saved markup,
+ * with the rules of the block type, as the editor's parser does. See
+ * SavedMarkupReader.
+ *
+ * @param blockName The block type.
+ * @param markup    The block's saved markup, without the blocks inside it.
+ * @param attrs     The attributes of the block comment.
+ * @return The attributes the block type reads from markup, by name.
+ */
+export const savedMarkup: SavedMarkupReader = ( blockName, markup, attrs ) => {
+	const read: Record< string, unknown > = {};
+	const blockType = getBlockType( blockName );
+
+	if ( ! blockType ) {
+		return read;
+	}
+
+	try {
+		const parsed = getBlockAttributes( blockType, markup, attrs );
+
+		for ( const [ name, schema ] of Object.entries(
+			blockType.attributes ?? {}
+		) ) {
+			// Text arrives as a rich text object, also inside a list (the
+			// cells of a table). The document holds plain values.
+			const value = serializeAttribute( parsed[ name ] );
+
+			if ( undefined !== schema?.source && undefined !== value ) {
+				read[ name ] = value;
+			}
+		}
+
+		/*
+		 * Older content has a block's anchor and label on its outer
+		 * element only. This Gutenberg keeps them in the block comment,
+		 * and its parser reads the outer element when the comment lacks
+		 * them.
+		 */
+		for ( const [ name, attribute ] of [
+			[ 'anchor', 'id' ],
+			[ 'ariaLabel', 'aria-label' ],
+		] ) {
+			if (
+				! markup.includes( `${ attribute }=` ) ||
+				! hasBlockSupport( blockType, name, false )
+			) {
+				continue;
+			}
+
+			const value = parseWithAttributeSchema(
+				`<div data-wp-rtc-root>${ markup }</div>`,
+				{
+					type: 'string',
+					source: 'attribute',
+					selector: '[data-wp-rtc-root] > *',
+					attribute,
+				}
+			);
+
+			if ( value ) {
+				read[ name ] = value;
+			}
+		}
+	} catch {
+		// Markup that cannot be read gives nothing.
+	}
+
+	return read;
 };
