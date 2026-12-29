@@ -2852,6 +2852,11 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			'a quote inside single quotes'       => array( "<img alt='5\" nails' src=\"https://example.com/a.jpg\">" ),
 			'letters outside ASCII'              => array( '<img alt="Fünf — 五" src="https://example.com/ü.jpg?a=1&b=2"/>' ),
 			'spaces around a ; in a style'       => array( '<p style="color: red ; background-color: blue ;;">Styled</p>' ),
+			'a ; after a style text in quotes'   => array( '<p style="font-family: \'Open Sans\', sans-serif;">Styled</p>' ),
+			'spaces around a ; beside quotes'    => array( "<p style='font-family: \"Open Sans\", sans-serif ; color: red ;'>Styled</p>" ),
+			'a ; after an address in quotes'     => array( '<p style="background-image: url(\'https://example.com/a.jpg\') ; color: red;">Styled</p>' ),
+			'a ; after an address with no quote' => array( '<p style="background-image:url(https://example.com/a.jpg);color:red;">Styled</p>' ),
+			'a ; after brackets in a style'      => array( '<p style="width: calc(100% - 2px);">Styled</p>' ),
 			'a bare & in a textarea'             => array( '<textarea>Fish & Chips</textarea>' ),
 			'a textarea with attributes'         => array( "<textarea rows='2' name=\"note\">Fish & Chips</textarea >" ),
 			'a < in a quoted value'              => array( "<img alt='1 < 2' src=\"https://example.com/a.jpg\"/>" ),
@@ -2984,6 +2989,15 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			'a tag start in a quoted value'               => array( '<img alt="see <figure 2" src="a.jpg"/>' ),
 			'a comment start in a quoted value'           => array( '<img alt="<!--" src="a.jpg"/>' ),
 			'a < in a value without quotes'               => array( '<a href=/a<b>x</a>' ),
+			// The filter divides a style at every `;` and takes the spaces around it out, inside a text too.
+			'a ; in a quoted text of a style'             => array( '<p style="--label:\'Buy; Now\';">X</p>' ),
+			'a ; in a double-quoted text of a style'      => array( "<p style='--label:\"Buy ; Now\"'>X</p>" ),
+			'a ; in a later quoted text of a style'       => array( '<p style="--a:\'x\' ; --b:\'y; z\' ; color: red">X</p>' ),
+			'a ; and a tab in a quoted text of a style'   => array( "<p style=\"--label:'Buy;\tNow'\">X</p>" ),
+			'a ; in a style text that never ends'         => array( '<p style="--label:\'Buy; Now">X</p>' ),
+			'a ; in square brackets of a style'           => array( '<p style="--label:[Buy; Now];">X</p>' ),
+			'a quote in a style address without quotes'   => array( '<p style="--x:url(a\'b);--y:\'); color: red; --z:\'q\'">X</p>' ),
+			'a vertical tab before a ; in a style'        => array( "<p style=\"color:red\x0B;\">X</p>" ),
 		);
 	}
 
@@ -2995,6 +3009,27 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	public function test_markup_the_filter_changes_needs_approval( string $html ) {
 		foreach ( self::edits_carrying( $html ) as $place => $intent ) {
 			$this->assertTrue( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "Not held as $place." );
+		}
+	}
+
+	/**
+	 * The filter takes the spaces around every `;` of a style out. Inside
+	 * a text in quotes that changes what the page shows, so it is not
+	 * only another way to write the same style.
+	 */
+	public function test_a_semicolon_inside_a_quoted_style_text_ends_no_declaration() {
+		$changed = '<p style="--label:\'Buy; Now\';">X</p>';
+		$this->assertStringContainsString( 'Buy;Now', wp_kses_post( $changed ) );
+		foreach ( self::edits_carrying( $changed ) as $place => $intent ) {
+			$this->assertTrue( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "Not held as $place." );
+		}
+
+		// The same style with no `;` in the text loses only its last `;`.
+		$rewritten = '<p style="--label:\'Buy Now\';">X</p>';
+		$this->assertNotSame( $rewritten, wp_kses_post( $rewritten ) );
+		$this->assertStringContainsString( 'Buy Now', wp_kses_post( $rewritten ) );
+		foreach ( self::edits_carrying( $rewritten ) as $place => $intent ) {
+			$this->assertFalse( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "Held as $place." );
 		}
 	}
 
