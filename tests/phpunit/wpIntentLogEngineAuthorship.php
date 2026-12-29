@@ -319,6 +319,46 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 		}
 	}
 
+	public function test_edits_stored_while_recording_was_off_are_never_credited() {
+		list( , $room, $block_id ) = $this->make_room();
+		$this->type( $room, self::$ana, $block_id, ' one' );
+
+		// Recording is off while Ben types, and on again afterwards.
+		add_filter( 'wp_rtc_record_authorship', '__return_false' );
+		try {
+			$this->type( $room, self::$ben, $block_id, ' added' );
+		} finally {
+			remove_filter( 'wp_rtc_record_authorship', '__return_false' );
+		}
+		$this->type( $room, self::$ana, $block_id, ' two' );
+
+		$unknown = array( 'by' => 0 );
+
+		// Everything the room held when recording came back is unknown,
+		// also what Ana typed before it went off.
+		$this->assertSame(
+			array( array_merge( array( 'len' => 21 ), $unknown ) ),
+			self::engine()->authorship_at( $room, 2 )['blocks'][ $block_id ]['fields']['content']
+		);
+		// A position from before that time is unknown too.
+		$this->assertSame(
+			array( array_merge( array( 'len' => 15 ), $unknown ) ),
+			self::engine()->authorship_at( $room, 1 )['blocks'][ $block_id ]['fields']['content']
+		);
+		// What is typed afterwards is credited again.
+		$this->assertSame(
+			array(
+				array_merge( array( 'len' => 21 ), $unknown ),
+				array(
+					'len' => 4,
+					'by'  => self::$ana,
+					'new' => true,
+				),
+			),
+			self::engine()->authorship_at( $room, 3 )['blocks'][ $block_id ]['fields']['content']
+		);
+	}
+
 	public function test_a_room_starts_with_a_record_and_a_saved_position() {
 		list( , $room ) = $this->make_room();
 		self::engine()->head_seq( $room );
@@ -657,6 +697,105 @@ class Tests_Collaboration_WpIntentLogEngineAuthorship extends WP_UnitTestCase {
 		);
 		$this->assertIsArray( $result );
 		$this->assertCount( 1, self::rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED ) );
+	}
+
+	public function test_an_edit_that_is_thrown_away_leaves_its_review_item_open() {
+		list( , $room, $block_id ) = $this->make_room();
+		$held                      = $this->hold_bens_words( $room, $block_id );
+
+		// Ana accepts Ben's words at a place the paragraph does not have.
+		$answer = $this->edit(
+			$room,
+			self::$ana,
+			'edit_text',
+			array(
+				'syncId' => $block_id,
+				'field'  => 'content',
+				'ops'    => array( array( 'retain' => 50 ), array( 'insert' => 'brave ' ) ),
+			),
+			array( 'accepts' => array( $held ) )
+		);
+		$this->assertSame( 'discarded', $answer['status'] );
+
+		// The words are not in the post, so the item is still open.
+		$this->assertSame( array(), self::rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_DECIDED ) );
+		foreach ( self::rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_INTENT ) as $stored ) {
+			$this->assertArrayNotHasKey( 'credit', $stored );
+		}
+	}
+
+	public function test_two_lists_that_share_a_review_item_credit_its_text_once() {
+		list( , $room, $block_id ) = $this->make_room();
+		$payload                   = array(
+			'syncId' => $block_id,
+			'field'  => 'content',
+		);
+
+		// Ana removes "world" while Ben types "cat" and "dog" inside it.
+		// Both of Ben's edits are set aside.
+		self::engine()->head_seq( $room );
+		$this->send_at_start( $room, self::$ana, 'edit_text', array_merge( $payload, array( 'ops' => array( array( 'retain' => 6 ), array( 'delete' => 5 ) ) ) ) );
+		wp_set_current_user( self::$ben );
+		$ids   = array( wp_generate_uuid4(), wp_generate_uuid4() );
+		$words = array( 'cat', 'dog' );
+		$rows  = array();
+		foreach ( $ids as $index => $id ) {
+			$rows[] = array(
+				'type' => WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
+				'data' => wp_json_encode(
+					array(
+						'intentId' => $id,
+						'baseSeq'  => 0,
+						'txnId'    => $id,
+						'type'     => 'edit_text',
+						'payload'  => array_merge( $payload, array( 'ops' => array( array( 'retain' => 8 ), array( 'insert' => $words[ $index ] ) ) ) ),
+					)
+				),
+			);
+		}
+		$result = self::engine()->handle_updates( $room, 300 + self::$ben, 0, $rows, array() );
+		$this->assertSame( array( 'held', 'held' ), wp_list_pluck( $result['verdicts'], 'status' ) );
+
+		// Ana inserts "cat" twice in one request. The first edit names
+		// the first item, the second names both.
+		wp_set_current_user( self::$ana );
+		$rows = array();
+		foreach ( array( array( $ids[0] ), $ids ) as $accepts ) {
+			$rows[] = array(
+				'type' => WP_Intent_Log_Engine::UPDATE_TYPE_INTENT,
+				'data' => wp_json_encode(
+					array(
+						'intentId' => wp_generate_uuid4(),
+						'baseSeq'  => 1,
+						'type'     => 'edit_text',
+						'payload'  => array_merge( $payload, array( 'ops' => array( array( 'insert' => 'cat' ) ) ) ),
+						'accepts'  => $accepts,
+					)
+				),
+			);
+		}
+		$result = self::engine()->handle_updates( $room, 300 + self::$ana, 0, $rows, array() );
+		$this->assertSame( array( 'applied', 'applied' ), wp_list_pluck( $result['verdicts'], 'status' ) );
+
+		$edits = self::rows( $room, WP_Intent_Log_Engine::UPDATE_TYPE_INTENT );
+		$this->assertSame(
+			array(
+				'by'    => self::$ben,
+				'texts' => array( 'cat' ),
+			),
+			$edits[1]['credit']
+		);
+		// The second "cat" is Ana's own: the first item gave its text
+		// already, and the second item holds "dog".
+		$this->assertArrayNotHasKey( 'credit', $edits[2] );
+
+		$by_ben = 0;
+		foreach ( self::engine()->authorship_at( $room, 3 )['blocks'][ $block_id ]['fields']['content'] as $run ) {
+			if ( self::$ben === $run['by'] ) {
+				$by_ben += $run['len'];
+			}
+		}
+		$this->assertSame( 3, $by_ben );
 	}
 
 	public function test_a_tab_cannot_send_the_credit_itself() {

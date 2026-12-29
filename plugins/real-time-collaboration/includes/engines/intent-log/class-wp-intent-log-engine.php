@@ -613,6 +613,14 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					++$accepted_count;
 				}
 			}
+
+			// Edits stored while the record of who wrote what is turned
+			// off must never be credited later, so the room remembers
+			// where the newest of them sits.
+			if ( $accepted_count > 0 && ! $this->authorship->is_recorded( $room ) ) {
+				$this->authorship->mark_unrecorded( $room, $head_seq + $accepted_count );
+			}
+
 			$checkpointed = $this->maybe_checkpoint(
 				$room,
 				$client_id,
@@ -1102,7 +1110,9 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					// The writer of the review items this edit makes again,
 					// and what of theirs it holds. Only the server writes
 					// this field. The items are closed with this commit.
-					if ( isset( $state['credits'][ $intent_id ] ) ) {
+					// An edit that is stored and thrown away at once put
+					// nothing into the post, so its items stay open.
+					if ( 'applied' === $row['verdict']['status'] && isset( $state['credits'][ $intent_id ] ) ) {
 						$accepted['credit'] = $state['credits'][ $intent_id ]['credit'];
 						$state['used']     += $state['credits'][ $intent_id ]['items'];
 					}
@@ -1602,9 +1612,11 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * - A block of the same type, or the same setting with the same
 		 *   value (`whole`).
 		 *
-		 * Each set-aside text is credited once per request. Anything else
-		 * stays the sender's: crediting a writer with words they did not
-		 * write is the worse mistake.
+		 * Each set-aside text is credited once per request. Two edits can
+		 * name lists that share an item (`[ a ]` and `[ a, b ]`). The item
+		 * then counts for the first list only. Anything else stays the
+		 * sender's: crediting a writer with words they did not write is
+		 * the worse mistake.
 		 *
 		 *     // The set-aside edits typed "red cat". The reviewer's edit
 		 *     // inserts "a red cat sat".
@@ -1626,6 +1638,12 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			// The set-aside texts that no edit of this request has yet,
 			// by the list of items they come from.
 			$left = array();
+			// The list each set-aside edit gives its content to: the first
+			// one of this request that names it.
+			$claimed = array();
+			// The set-aside edits that an edit of this request has made
+			// again as a whole.
+			$made = array();
 			foreach ( $units as $unit ) {
 				foreach ( $unit as $intent ) {
 					if ( ! isset( $intent['accepts'] ) ) {
@@ -1656,18 +1674,31 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 						continue;
 					}
 
+					$key = implode( "\n", array_keys( $held ) );
+					if ( ! isset( $left[ $key ] ) ) {
+						$unclaimed = array();
+						foreach ( $held as $held_edit_id => $held_intent ) {
+							if ( ! isset( $claimed[ $held_edit_id ] ) ) {
+								$claimed[ $held_edit_id ] = $key;
+								$unclaimed[]              = $held_intent;
+							}
+						}
+						$left[ $key ] = WP_Intent_Log_Authorship::inserted_texts( $unclaimed );
+					}
+
 					$credit = array( 'by' => $writer );
-					foreach ( $held as $held_intent ) {
-						if ( WP_Intent_Log_Authorship::makes_the_same( $intent, $held_intent ) ) {
-							$credit['whole'] = true;
+					foreach ( $held as $held_edit_id => $held_intent ) {
+						if (
+							$key === $claimed[ $held_edit_id ] &&
+							! isset( $made[ $held_edit_id ] ) &&
+							WP_Intent_Log_Authorship::makes_the_same( $intent, $held_intent )
+						) {
+							$credit['whole']       = true;
+							$made[ $held_edit_id ] = true;
 							break;
 						}
 					}
 
-					$key = implode( "\n", array_keys( $held ) );
-					if ( ! isset( $left[ $key ] ) ) {
-						$left[ $key ] = WP_Intent_Log_Authorship::inserted_texts( array_values( $held ) );
-					}
 					$inserted = WP_Intent_Log_Authorship::inserted_texts( array( $intent ) );
 					foreach ( $left[ $key ] as $index => $text ) {
 						foreach ( $inserted as $own ) {

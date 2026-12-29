@@ -484,10 +484,11 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 		 * @param array $props  Saved post fields to compare with the
 		 *                      document's: name => value.
 		 * @param int   $user   The user who saved.
-		 * @return array{record: array, doc: array, size: int} The record
-		 *               and the document after the difference, and how
-		 *               big the credited difference in the blocks is. 0
-		 *               when the blocks are the same.
+		 * @return array{record: array, doc: array, size: int, fields: int}
+		 *               The record and the document after the difference,
+		 *               how big the credited difference in the blocks is
+		 *               (0 when the blocks are the same), and how many of
+		 *               the post fields differ.
 		 */
 		public static function credit_difference( array $record, array $doc, array $specs, array $props, int $user ): array {
 			$log  = array();
@@ -531,6 +532,10 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 			$result         = self::replay( $record, $doc, $log );
 			$result['size'] = $size;
 
+			// The post fields that differ are counted apart from `size`,
+			// which is about the blocks alone.
+			$result['fields'] = 0;
+
 			$room_props = $doc['props'] ?? array();
 			$room_texts = self::text_field_values( $doc );
 			foreach ( $props as $name => $value ) {
@@ -544,6 +549,7 @@ if ( ! class_exists( 'WP_Intent_Log_Authorship' ) ) {
 				}
 
 				if ( $differs ) {
+					++$result['fields'];
 					$result['record']['props'][ $name ] = array(
 						'by'  => $user,
 						'new' => true,
