@@ -45,16 +45,6 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		const TRANSPORT_OPTION = 'wp_rtc_transport';
 
 		/**
-		 * The plugin's own default transport: WebSocket, with polling as
-		 * its backup. A site can set another default in code (see
-		 * `wp_rtc_get_default_transport_slug()`).
-		 *
-		 * @since 0.0.3
-		 * @var string
-		 */
-		const TRANSPORT_DEFAULT = 'websocket';
-
-		/**
 		 * The form field behind the "Transport" list. NOT an option: its
 		 * sanitize callback writes the transport and advisory options and
 		 * the value itself is never stored (see register()).
@@ -67,6 +57,17 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		const DELIVERY_POLLING        = 'polling';
 		const DELIVERY_POLLING_WEBRTC = 'polling-webrtc';
 		const DELIVERY_WEBSOCKET      = 'websocket';
+
+		/**
+		 * What the "Transport" list puts in front of the slug of a
+		 * transport that another plugin registered, to name its entry. No
+		 * entry of the plugin's own starts with it, so a transport with
+		 * the slug `polling` cannot take the name of the polling entry.
+		 *
+		 * @since n.e.x.t
+		 * @var string
+		 */
+		const DELIVERY_OUTSIDE_PREFIX = 'transport:';
 
 		/**
 		 * Option storing the HTTP short-polling interval in SECONDS: how
@@ -179,88 +180,110 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		}
 
 		/**
-		 * The transport choices, read from the framework's transport registry
-		 * so every registered transport appears.
-		 *
-		 * @since 0.1.0
-		 *
-		 * @return array<string, string> Transport choices (slug => label).
-		 */
-		public static function transport_choices(): array {
-			$labels  = array(
-				'http-polling' => __( 'Short-polling', 'real-time-collaboration' ),
-				'websocket'    => __( 'WebSocket (default)', 'real-time-collaboration' ),
-			);
-			$choices = array();
-
-			foreach ( array_keys( wp_rtc_get_transport_registry()->get_transports() ) as $slug ) {
-				$choices[ $slug ] = $labels[ $slug ] ?? $slug;
-			}
-			if ( empty( $choices ) ) {
-				$choices = $labels;
-			}
-			return $choices;
-		}
-
-		/**
 		 * The "Transport" list: each entry is one (transport, advisory
 		 * channel) pair. The WebSocket transport carries everything
 		 * itself while connected; the WebRTC advisory channel it stores is
 		 * what serves when the connection is down and tabs fall back to
 		 * polling.
 		 *
+		 * Each transport names its own entry (`get_label()` and
+		 * `get_description()` of WP_RTC_Transport). Polling has a second
+		 * entry, with the advisory channel, which is named here. A
+		 * transport that another plugin registered gets an entry of its
+		 * own, with the key DELIVERY_OUTSIDE_PREFIX and its slug. The
+		 * screen then shows it as the choice, and a save keeps it.
+		 *
 		 * @since 0.0.1
 		 *
 		 * @return array<string, array{transport: string, advisory: string, label: string, description: string}> Choices.
 		 */
 		public static function delivery_choices(): array {
-			return array(
-				self::DELIVERY_POLLING        => array(
-					'transport'   => 'http-polling',
-					'advisory'    => '',
-					'label'       => __( 'Polling', 'real-time-collaboration' ),
-					'description' => __( 'The editor polls the server on an interval.', 'real-time-collaboration' ),
-				),
+			$registry = wp_rtc_get_transport_registry();
+
+			$choices = array(
+				self::DELIVERY_POLLING        => self::delivery_choice( $registry, 'http-polling', '' ),
 				self::DELIVERY_POLLING_WEBRTC => array(
 					'transport'   => 'http-polling',
 					'advisory'    => self::ADVISORY_WEBRTC,
 					'label'       => __( 'Polling with a WebRTC advisory channel', 'real-time-collaboration' ),
 					'description' => __( 'Peers connect to each other to share announcements and poll for updates only when needed. WebRTC connectivity is not guaranteed. Peers fall back to polling on failure.', 'real-time-collaboration' ),
 				),
-				self::DELIVERY_WEBSOCKET      => array(
-					'transport'   => 'websocket',
-					'advisory'    => self::ADVISORY_WEBRTC,
-					'label'       => __( 'WebSocket, with polling as the backup (default)', 'real-time-collaboration' ),
-					'description' => __( 'Updates are exchanged over a persistent socket connection to the sync daemon. A tab polls until its socket opens and whenever the socket is down. A site with no sync daemon address set does not try the socket: its tabs poll, with a WebRTC advisory channel.', 'real-time-collaboration' ),
-				),
+				self::DELIVERY_WEBSOCKET      => self::delivery_choice( $registry, 'websocket', self::ADVISORY_WEBRTC ),
+			);
+
+			foreach ( $registry->get_announced_slugs() as $slug ) {
+				if ( 'http-polling' === $slug || 'websocket' === $slug ) {
+					continue;
+				}
+
+				// As with WebSocket, the advisory channel serves only
+				// while a room is on polling.
+				$choices[ self::DELIVERY_OUTSIDE_PREFIX . $slug ] = self::delivery_choice( $registry, $slug, self::ADVISORY_DEFAULT );
+			}
+
+			return $choices;
+		}
+
+		/**
+		 * One entry of the "Transport" list, named by its transport.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param WP_RTC_Transport_Registry $registry The registered transports.
+		 * @param string                    $slug     The entry's transport.
+		 * @param string                    $advisory The advisory channel the entry stores.
+		 * @return array{transport: string, advisory: string, label: string, description: string} The entry.
+		 */
+		private static function delivery_choice( WP_RTC_Transport_Registry $registry, string $slug, string $advisory ): array {
+			$transport = $registry->get_transport( $slug );
+
+			return array(
+				'transport'   => $slug,
+				'advisory'    => $advisory,
+				// Only code that takes the plugin's own transports out of
+				// the registry leaves one of them without an object.
+				'label'       => null !== $transport ? $transport->get_label() : $slug,
+				'description' => null !== $transport ? $transport->get_description() : '',
 			);
 		}
 
 		/**
 		 * The list entry the stored transport and advisory options amount
-		 * to. The WebSocket transport maps to its entry whatever advisory
-		 * channel is stored (it only serves as fallback).
+		 * to. A transport with one entry maps to it whatever advisory
+		 * channel is stored (the channel only serves while a room is on
+		 * polling). A stored slug with no entry is not registered. The
+		 * site then uses polling, so a polling entry is shown.
 		 *
 		 * @since 0.0.1
 		 *
-		 * @return string A DELIVERY_* value.
+		 * @return string A key of delivery_choices().
 		 */
 		public static function delivery(): string {
 			$transport = self::stored_transport();
 			if ( '' === $transport ) {
 				// Nothing stored: show what the site really uses, which a
-				// constant or an environment variable may set.
+				// constant may set.
 				$transport = wp_rtc_get_default_transport_slug();
 			}
-			if ( 'websocket' === $transport ) {
-				return self::DELIVERY_WEBSOCKET;
+
+			$advisory = self::advisory_channel();
+			$first    = '';
+			foreach ( self::delivery_choices() as $value => $choice ) {
+				if ( $choice['transport'] !== $transport ) {
+					continue;
+				}
+				if ( $choice['advisory'] === $advisory ) {
+					return (string) $value;
+				}
+				if ( '' === $first ) {
+					$first = (string) $value;
+				}
 			}
-			switch ( self::advisory_channel() ) {
-				case self::ADVISORY_WEBRTC:
-					return self::DELIVERY_POLLING_WEBRTC;
-				default:
-					return self::DELIVERY_POLLING;
+			if ( '' !== $first ) {
+				return $first;
 			}
+
+			return self::ADVISORY_WEBRTC === $advisory ? self::DELIVERY_POLLING_WEBRTC : self::DELIVERY_POLLING;
 		}
 
 		/**
@@ -520,7 +543,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		}
 
 		/**
-		 * Sanitizes the transport slug against the registered choices.
+		 * Sanitizes the transport slug against the registered transports.
 		 *
 		 * @since 0.1.0
 		 *
@@ -528,11 +551,10 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		 * @return string Transport slug.
 		 */
 		public function sanitize_transport( $value ): string {
-			$value   = sanitize_key( (string) $value );
-			$choices = self::transport_choices();
-			// A slug that is not offered becomes polling, which needs
+			$value = sanitize_key( (string) $value );
+			// A slug that is not registered becomes polling, which needs
 			// nothing beside WordPress.
-			return isset( $choices[ $value ] ) ? $value : 'http-polling';
+			return null !== wp_rtc_get_transport_registry()->get_transport( $value ) ? $value : 'http-polling';
 		}
 
 		/**
@@ -542,7 +564,7 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		 * @since 0.0.1
 		 *
 		 * @param mixed $value Submitted value.
-		 * @return string The DELIVERY_* value applied.
+		 * @return string The key of delivery_choices() applied.
 		 */
 		public function sanitize_delivery( $value ): string {
 			$choices = self::delivery_choices();

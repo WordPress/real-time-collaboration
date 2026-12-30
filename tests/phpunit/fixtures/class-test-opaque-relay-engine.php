@@ -174,6 +174,10 @@ if ( ! class_exists( 'Test_Opaque_Relay_Engine' ) ) {
 		 * client ID present in awareness is nominated to perform compaction
 		 * when the room's update count exceeds the threshold.
 		 *
+		 * `should_compact` and `total_updates` are this engine's own
+		 * fields. WP_RTC_Engine does not ask for them, and a transport
+		 * passes them on as it does any other field of the answer.
+		 *
 		 * @since 7.2.0
 		 *
 		 * @param string               $room      Room identifier.

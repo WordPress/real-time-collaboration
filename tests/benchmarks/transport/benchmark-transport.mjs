@@ -60,7 +60,7 @@
  * daemon running on a host-reachable address — see the README.
  *
  * Caveat: if the target site pins the transport via the
- * WP_COLLABORATION_TRANSPORT constant or env var, the settings screen value
+ * WP_COLLABORATION_TRANSPORT constant, the settings screen value
  * is ignored; the benchmark detects the actually-negotiated transport from
  * the observed traffic and warns on a mismatch.
  */
@@ -244,14 +244,14 @@ async function main() {
 		await pageA.waitForTimeout( 3000 );
 
 		// Verify the NEGOTIATED transport before measuring anything: a
-		// WP_COLLABORATION_TRANSPORT constant/env override or a failed
+		// WP_COLLABORATION_TRANSPORT constant or a failed
 		// negotiation must fail the run up front, not caveat it afterwards.
 		const negotiated = observeTransport( countersA );
 		if ( negotiated !== settings.active.transport ) {
 			throw new Error(
 				`Requested transport "${ settings.active.transport }" but ` +
 					`the session negotiated "${ negotiated }" — check for a ` +
-					'WP_COLLABORATION_TRANSPORT constant/env override on ' +
+					'WP_COLLABORATION_TRANSPORT constant on ' +
 					'the site, or a failed client negotiation.'
 			);
 		}

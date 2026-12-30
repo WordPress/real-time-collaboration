@@ -476,11 +476,15 @@ checks still apply. An extension engine has two pieces:
   `wp_rtc_bench_authoring_profiles` (`tests/benchmarks/README.md`).
 
 A transport is a `WP_RTC_Transport` (`get_slug`,
-`get_protocol_version`, `register_routes`) on the `wp_rtc_transports`
-filter, plus a provider factory registered with
-`registerSyncTransport`. The websocket transport
+`get_protocol_version`, `register_routes`, `get_label`,
+`get_description`, `get_client_config`) on the `wp_rtc_transports`
+filter, plus a browser registration: `registerSyncTransport` inside the
+plugin, the `sync.transports` filter from another plugin. The websocket
+transport
 (`plugins/real-time-collaboration/includes/transports/websocket/class-wp-websocket-sync-transport.php`
 and `plugins/real-time-collaboration/src/transports/websocket/websocket-provider.ts`) is the model.
+What another plugin needs, and what it cannot do, is in
+[transports.md](transports.md#a-transport-from-another-plugin).
 Every filter and action the plugin offers:
 `grep -rn "apply_filters\|do_action" includes`.
 

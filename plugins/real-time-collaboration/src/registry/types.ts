@@ -212,39 +212,3 @@ export interface ProviderCreatorOptions {
 export type ProviderCreator = (
 	options: ProviderCreatorOptions
 ) => Promise< ProviderCreatorResult >;
-
-/** Whether an undo history has steps to undo and to redo. */
-export interface SyncUndoStackState {
-	hasRedo: boolean;
-	hasUndo: boolean;
-}
-
-/** An entity record, or a part of one. */
-export type ObjectData = Record< string, unknown >;
-
-/** One entity's changes inside an undo step, as core-data records them. */
-export interface UndoHistoryChanges {
-	id: string | Record< string, unknown >;
-	changes: Record< string, { from: ObjectData; to: ObjectData } >;
-}
-
-/**
- * The undo manager shape core-data expects from an engine that keeps its
- * own undo history.
- */
-export interface SyncUndoManager {
-	addRecord: ( record?: UndoHistoryChanges[], isStaged?: boolean ) => void;
-	undo: () => UndoHistoryChanges[] | undefined;
-	redo: () => UndoHistoryChanges[] | undefined;
-	hasUndo: () => boolean;
-	hasRedo: () => boolean;
-
-	/** Closes the current undo step, so the next change opens a new one. */
-	stopCapturing: () => void;
-
-	/**
-	 * Part of the shape for engines built on a Yjs document. An engine
-	 * without one leaves it empty.
-	 */
-	addToScope: () => void;
-}

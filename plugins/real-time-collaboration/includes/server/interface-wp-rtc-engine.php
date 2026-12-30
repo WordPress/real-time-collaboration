@@ -110,8 +110,6 @@ if ( ! interface_exists( 'WP_RTC_Engine' ) ) {
 		 * @return array{
 		 *   lastRowId: int,
 		 *   room: string,
-		 *   should_compact: bool,
-		 *   total_updates: int,
 		 *   updates: array<int, array{data: string, type: string}>,
 		 * } Room response data (transport appends awareness).
 		 */

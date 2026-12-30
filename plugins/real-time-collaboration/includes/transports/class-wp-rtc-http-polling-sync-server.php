@@ -191,6 +191,39 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 	}
 
 	/**
+	 * The name the settings screen shows for polling.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @return string Label.
+	 */
+	public function get_label(): string {
+		return __( 'Polling', 'real-time-collaboration' );
+	}
+
+	/**
+	 * What the settings screen says under the label.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @return string Description.
+	 */
+	public function get_description(): string {
+		return __( 'The editor polls the server on an interval.', 'real-time-collaboration' );
+	}
+
+	/**
+	 * Polling uses the REST API, which the browser already knows.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @return array<string, mixed> Nothing.
+	 */
+	public function get_client_config(): array {
+		return array();
+	}
+
+	/**
 	 * Registers REST API routes.
 	 *
 	 * @since 7.0.0

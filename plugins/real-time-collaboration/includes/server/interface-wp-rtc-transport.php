@@ -61,5 +61,39 @@ if ( ! interface_exists( 'WP_RTC_Transport' ) ) {
 		 * @return void
 		 */
 		public function register_routes(): void;
+
+		/**
+		 * The name the "Transport" list on the settings screen shows for
+		 * the transport. Plain text, already translated.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @return string Label.
+		 */
+		public function get_label(): string;
+
+		/**
+		 * What the settings screen says under the label: one or two
+		 * sentences on how the transport moves updates. Plain text,
+		 * already translated.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @return string Description.
+		 */
+		public function get_description(): string;
+
+		/**
+		 * What the browser needs to reach the transport, for example a
+		 * stream address. The editor page prints it as
+		 * `window._wpCollaborationTransportConfig[ slug ]` while the
+		 * transport is announced. A transport that needs nothing returns
+		 * an empty array, and nothing is printed for it.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @return array<string, mixed> Connection details.
+		 */
+		public function get_client_config(): array;
 	}
 }

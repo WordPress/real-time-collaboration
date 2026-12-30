@@ -116,8 +116,8 @@ if ( ! function_exists( 'wp_rtc_get_storage' ) ) {
 if ( ! function_exists( 'wp_rtc_get_default_transport_slug' ) ) {
 	/**
 	 * The transport a site uses when no choice is stored: the
-	 * `WP_COLLABORATION_TRANSPORT` constant, then the environment variable
-	 * of the same name, then WebSocket with polling as its backup.
+	 * `WP_COLLABORATION_TRANSPORT` constant, then WebSocket with polling
+	 * as its backup.
 	 *
 	 * With WebSocket, a tab polls until its socket opens and whenever the
 	 * socket is down, and a site with no sync daemon address set never
@@ -132,10 +132,6 @@ if ( ! function_exists( 'wp_rtc_get_default_transport_slug' ) ) {
 		if ( defined( 'WP_COLLABORATION_TRANSPORT' ) && is_string( WP_COLLABORATION_TRANSPORT ) && '' !== WP_COLLABORATION_TRANSPORT ) {
 			return WP_COLLABORATION_TRANSPORT;
 		}
-		$from_env = getenv( 'WP_COLLABORATION_TRANSPORT' );
-		if ( is_string( $from_env ) && '' !== $from_env ) {
-			return $from_env;
-		}
 
 		return 'websocket';
 	}
@@ -146,7 +142,6 @@ if ( ! function_exists( 'wp_rtc_get_transport_slug' ) ) {
 	 * The slug of the transport the site is configured to use.
 	 *
 	 * Read from the `WP_COLLABORATION_TRANSPORT` constant, then the
-	 * environment variable of the same name, then the
 	 * `wp_collaboration_transport` filter, which the settings screen
 	 * answers (see `wp_rtc_get_default_transport_slug()` for the
 	 * default). A slug that is not registered is replaced by a
@@ -295,17 +290,16 @@ if ( ! function_exists( 'wp_rtc_print_client_settings' ) ) {
 			$sync['transportProtocol'] = $active_transport->get_protocol_version();
 		}
 
-		/**
-		 * Filters the connection details the browser gets for each
-		 * transport, keyed by transport slug. The WebSocket transport adds
-		 * its socket address here.
-		 *
-		 * @since 0.1.0
-		 *
-		 * @param array    $config     Connection details by transport slug.
-		 * @param string[] $transports Announced transport slugs.
-		 */
-		$transport_config = (object) apply_filters( 'wp_rtc_transport_client_config', array(), $sync['transports'] );
+		// Each announced transport says what the browser needs to reach
+		// it. The WebSocket transport gives its socket address.
+		$transport_config = array();
+		foreach ( $sync['transports'] as $slug ) {
+			$transport = $transport_registry->get_transport( $slug );
+			$config    = null !== $transport ? $transport->get_client_config() : array();
+			if ( array() !== $config ) {
+				$transport_config[ $slug ] = $config;
+			}
+		}
 
 		wp_add_inline_script(
 			'wp-core-data',
@@ -313,10 +307,7 @@ if ( ! function_exists( 'wp_rtc_print_client_settings' ) ) {
 			// Shown in the browser only. The server stamps the real user
 			// on every edit from the signed-in request.
 			'window._wpCollaborationUserId = ' . wp_json_encode( get_current_user_id() ) . ';' .
-			'window._wpCollaborationTransportConfig = ' . wp_json_encode( $transport_config ) . ';' .
-			// Decides what the review screens show. The server checks the
-			// author's capability again on every write.
-			'window._wpCollaborationCanUnfilteredHtml = ' . wp_json_encode( current_user_can( 'unfiltered_html' ) ) . ';',
+			'window._wpCollaborationTransportConfig = ' . wp_json_encode( (object) $transport_config ) . ';',
 			'after'
 		);
 	}

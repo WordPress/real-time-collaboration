@@ -49,7 +49,6 @@ class Tests_Collaboration_WpRtcSettings extends WP_UnitTestCase {
 		// and the tests site sets polling with a constant.
 		delete_option( WP_RTC_Settings::TRANSPORT_OPTION );
 		delete_option( WP_RTC_Settings::ADVISORY_OPTION );
-		$this->assertSame( 'websocket', WP_RTC_Settings::TRANSPORT_DEFAULT );
 		$this->assertSame( 'http-polling', WP_COLLABORATION_TRANSPORT );
 		$this->assertSame( 'http-polling', wp_rtc_get_default_transport_slug() );
 		$this->assertSame( WP_RTC_Settings::DELIVERY_POLLING_WEBRTC, WP_RTC_Settings::delivery() );
@@ -101,25 +100,94 @@ class Tests_Collaboration_WpRtcSettings extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A transport that another plugin registers gets an entry in the
+	 * "Transport" list, which the transport names itself. The screen
+	 * shows it as the choice, a save keeps it, and the site uses it.
+	 * Without the entry, the screen showed such a transport as polling,
+	 * and a save stored polling over it.
+	 */
+	public function test_a_transport_from_another_plugin_is_listed_and_survives_a_save() {
+		$outside  = new class() implements WP_RTC_Transport {
+			public function get_slug(): string {
+				return 'outside';
+			}
+			public function get_protocol_version(): int {
+				return 1;
+			}
+			public function register_routes(): void {}
+			public function get_label(): string {
+				return 'Outside transport';
+			}
+			public function get_description(): string {
+				return 'Updates travel outside.';
+			}
+			public function get_client_config(): array {
+				return array();
+			}
+		};
+		$register = static function ( $transports ) use ( $outside ) {
+			$transports[] = $outside;
+			return $transports;
+		};
+		add_filter( 'wp_rtc_transports', $register );
+
+		$entry   = WP_RTC_Settings::DELIVERY_OUTSIDE_PREFIX . 'outside';
+		$choices = WP_RTC_Settings::delivery_choices();
+		$this->assertSame( array( 'polling', 'polling-webrtc', 'websocket', $entry ), array_keys( $choices ) );
+		$this->assertSame( 'outside', $choices[ $entry ]['transport'] );
+		$this->assertSame( 'Outside transport', $choices[ $entry ]['label'] );
+		$this->assertSame( 'Updates travel outside.', $choices[ $entry ]['description'] );
+
+		// The plugin's own transports name their entries the same way.
+		$registry = wp_rtc_get_transport_registry();
+		$this->assertSame( $registry->get_transport( 'http-polling' )->get_label(), $choices['polling']['label'] );
+		$this->assertSame( $registry->get_transport( 'websocket' )->get_description(), $choices['websocket']['description'] );
+
+		// The other plugin selects its transport, and the screen shows it.
+		update_option( WP_RTC_Settings::TRANSPORT_OPTION, 'outside' );
+		$this->assertSame( 'outside', get_option( WP_RTC_Settings::TRANSPORT_OPTION ) );
+		$this->assertSame( $entry, WP_RTC_Settings::delivery() );
+
+		$settings = new WP_RTC_Settings();
+		ob_start();
+		$settings->render_delivery_field();
+		$html = ob_get_clean();
+		$this->assertMatchesRegularExpression( '/value="transport:outside"\s+checked=/', $html );
+		$this->assertStringContainsString( 'Outside transport', $html );
+		$this->assertStringContainsString( 'Updates travel outside.', $html );
+
+		// A save posts the checked entry, and the transport stays.
+		$this->assertSame( $entry, $settings->sanitize_delivery( WP_RTC_Settings::delivery() ) );
+		$this->assertSame( 'outside', get_option( WP_RTC_Settings::TRANSPORT_OPTION ) );
+		$this->assertSame( 'outside', wp_rtc_get_transport_registry()->get_active_slug() );
+
+		// The other plugin is gone. The site uses polling, and the screen
+		// shows a polling entry.
+		remove_filter( 'wp_rtc_transports', $register );
+		$this->assertSame( array( 'polling', 'polling-webrtc', 'websocket' ), array_keys( WP_RTC_Settings::delivery_choices() ) );
+		$this->assertSame( 'http-polling', wp_rtc_get_transport_registry()->get_active_slug() );
+		$this->assertSame( WP_RTC_Settings::DELIVERY_POLLING_WEBRTC, WP_RTC_Settings::delivery() );
+	}
+
+	/**
 	 * WebSocket is the default transport, and most sites run no daemon.
 	 * The browser is only given a socket address when the site says where
 	 * its daemon is. Without one it does not try the socket.
 	 */
 	public function test_the_browser_gets_a_socket_address_only_when_one_is_set() {
-		$plugin     = WP_RTC_Plugin::instance();
-		$transports = array( 'websocket', 'http-polling' );
+		$websocket = wp_rtc_get_transport_registry()->get_transport( 'websocket' );
 
 		// The tests site defines the host constant, which counts.
 		$this->assertTrue( defined( 'WP_RTC_WEBSOCKET_HOST' ) );
 		$this->assertTrue( WP_WebSocket_Sync_Transport::has_socket_address() );
 		$this->assertSame(
 			WP_WebSocket_Sync_Transport::get_socket_url(),
-			$plugin->filter_transport_client_config( array(), $transports )['websocket']['url']
+			$websocket->get_client_config()['url']
 		);
 
 		update_option( WP_RTC_Settings::WEBSOCKET_URL_OPTION, 'wss://daemon.example.com' );
 		$this->assertTrue( WP_WebSocket_Sync_Transport::has_socket_address() );
-		$this->assertSame( 'wss://daemon.example.com', $plugin->filter_transport_client_config( array(), $transports )['websocket']['url'] );
+		$this->assertSame( 'wss://daemon.example.com', $websocket->get_client_config()['url'] );
 	}
 
 	public function test_the_polling_interval_defaults_to_five_seconds() {

@@ -93,17 +93,6 @@ if ( ! class_exists( 'WP_RTC_Transport_Registry' ) ) {
 		}
 
 		/**
-		 * Returns all registered transports.
-		 *
-		 * @since 7.2.0
-		 *
-		 * @return array<string, WP_RTC_Transport> Transports keyed by slug.
-		 */
-		public function get_transports(): array {
-			return $this->transports;
-		}
-
-		/**
 		 * The active transport slug: the configured one when registered,
 		 * otherwise any registered transport, or '' when the registry is
 		 * empty (no transport plugin active → RTC disabled).

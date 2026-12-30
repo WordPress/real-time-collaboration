@@ -6,29 +6,12 @@
  */
 
 /**
- * Configuration helpers for sync entities.
+ * Room names and who may sync them.
  *
  * @since 7.1.0
  * @access private
  */
 class WP_RTC_Config {
-	/**
-	 * Entity sync configuration.
-	 *
-	 * Used to convert sync entity rooms (e.g. `postType/post:100`) to
-	 * entity types and reject sync or save requests for unsupported entity
-	 * types.
-	 *
-	 * @since 7.1.0
-	 * @var array
-	 */
-	const ENTITY_CONFIG = array(
-		'postType' => array(
-			'object_type'                   => 'post',
-			'supports_crdt_doc_persistence' => true,
-		),
-	);
-
 	/**
 	 * Parses a sync room identifier into entity parts.
 	 *
@@ -128,66 +111,5 @@ class WP_RTC_Config {
 		);
 
 		return in_array( $entity_kind, $allowed_collection_entity_kinds, true );
-	}
-
-	/**
-	 * Checks if a single entity room supports persisted CRDT documents.
-	 *
-	 * @since 7.1.0
-	 *
-	 * @param string      $entity_kind The entity kind.
-	 * @param string      $entity_name The entity name.
-	 * @param string|null $object_id   The entity ID.
-	 * @return bool True if the entity room supports persisted CRDT documents.
-	 */
-	public static function supports_crdt_doc_persistence( string $entity_kind, string $entity_name, ?string $object_id ): bool {
-		return null !== self::get_crdt_doc_persistence_post_id( $entity_kind, $entity_name, $object_id );
-	}
-
-	/**
-	 * Gets the post ID used to persist a CRDT document for an entity room.
-	 *
-	 * @since 7.1.0
-	 *
-	 * @param string      $entity_kind The entity kind.
-	 * @param string      $entity_name The entity name.
-	 * @param string|null $object_id   The entity ID.
-	 * @return int|null Post ID if persistence is supported, otherwise null.
-	 */
-	public static function get_crdt_doc_persistence_post_id( string $entity_kind, string $entity_name, ?string $object_id ): ?int {
-		if ( ! self::entity_kind_supports_crdt_doc_persistence( $entity_kind ) || ! is_string( $object_id ) || ! ctype_digit( $object_id ) ) {
-			return null;
-		}
-
-		$post_id = (int) $object_id;
-		if ( $post_id <= 0 || 'post' !== self::get_object_type( $entity_kind ) || get_post_type( $post_id ) !== $entity_name ) {
-			return null;
-		}
-
-		return $post_id;
-	}
-
-	/**
-	 * Checks if an entity kind supports persisted CRDT documents.
-	 *
-	 * @since 7.1.0
-	 *
-	 * @param string $entity_kind The entity kind.
-	 * @return bool True if the entity kind supports persisted CRDT documents.
-	 */
-	private static function entity_kind_supports_crdt_doc_persistence( string $entity_kind ): bool {
-		return true === ( self::ENTITY_CONFIG[ $entity_kind ]['supports_crdt_doc_persistence'] ?? false );
-	}
-
-	/**
-	 * Gets the object type used to persist CRDT documents for an entity kind.
-	 *
-	 * @since 7.1.0
-	 *
-	 * @param string $entity_kind The entity kind.
-	 * @return string|null Object type, or null if not supported.
-	 */
-	private static function get_object_type( string $entity_kind ): ?string {
-		return self::ENTITY_CONFIG[ $entity_kind ]['object_type'] ?? null;
 	}
 }

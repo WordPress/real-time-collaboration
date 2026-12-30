@@ -32,7 +32,7 @@ settings endpoint can set them. Every one starts with `wp_rtc_`: the
 on/off switch is `wp_rtc_enabled`, the
 transport `wp_rtc_transport`, and the advisory channel
 `wp_rtc_advisory_channel`. The stored transport takes priority over the
-`WP_COLLABORATION_TRANSPORT` constant or environment default,
+`WP_COLLABORATION_TRANSPORT` constant,
 and the `wp_rtc_websocket_url` filter over the daemon address.
 
 ## Polling and the advisory channel
@@ -435,3 +435,82 @@ again. A tab the daemon served too slowly moves to polling, which
 lowers the daemon's numbers and raises the web requests to
 `/wp-rtc/v1/updates`. And the time from one editor's keystroke to
 another editor's screen is measured in the browsers (`npm run bench`).
+
+## A transport from another plugin
+
+Another plugin can add a transport, with no change to this one. The
+fixture `tests/e2e/plugins/outside-transport.php` does it, and
+`tests/e2e/specs/http-only/collaboration-outside-transport.spec.ts`
+runs two editors through it.
+
+On the server:
+
+- Register a `WP_RTC_Transport` on the `wp_rtc_transports` filter,
+  which also passes the storage and the engine registry. This is the
+  one hook the plugin needs. The object says the rest:
+  - `get_slug` and `get_protocol_version` name the transport to the
+    browser.
+  - `register_routes` adds its REST routes. The routes of every
+    registered transport are reachable, whichever one is active.
+  - `get_label` and `get_description` name its entry in the
+    "Transport" list on the settings screen.
+  - `get_client_config` gives the browser the connection details.
+    They arrive in `window._wpCollaborationTransportConfig`, under
+    the slug.
+- Select it. The settings screen lists the transport, shows it as the
+  choice and keeps it through a save. It stores the slug in the
+  `wp_rtc_transport` option, which takes lowercase letters, digits,
+  hyphens and underscores. Code can select the transport too: the
+  active transport is the answer to the `wp_collaboration_transport`
+  filter, which the settings screen answers with the option. With
+  nothing stored, the `WP_COLLABORATION_TRANSPORT` constant applies.
+  A stored slug that is no longer registered reads as polling.
+- To learn that a room has new rows, listen to `wp_rtc_room_changed`
+  or compare `get_room_versions`
+  ([storage.md](storage.md#the-version-counter-and-change-notices)).
+- `WP_RTC_HTTP_Polling_Sync_Server` holds the permission check, the
+  request check and the handling of a room's request
+  (`check_permissions`, `validate_request`, `process_room_request`,
+  `update_awareness`). A transport that takes the same request can
+  extend the class and replace `get_slug`, `register_routes`,
+  `get_label` and `get_description`. The class is the plugin's own and
+  can change between releases.
+
+In the browser:
+
+- The plugin's script exports nothing. A transport comes in through
+  the `sync.transports` filter of `wp.hooks`. The filter gets the list
+  of registrations (`slug`, `protocolVersion`, `create`) and returns it
+  with one more. The browser chooses once, when the editor loads its
+  first record, so the script must add its filter before that. A
+  script enqueued on `enqueue_block_editor_assets` does.
+- `create()` returns the function that connects one room. That
+  function gets `objectType`, `objectId` and the room's `session`, and
+  returns `destroy`, `on` (for the `status` event) and, when it can
+  retry, `retry`. The types are in
+  `plugins/real-time-collaboration/src/registry/types.ts`, and what a
+  transport and a session say to each other is in
+  [room-state.md](room-state.md#what-a-transport-and-a-session-say-to-each-other).
+- The transport does the rest itself: the request
+  ([protocol.md](protocol.md#the-room-envelope)), the cursor, the limit
+  on tabs, the retries, and the carets (the session's `getCaretToSend`,
+  `onCaretWaiting` and `receiveCaret`, in
+  `plugins/real-time-collaboration/src/transports/session-extensions.ts`).
+- Nothing of polling, the advisory channel or the socket runs for a
+  room the other transport holds. The plugin's own transports are in
+  the list the filter gets, so the other transport can give a room to
+  polling: it calls the `create()` of `http-polling` and connects the
+  room with the result. The fixture does this for every room.
+
+Three limits:
+
+- The server announces one transport protocol version, the active
+  transport's, and the browser compares it with every announced slug.
+  The plugin's own transports are at version 1. A transport at another
+  version loses them as a backup: a browser without its script
+  connects no room, and the editor uses the post lock.
+- A room given to polling stays there. The `destroy()` of the polling
+  connection leaves the room. The WebSocket transport takes its rooms
+  back with a hand-over that is not offered to other code.
+- The sync daemon serves WebSocket connections only. Another plugin
+  cannot add a stream to it.

@@ -2201,11 +2201,9 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			}
 
 			$response = array(
-				'lastRowId'      => $this->storage->get_cursor( $room ),
-				'room'           => $room,
-				'should_compact' => false,
-				'total_updates'  => $this->storage->get_update_count( $room ),
-				'updates'        => $typed_updates,
+				'lastRowId' => $this->storage->get_cursor( $room ),
+				'room'      => $room,
+				'updates'   => $typed_updates,
 			);
 
 			// The room's newest position, when this request committed. The
@@ -2223,7 +2221,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					$this->debug_stash[ $room ] ?? array(),
 					array(
 						'rows_returned' => count( $typed_updates ),
-						'total_rows'    => $response['total_updates'],
+						'total_rows'    => $this->storage->get_update_count( $room ),
 					)
 				);
 				unset( $this->debug_stash[ $room ] );

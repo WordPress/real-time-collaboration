@@ -107,10 +107,9 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 			// loaded by the plugin entry, ahead of activation).
 			require_once WP_RTC_PATH . 'includes/storage/class-wp-rtc-table-storage.php';
 
-			// Shared concurrency primitives (Core-style lock + optimistic
-			// CAS), each with a filterable drop-in backend seam.
+			// Shared concurrency primitives: a Core-style lock, with a
+			// filterable drop-in backend seam, and an optimistic CAS.
 			require_once WP_RTC_PATH . 'includes/storage/interface-wp-rtc-lock-backend.php';
-			require_once WP_RTC_PATH . 'includes/storage/interface-wp-rtc-cas-backend.php';
 			require_once WP_RTC_PATH . 'includes/storage/class-wp-rtc-room-lock.php';
 			require_once WP_RTC_PATH . 'includes/storage/class-wp-rtc-atomic-option.php';
 
@@ -213,7 +212,6 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 			add_filter( 'wp_rtc_engines', array( $this, 'register_engines' ), 10, 2 );
 			WP_Intent_Log_Base_Seq_Preflight::register();
 			add_filter( 'wp_rtc_transports', array( $this, 'register_transports' ), 10, 3 );
-			add_filter( 'wp_rtc_transport_client_config', array( $this, 'filter_transport_client_config' ), 10, 2 );
 			add_action( 'enqueue_block_editor_assets', array( $this, 'enqueue_editor_assets' ) );
 			( new WP_RTC_Advisory_Presence() )->register();
 
@@ -288,32 +286,6 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 		}
 
 		/**
-		 * Supplies transport-specific client connection metadata for the
-		 * framework's collaboration announcement
-		 * (`window._wpCollaborationTransportConfig`): the framework carries no
-		 * transport-specific knowledge, so the WebSocket transport's socket
-		 * URL must be announced from here. Without it the client's socket
-		 * provider has no URL to connect to, and its rooms stay on polling.
-		 *
-		 * @since 0.1.0
-		 *
-		 * @param array    $config     Client config keyed by transport slug.
-		 * @param string[] $transports Announced transport slugs.
-		 * @return array Config including the socket URL when announced.
-		 */
-		public function filter_transport_client_config( $config, $transports ): array {
-			$config = is_array( $config ) ? $config : array();
-			if ( in_array( WP_WebSocket_Sync_Transport::TRANSPORT_SLUG, (array) $transports, true ) ) {
-				// No address set means no daemon: the browser gets an empty
-				// address, does not try the socket, and polls.
-				$config[ WP_WebSocket_Sync_Transport::TRANSPORT_SLUG ] = array(
-					'url' => WP_WebSocket_Sync_Transport::has_socket_address() ? WP_WebSocket_Sync_Transport::get_socket_url() : '',
-				);
-			}
-			return $config;
-		}
-
-		/**
 		 * Enqueues the plugin's browser script in the editor when
 		 * collaboration is on.
 		 *
@@ -379,9 +351,7 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 				 * Whether the user may approve markup held for
 				 * unfiltered-HTML review. This only decides what the review
 				 * UI shows: the server checks the authoring user's capability
-				 * again on every write. The framework prints the same flag
-				 * as a global of its own. The plugin reads this one so the
-				 * UI outlives the framework's globals.
+				 * again on every write.
 				 */
 				$settings['canUnfilteredHtml'] = current_user_can( 'unfiltered_html' );
 

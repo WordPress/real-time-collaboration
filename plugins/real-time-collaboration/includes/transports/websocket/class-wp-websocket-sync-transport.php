@@ -91,6 +91,43 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Transport' ) ) {
 		}
 
 		/**
+		 * The name the settings screen shows for WebSocket.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @return string Label.
+		 */
+		public function get_label(): string {
+			return __( 'WebSocket, with polling as the backup (default)', 'real-time-collaboration' );
+		}
+
+		/**
+		 * What the settings screen says under the label.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @return string Description.
+		 */
+		public function get_description(): string {
+			return __( 'Updates are exchanged over a persistent socket connection to the sync daemon. A tab polls until its socket opens and whenever the socket is down. A site with no sync daemon address set does not try the socket: its tabs poll, with a WebRTC advisory channel.', 'real-time-collaboration' );
+		}
+
+		/**
+		 * The sync daemon's address for the browser. No address set means
+		 * no daemon: the browser gets an empty address, does not try the
+		 * socket, and polls.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @return array{url: string} Connection details.
+		 */
+		public function get_client_config(): array {
+			return array(
+				'url' => self::has_socket_address() ? self::get_socket_url() : '',
+			);
+		}
+
+		/**
 		 * Whether the site says where its sync daemon is: the "WebSocket
 		 * transport server" setting holds an address, or the host or port
 		 * constant is defined, or code answers the `wp_rtc_websocket_url`

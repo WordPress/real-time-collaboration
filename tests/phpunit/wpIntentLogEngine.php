@@ -61,6 +61,19 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	}
 
 	/**
+	 * How many rows the room holds. The storage counts them when it
+	 * reads the room, so the read comes first.
+	 *
+	 * @return int Row count.
+	 */
+	private function row_count(): int {
+		$storage = wp_rtc_get_storage();
+		$storage->get_updates_after_cursor( $this->room(), 0 );
+
+		return $storage->get_update_count( $this->room() );
+	}
+
+	/**
 	 * Dispatches one room request and returns the room response.
 	 *
 	 * The server does not send a verdict that a row of the same answer
@@ -435,11 +448,12 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		);
 		$first   = $this->poll( array( $early ) );
 		$this->assertSame( array( $refusal ), $first['verdicts'] );
+		$rows = $this->row_count();
 
 		// Sent again, it is refused again, and nothing was stored for it.
 		$second = $this->poll( array( $early ) );
 		$this->assertSame( array( $refusal ), $second['verdicts'] );
-		$this->assertSame( $first['total_updates'], $second['total_updates'] );
+		$this->assertSame( $rows, $this->row_count() );
 		foreach ( $second['updates'] as $update ) {
 			$this->assertStringNotContainsString( 'h-b', $update['data'] );
 		}
@@ -627,6 +641,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$ids = array( 'm-own', 'm-missing', 'm-reason', 'm-approval', 'm-extra', 'm-negative', 'm-true', 'm-null' );
 
 		$first = $this->poll( $updates );
+		$rows  = $this->row_count();
 		$this->assertSame( $ids, array_column( $first['verdicts'], 'intentId' ) );
 		$this->assertSame( array_fill( 0, count( $ids ), 'discarded' ), array_column( $first['verdicts'], 'status' ) );
 		$this->assertSame( array_fill( 0, count( $ids ), 'invalid-payload' ), array_column( $first['verdicts'], 'reason' ) );
@@ -644,7 +659,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		// Sent again, each gets the same answer and nothing more is stored.
 		$second = $this->poll( $updates );
 		$this->assertSame( $first['verdicts'], $second['verdicts'] );
-		$this->assertSame( $first['total_updates'], $second['total_updates'] );
+		$this->assertSame( $rows, $this->row_count() );
 
 		// A mark that names the peer's row is taken.
 		$taken = $this->poll(
@@ -725,11 +740,11 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		);
 		$first  = $this->poll( array( $delete ) );
 		$this->assertSame( 'applied', $first['verdicts'][0]['status'] );
-		$total = $first['total_updates'];
+		$total = $this->row_count();
 
 		$second = $this->poll( array( $delete ) );
 		$this->assertSame( $first['verdicts'], $second['verdicts'] );
-		$this->assertSame( $total, $second['total_updates'] );
+		$this->assertSame( $total, $this->row_count() );
 	}
 
 	public function test_voided_verdict_is_persistent_across_redelivery() {
@@ -1558,7 +1573,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 
 		// Idempotent: re-resolving (or resolving an unknown id) acks
 		// without growing the row count.
-		$total    = $after['total_updates'];
+		$total    = $this->row_count();
 		$again    = $this->poll(
 			array(
 				self::decision_update( $held_edit_id, 'accepted' ),
@@ -1568,7 +1583,7 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		);
 		$statuses = array_column( $again['verdicts'], 'status' );
 		$this->assertSame( array( 'decided', 'decided' ), $statuses );
-		$this->assertSame( $total, $again['total_updates'] );
+		$this->assertSame( $total, $this->row_count() );
 	}
 
 	public function test_compaction_drops_resolved_proposals_and_keeps_open_ones() {

@@ -121,7 +121,7 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 		const MAX_TOKEN_LENGTH      = 64;
 
 		/**
-		 * Default cap on advisory peers per tab. A full mesh is N(N-1)/2
+		 * The cap on advisory peers per tab. A full mesh is N(N-1)/2
 		 * connections; above this the client stands the channel down and
 		 * everyone polls.
 		 *
@@ -267,15 +267,6 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 			$token = wp_generate_password( 32, false );
 			$this->record_token( $room, $token, 0 );
 
-			/**
-			 * Filters the cap on advisory peers per tab.
-			 *
-			 * @since 0.0.1
-			 *
-			 * @param int $max_peers Defaults to 8.
-			 */
-			$max_peers = (int) apply_filters( 'wp_rtc_advisory_max_peers', self::DEFAULT_MAX_PEERS );
-
 			$settings               = array(
 				'room'          => $room,
 				'token'         => $token,
@@ -284,7 +275,7 @@ if ( ! class_exists( 'WP_RTC_Advisory_Presence' ) ) {
 				'nonce'         => wp_create_nonce( 'wp_rest' ),
 			);
 			$settings['iceServers'] = self::ice_servers();
-			$settings['maxPeers']   = max( 1, $max_peers );
+			$settings['maxPeers']   = self::DEFAULT_MAX_PEERS;
 			return $settings;
 		}
 
