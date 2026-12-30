@@ -3504,6 +3504,38 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	}
 
 	/**
+	 * A site can let authors write an element the filter removes by
+	 * default. The filter then changes nothing in this piece, and it
+	 * must still need approval: inside a `<textarea>` a browser ends the
+	 * text at the first `</textarea>`, and the image after it is real.
+	 *
+	 *     '<textarea><style></textarea><img src=x onerror=alert(1)></style></textarea>'
+	 */
+	public function test_markup_the_filter_leaves_alone_is_still_judged_by_how_it_is_written() {
+		$allow_style = static function ( $tags, $context ) {
+			if ( 'post' === $context ) {
+				$tags['style'] = array();
+			}
+
+			return $tags;
+		};
+		$piece       = '<style></textarea><img src=x onerror=alert(1)></style>';
+
+		add_filter( 'wp_kses_allowed_html', $allow_style, 10, 2 );
+		try {
+			$unchanged = wp_kses_post( $piece ) === $piece;
+			$held      = WP_Intent_Log_Engine::intent_requires_unfiltered_html( self::block_of_pieces( array( array( $piece ) ), array( 'textarea' ) ) );
+		} finally {
+			remove_filter( 'wp_kses_allowed_html', $allow_style, 10 );
+		}
+
+		if ( ! $unchanged ) {
+			$this->markTestSkipped( 'The filter changed this piece, so it tests nothing.' );
+		}
+		$this->assertTrue( $held );
+	}
+
+	/**
 	 * Any two pieces of raw HTML that need no approval alone must need
 	 * none when one is written after the other.
 	 */

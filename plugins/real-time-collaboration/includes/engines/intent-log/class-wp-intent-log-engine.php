@@ -1802,13 +1802,19 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				// The filter gave up, on a fragment too long for it.
 				return true;
 			}
-			if ( $filtered === $html ) {
-				return false;
-			}
+			/*
+			 * How the fragment is written is judged first, also when the
+			 * filter changes nothing in it. A site can allow an element
+			 * the filter then leaves alone (`<style>`), and the text
+			 * codec could still read a tag inside it.
+			 */
 			$tokens = self::markup_tokens( $html );
 			if ( null === $tokens ) {
 				// Markup that cannot be read to its end is protected.
 				return true;
+			}
+			if ( $filtered === $html ) {
+				return false;
 			}
 			if ( self::markup_tokens( $filtered ) === $tokens ) {
 				return false;
