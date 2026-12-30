@@ -124,6 +124,7 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 			// Code the base provides to more than one engine.
 			require_once WP_RTC_PATH . 'includes/shared/class-wp-rtc-block-identity.php';
 			require_once WP_RTC_PATH . 'includes/shared/class-wp-rtc-post-genesis-props.php';
+			require_once WP_RTC_PATH . 'includes/shared/class-wp-rtc-markup-check.php';
 
 			/*
 			 * The Delta library the intent-log engine does its text math

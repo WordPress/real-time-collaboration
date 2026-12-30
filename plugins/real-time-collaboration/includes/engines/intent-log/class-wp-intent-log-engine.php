@@ -846,7 +846,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					continue;
 				}
 				WP_Intent_Log_Text_Ops::apply( $doc['entity']['fields'][ $name ], $payload['ops'] );
-				if ( self::fragment_requires_unfiltered_html( $doc['entity']['fields'][ $name ]['text'] ) ) {
+				if ( WP_RTC_Markup_Check::fragment_requires_unfiltered_html( $doc['entity']['fields'][ $name ]['text'] ) ) {
 					$protected_ids[ $intent['intentId'] ] = true;
 					$blocked[ $name ]                     = true;
 				}
@@ -1768,446 +1768,6 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		}
 
 		/**
-		 * Whether an HTML fragment carries markup the kses post filter would
-		 * remove or change: content a user without `unfiltered_html` could
-		 * not have authored through a normal filtered save.
-		 *
-		 * The filter also rewrites safe markup into the form it prefers, so
-		 * its answer is compared with the fragment as a browser reads both
-		 * (see markup_tokens()), not letter by letter. The block editor
-		 * writes `<img/>` and the filter writes `<img>`, for example.
-		 *
-		 *     '<img src="a.jpg?w=8&h=6" alt=""/>'   // Not protected: the filter writes
-		 *                                           // '<img alt="" src="a.jpg?w=8&amp;h=6">'.
-		 *     '<img src="a.jpg" onerror="x()"/>'    // Protected: the filter removes onerror.
-		 *
-		 * A fragment with a null byte is protected. A browser reads a `<`
-		 * before a null byte as text, and so does the comparison. A program
-		 * that removes the null byte (`wp_kses_no_null()`) leaves a tag:
-		 *
-		 *     "<\0img src=x onerror=x()>" // To a browser, text.
-		 *     '<img src=x onerror=x()>'    // With the null byte removed.
-		 *
-		 * @since 7.2.0
-		 *
-		 * @param string $html Fragment.
-		 * @return bool True when protected.
-		 */
-		private static function fragment_requires_unfiltered_html( string $html ): bool {
-			if ( false !== strpos( $html, "\0" ) ) {
-				return true;
-			}
-			$filtered = wp_kses_post( $html );
-			if ( ! is_string( $filtered ) ) {
-				// The filter gave up, on a fragment too long for it.
-				return true;
-			}
-			/*
-			 * How the fragment is written is judged first, also when the
-			 * filter changes nothing in it. A site can allow an element
-			 * the filter then leaves alone (`<style>`), and the text
-			 * codec could still read a tag inside it.
-			 */
-			$tokens = self::markup_tokens( $html );
-			if ( null === $tokens ) {
-				// Markup that cannot be read to its end is protected.
-				return true;
-			}
-			if ( $filtered === $html ) {
-				return false;
-			}
-			if ( self::markup_tokens( $filtered ) === $tokens ) {
-				return false;
-			}
-
-			/*
-			 * The filter keeps a link's `download` attribute only when it
-			 * is written without a value, and the text codec writes it as
-			 * `download=""`. A browser reads both the same, so the filter
-			 * is asked about the form without a value too.
-			 */
-			$valueless = self::with_valueless_attributes( $html );
-			if ( $valueless === $html ) {
-				return true;
-			}
-			$filtered = wp_kses_post( $valueless );
-
-			return ! is_string( $filtered ) || self::markup_tokens( $filtered ) !== $tokens;
-		}
-
-		/**
-		 * Whether a piece of markup that this plugin joins to other content
-		 * carries markup its author may not publish. Such a piece is the
-		 * raw HTML inside a text field. (A half of a block's wrapper is
-		 * joined too, see wrapper_requires_unfiltered_html().)
-		 *
-		 * A piece is judged alone, so it must also read the same with any
-		 * content before and after it. It needs approval when the content
-		 * after it could finish what it started:
-		 *
-		 *     '1 <'          // Then 'img src=x onerror=x()>' makes a tag.
-		 *     '<div title="' // Then '" onmouseover="x()' makes an attribute.
-		 *     '<textarea>'   // Then a tag is read as text.
-		 *
-		 * A value that stands alone (an attribute, the title) is not joined
-		 * by this plugin and can end with a `<`, as it does for a moment
-		 * while its author types `1 < 2`.
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param string $html The piece.
-		 * @return bool True when protected.
-		 */
-		private static function joined_fragment_requires_unfiltered_html( string $html ): bool {
-			return self::fragment_ends_inside_markup( $html ) || self::fragment_requires_unfiltered_html( $html );
-		}
-
-		/**
-		 * Whether a piece of markup ends with a `<`, or inside a tag, a
-		 * comment or an element whose content is text (`<textarea>`). The
-		 * content written after such a piece is read as a part of it.
-		 *
-		 *     '1 <'          // true
-		 *     '<div title="' // true
-		 *     '<textarea>'   // true
-		 *     '<p>1 < 2'     // false
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param string $html The piece.
-		 * @return bool Whether the piece ends inside markup.
-		 */
-		private static function fragment_ends_inside_markup( string $html ): bool {
-			if ( '<' === substr( $html, -1 ) ) {
-				return true;
-			}
-
-			$processor = new WP_HTML_Tag_Processor( $html );
-			while ( $processor->next_token() ) {
-				continue;
-			}
-
-			return $processor->paused_at_incomplete_token();
-		}
-
-		/**
-		 * An HTML fragment with every attribute that has an empty value
-		 * written without a value.
-		 *
-		 *     '<a download="" href="f.pdf">' // '<a download href="f.pdf">'
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param string $html Fragment.
-		 * @return string The fragment, written again.
-		 */
-		private static function with_valueless_attributes( string $html ): string {
-			$processor = new WP_HTML_Tag_Processor( $html );
-			while ( $processor->next_tag() ) {
-				foreach ( $processor->get_attribute_names_with_prefix( '' ) ?? array() as $name ) {
-					if ( '' === $processor->get_attribute( $name ) ) {
-						$processor->set_attribute( $name, true );
-					}
-				}
-			}
-
-			return $processor->get_updated_html();
-		}
-
-		/**
-		 * What a browser reads in an HTML fragment: its tags with their
-		 * attributes, its text and its comments, in order. Two fragments
-		 * with the same list give a browser the same content.
-		 *
-		 * The list is not kept. It takes many times the memory of the
-		 * fragment (a new block can be a megabyte of markup), so each entry
-		 * goes into a running digest and the digest is returned.
-		 *
-		 * How the markup is written is left out: the case of a tag or
-		 * attribute name, the order of the attributes, the quotes around a
-		 * value, the `/` that ends a void element (`<hr/>`), and whether a
-		 * character is written as itself or as a reference (`&`, `&amp;`).
-		 * In a `style` value, empty declarations and the spaces around a
-		 * `;` are left out too. Everything else counts, so a removed tag,
-		 * attribute or declaration gives a different list.
-		 *
-		 * This plugin's text codec (WP_Intent_Log_Rich_Text) reads the same
-		 * markup with its own, simpler rules, and it must find the same
-		 * tags and attributes as a browser. So a fragment has no list when:
-		 *
-		 * - A tag is not written plainly (see plain_tag_attribute_names()).
-		 * - A tag names an attribute twice. A browser reads the first one
-		 *   and the codec reads the last one (`parse_attributes()`), so the
-		 *   two would not see the same link here:
-		 *
-		 *       '<a href="/safe" href="javascript:x()">'
-		 *
-		 * - A comment holds a `<`. To a browser it is text, and the codec
-		 *   can read a tag there.
-		 *
-		 * `WP_HTML_Processor::normalize()` cannot do this work. It reads a
-		 * fragment as the content of a `<body>`, where a table cell is not
-		 * allowed, and drops the cell's tag with its attributes. A wrapper
-		 * is judged outside its table, so these two would look the same:
-		 *
-		 *     '<td onclick="x()">cell</td>' // normalize() gives 'cell'
-		 *     '<td>cell</td>'               // normalize() gives 'cell'
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param string $html Fragment.
-		 * @return string|null A digest of the list, or null when the fragment
-		 *                     ends inside a tag, holds something other than
-		 *                     tags, text and comments, or has a tag or
-		 *                     comment the codec could read differently.
-		 */
-		private static function markup_tokens( string $html ): ?string {
-			$processor = new class( $html ) extends WP_HTML_Tag_Processor {
-				/**
-				 * The current tag or comment as the fragment writes it.
-				 *
-				 * @return string The token, from `<` to `>`.
-				 */
-				public function token_source(): string {
-					$this->set_bookmark( 'token' );
-					$span = $this->bookmarks['token'];
-
-					return substr( $this->html, $span->start, $span->length );
-				}
-			};
-			$tokens    = hash_init( 'sha256' );
-			$add       = static function ( array $token ) use ( $tokens ): void {
-				// Each part is written with its length, so two lists never run together.
-				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Only for the digest. Nothing reads it back.
-				hash_update( $tokens, serialize( $token ) );
-			};
-			$text      = null;
-			while ( $processor->next_token() ) {
-				$type = $processor->get_token_type();
-				if ( '#text' === $type ) {
-					// One run of text can arrive in several pieces.
-					$text = ( $text ?? '' ) . $processor->get_modifiable_text();
-					continue;
-				}
-				if ( null !== $text ) {
-					$add( array( '#text', $text ) );
-					$text = null;
-				}
-
-				if ( '#comment' === $type ) {
-					if ( false !== strpos( $processor->token_source(), '<', 1 ) ) {
-						return null;
-					}
-					$add( array( $type, $processor->get_comment_type(), $processor->get_modifiable_text() ) );
-					continue;
-				}
-				if ( '#tag' !== $type ) {
-					return null;
-				}
-
-				/*
-				 * The names as the tag writes them must be the names a
-				 * browser reads. A repeated name makes the first list longer.
-				 */
-				$tag   = $processor->get_tag();
-				$names = $processor->get_attribute_names_with_prefix( '' ) ?? array();
-				if ( self::plain_tag_attribute_names( $processor->token_source() ) !== $names ) {
-					return null;
-				}
-				if ( $processor->is_tag_closer() ) {
-					$add( array( '#closer', $tag ) );
-					continue;
-				}
-
-				$attributes = array();
-				foreach ( $names as $name ) {
-					$value = $processor->get_attribute( $name );
-					// An attribute without a value has the empty value.
-					if ( ! is_string( $value ) ) {
-						$value = '';
-					}
-					if ( 'style' === $name ) {
-						$value = self::style_declarations( $value );
-					}
-					$attributes[ $name ] = $value;
-				}
-				ksort( $attributes );
-
-				// Only on a void element does the closing `/` mean nothing.
-				$self_closing = ! WP_HTML_Processor::is_void( $tag ) && $processor->has_self_closing_flag();
-				$add( array( '#tag', $tag, $self_closing, $attributes, $processor->get_modifiable_text() ) );
-			}
-			if ( $processor->paused_at_incomplete_token() ) {
-				return null;
-			}
-			if ( null !== $text ) {
-				$add( array( '#text', $text ) );
-			}
-
-			return hash_final( $tokens );
-		}
-
-		/**
-		 * The attribute names of a tag that is written plainly, in the
-		 * order the tag writes them. A name written twice is listed twice.
-		 *
-		 * A browser accepts many ways to write a tag. This plugin's text
-		 * codec reads fewer (`TAG_RE` in WP_Intent_Log_Rich_Text). Where it
-		 * cannot read a tag it looks for the next `<`, and that one can be
-		 * inside an attribute value. Its JavaScript copy also takes more
-		 * characters for a space than a browser does. A plainly written
-		 * tag is one that a browser and both copies of the codec split
-		 * into the same attributes:
-		 *
-		 *     '<img alt="1 > 0" src=a.jpg />' // array( 'alt', 'src' )
-		 *     '<a href="/a" href="/b">'       // array( 'href', 'href' )
-		 *     '</p>'                          // array()
-		 *     '<img alt=5"nails src=a.jpg>'   // null: a quote in a value without quotes.
-		 *     "<a href=/a\vhref=/b>"          // null: `\v` is a space to the codec only.
-		 *     '</p class="x">'                // null: a closing tag with an attribute.
-		 *
-		 * The rules: a space, a tab or a line break comes before each
-		 * attribute. A value is in double quotes, in single quotes, or it
-		 * is ASCII letters, digits and punctuation with no quote, no `<`
-		 * and no `>`.
-		 *
-		 * A quoted value can hold a `<`, but not one that could start a tag
-		 * or a comment: no letter, `/`, `!` or `?` comes after it. Inside a
-		 * `<textarea>` a browser reads a tag as text until `</textarea>`,
-		 * and it finds that one inside a quoted value too:
-		 *
-		 *     '<img alt="1 < 2" src="a.jpg">'                    // array( 'alt', 'src' )
-		 *     '<img alt="</textarea><img onerror=x()>" src="a">' // null
-		 *
-		 * An element whose content is text and never markup (`<textarea>`)
-		 * comes whole, from its opening tag to its closing tag. Its text
-		 * must not hold a `<`, because the codec can read a tag there.
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param string $source The tag as the fragment writes it.
-		 * @return string[]|null The names in lowercase, or null when the
-		 *                       tag is not written plainly.
-		 */
-		private static function plain_tag_attribute_names( string $source ): ?array {
-			$space = '[ \t\n\f\r]';
-			$tag   = '[a-zA-Z][a-zA-Z0-9-]*';
-			$name  = '[a-zA-Z_:][-a-zA-Z0-9_:.]*';
-			// Without quotes: the visible ASCII characters but `"`, `'`, `<` and `>`.
-			$bare = '[\x21\x23-\x26\x28-\x3B\x3D\x3F-\x7E]+';
-			// In quotes, a `<` must not be one that can start a tag or a comment.
-			$less  = '<(?![a-zA-Z/!?])';
-			$value = '(?:' . $space . '*=' . $space . '*(?:"(?>[^"<]+|' . $less . ')*"|\'(?>[^\'<]+|' . $less . ')*\'|' . $bare . '))?';
-
-			if ( 1 === preg_match( '~^</' . $tag . $space . '*>$~D', $source ) ) {
-				return array();
-			}
-			if ( 1 !== preg_match( '~^<(' . $tag . ')((?:' . $space . '+' . $name . $value . ')*)' . $space . '*/?>~', $source, $opening ) ) {
-				return null;
-			}
-
-			// What follows the opening tag: nothing, or text and the closing tag.
-			$content = substr( $source, strlen( $opening[0] ) );
-			if ( '' !== $content && 1 !== preg_match( '~^[^<]*</' . $opening[1] . $space . '*>$~Di', $content ) ) {
-				return null;
-			}
-
-			// Each attribute starts where the one before it ended.
-			$count = preg_match_all( '~\G' . $space . '+(' . $name . ')' . $value . '~', $opening[2], $attributes );
-			if ( false === $count || strlen( implode( '', $attributes[0] ) ) !== strlen( $opening[2] ) ) {
-				return null;
-			}
-
-			return array_map( 'strtolower', $attributes[1] );
-		}
-
-		/**
-		 * The declarations of a `style` attribute value, in order. The
-		 * filter drops an empty declaration (a `;` at the end makes one)
-		 * and the spaces around a `;`.
-		 *
-		 *     'color: red; width: 5px;' // array( 'color: red', 'width: 5px' )
-		 *
-		 * Only a `;` that ends a declaration divides the value. The filter
-		 * itself divides at every `;`, so it also takes the spaces out of
-		 * a text in quotes, and that changes what the page shows:
-		 *
-		 *     "--label:'Buy; Now';" // array( "--label:'Buy; Now'" )
-		 *     "--label:'Buy;Now'"   // array( "--label:'Buy;Now'" ), what the filter writes.
-		 *
-		 * A `;` in quotes or in brackets ends nothing. Where it is not
-		 * sure what a `;` ends, the value is not divided at all, so any
-		 * change the filter makes to it counts:
-		 *
-		 * - The value has a backslash or a comment.
-		 * - A quote or a bracket is not closed, or a text in quotes has a
-		 *   line break.
-		 * - The value has a quote and also an address without quotes,
-		 *   `url(a.jpg)`. A browser reads a quote in such an address as a
-		 *   letter of it.
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param string $style The attribute value.
-		 * @return string[] The declarations that are not empty, or the whole
-		 *                  value under the key `whole`.
-		 */
-		private static function style_declarations( string $style ): array {
-			$whole = array( 'whole' => $style );
-			if ( false !== strpos( $style, '\\' ) || false !== strpos( $style, '/*' ) ) {
-				return $whole;
-			}
-			if ( false !== strpbrk( $style, '"\'' ) && 1 === preg_match( '~url\([ \t\n\f\r]*+(?!["\'])~i', $style ) ) {
-				return $whole;
-			}
-
-			$closers = array(
-				'(' => ')',
-				'[' => ']',
-				'{' => '}',
-			);
-			$open    = array();
-			$pieces  = array();
-			$start   = 0;
-			$length  = strlen( $style );
-			for ( $at = 0; $at < $length; $at++ ) {
-				$character = $style[ $at ];
-				if ( '"' === $character || "'" === $character ) {
-					// A text in quotes runs to the next quote of the same kind.
-					$end = strpos( $style, $character, $at + 1 );
-					if ( false === $end || false !== strpbrk( substr( $style, $at, $end - $at ), "\n\f\r" ) ) {
-						return $whole;
-					}
-					$at = $end;
-				} elseif ( isset( $closers[ $character ] ) ) {
-					$open[] = $closers[ $character ];
-				} elseif ( in_array( $character, $closers, true ) ) {
-					if ( array_pop( $open ) !== $character ) {
-						return $whole;
-					}
-				} elseif ( ';' === $character && 0 === count( $open ) ) {
-					$pieces[] = substr( $style, $start, $at - $start );
-					$start    = $at + 1;
-				}
-			}
-			if ( count( $open ) > 0 ) {
-				return $whole;
-			}
-			$pieces[] = substr( $style, $start );
-
-			$declarations = array();
-			foreach ( $pieces as $piece ) {
-				// The characters that are a space in a style sheet.
-				$declaration = trim( $piece, " \t\n\f\r" );
-				if ( '' !== $declaration ) {
-					$declarations[] = $declaration;
-				}
-			}
-
-			return $declarations;
-		}
-
-		/**
 		 * Whether a rich-text span format id would emit protected markup.
 		 *
 		 * Object formats (`obj|{"html":…}`) re-emit their HTML verbatim, so
@@ -2229,7 +1789,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				if ( ! is_array( $args ) || ! is_string( $args['html'] ?? null ) ) {
 					return true;
 				}
-				return self::joined_fragment_requires_unfiltered_html( $args['html'] );
+				return WP_RTC_Markup_Check::joined_fragment_requires_unfiltered_html( $args['html'] );
 			}
 			$decoded = WP_Intent_Log_Rich_Text::decode_format( $format );
 			if (
@@ -2256,26 +1816,16 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					),
 				)
 			);
-			return self::fragment_requires_unfiltered_html( $html );
+			return WP_RTC_Markup_Check::fragment_requires_unfiltered_html( $html );
 		}
 
 		/**
 		 * Whether a `_wrapper` internal attr would emit protected markup.
 		 * materialize() rebuilds the wrapper's open/close fragments VERBATIM
-		 * around the field content, so they are judged as a fragment. The
-		 * content between them is not known here, so neither half may end
-		 * inside markup: an opening half that ends inside a tag would take
-		 * the content for its attributes.
+		 * around the field content, so the two halves are judged as the
+		 * markup they are (WP_RTC_Markup_Check).
 		 *
-		 * This wrapper is protected, for example:
-		 *
-		 *     array( 'open' => '<div title="', 'close' => '"></div>' )
-		 *
-		 * The filter is asked about the two halves together and not about
-		 * one alone. It deletes some elements that have no end, so the
-		 * opening half of this wrapper alone would tell nothing:
-		 *
-		 *     array( 'open' => '<math display="block">', 'close' => '</math>' )
+		 * A wrapper that is not two strings is protected.
 		 *
 		 * @since 7.2.0
 		 *
@@ -2291,11 +1841,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			if ( ! is_string( $open ) || ! is_string( $close ) ) {
 				return true;
 			}
-			if ( self::fragment_ends_inside_markup( $open ) || self::fragment_ends_inside_markup( $close ) ) {
-				return true;
-			}
 
-			return self::fragment_requires_unfiltered_html( $open . 'x' . $close );
+			return WP_RTC_Markup_Check::wrapper_requires_unfiltered_html( $open, $close );
 		}
 
 		/**
@@ -2315,7 +1862,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 */
 		private static function attr_value_requires_unfiltered_html( $value ): bool {
 			if ( is_string( $value ) ) {
-				return self::fragment_requires_unfiltered_html( $value );
+				return WP_RTC_Markup_Check::fragment_requires_unfiltered_html( $value );
 			}
 			if ( is_array( $value ) ) {
 				foreach ( $value as $item ) {

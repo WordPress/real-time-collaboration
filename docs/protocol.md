@@ -448,9 +448,17 @@ without `unfiltered_html`) is held for review. Only a user with
 edit's author may dismiss it.
 
 The filter also writes safe markup its own way, and that alone holds
-nothing. The server compares what a browser reads in the markup before
-and after the filter: the tags, their attributes and values, the text
-and the comments.
+nothing. The check (`WP_RTC_Markup_Check`) asks three questions, in
+this order:
+
+1. **Is the markup written plainly?** The server reads it with its own
+   small reader. Markup the reader does not accept is held, and the
+   filter is not asked.
+2. **May other content follow it?** A piece that is written next to
+   other content is held when it ends with a `<`.
+3. **Does the filter's answer read the same?** The server reads the
+   markup before and after the filter, and compares the tags, their
+   attributes and values, the text and the comments.
 
 | The author's markup | The filter writes | Held |
 | --- | --- | --- |
@@ -459,32 +467,50 @@ and the comments.
 | `<p style="color: red;">` | `<p style="color: red">` | no |
 | `<p style="--label:'Buy; Now'">` | `<p style="--label:'Buy;Now'">` | yes |
 | `<img src="a.jpg" onerror="x()"/>` | `<img src="a.jpg">` | yes |
-| `<a href="/a" href="javascript:x()">` | `<a href="/a">` | yes |
+| `<a href="/a" href="javascript:x()">` | not asked | yes |
 
 The `--label` row is held because the filter took a space out of a text
 in quotes, which changes what the page shows. Only a `;` that ends a
 declaration may lose the spaces around it.
 
-The last row is held although a browser reads only the first `href`:
-the plugin's own reader of markup takes the last one. For the same
-reason, a tag that reader could split in another way than a browser is
-held when the filter rewrites it: a closing tag with attributes, a
-value without quotes that holds a quote, or a `<` inside a comment or
-a `<textarea>`. Markup that ends inside a tag is held too.
+The last row is not written plainly. A browser reads only the first
+`href`, and the plugin's own reader of markup (the text codec) takes
+the last one. Plain markup is markup that a browser and the codec split
+into the same tags and attributes. It is made of these parts only:
 
-Markup with a null byte is always held. A browser reads a `<` before a
-null byte as text, and a program that removes the byte leaves a tag.
+- Text. A `<` is text when no letter, `/`, `!` or `?` comes after it.
+- An opening tag. A space, a tab or a line break comes before each
+  attribute, and no attribute is named twice. A value is in double
+  quotes, in single quotes, or without quotes when it has no quote,
+  no `<` and no `>`. A `<` in a quoted value must not be one that could
+  start a tag.
+- A closing tag with nothing but its name.
+- A comment with no `<` in it.
+- An element whose content is text, such as `<textarea>`, whole, from
+  its opening tag to its closing tag, with no `<` in between.
+
+Anything else is held: markup that ends inside a tag, a closing tag
+with attributes, a value without quotes that holds a quote, a null
+byte. A browser reads a `<` before a null byte as text, and a program
+that removes the byte leaves a tag. This question comes first, and
+does not depend on the filter. So a site that lets authors write an
+element the filter removes by default (`<style>`) cannot open a way
+around it, and a way of writing markup that the reader does not know
+costs an approval and nothing more.
+
 Markup the filter gives up on, because it is too long for it, is held
 too.
 
 Raw HTML inside a block's text, and each half of a block's wrapper, is
 written next to other content, so it must read the same whatever
-follows it. A piece that ends with a `<`, or inside a tag, a comment or
-a `<textarea>`, is held: `1 <` and `img src=x onerror=x()>` are both
-text alone and a tag together. The filter is asked about a piece of raw
-HTML alone, and about the two halves of a wrapper together. It deletes
-some elements that have no end (`<math>`), so one half alone would tell
-nothing.
+follows it. A piece that ends with a `<` is held: `1 <` and
+`img src=x onerror=x()>` are both text alone and a tag together. A
+value that stands alone (an attribute, the title) may end with a `<`,
+as it does while its author types `1 < 2`. The filter is asked about a
+piece of raw HTML alone, and about the two halves of a wrapper
+together. It deletes some elements that have no end (`<math>`), so one
+half alone would tell nothing. Each half must also be plain markup
+alone.
 
 | Credential | Used for | Lives |
 | --- | --- | --- |
