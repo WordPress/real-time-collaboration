@@ -124,6 +124,50 @@ class Tests_Collaboration_WpRtcServer extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'window._wpCollaborationTransportConfig = {"websocket":{"url":', $script );
 	}
 
+	/**
+	 * Each announced transport says what the browser needs to reach it.
+	 * A transport from another plugin does so like the plugin's own, and
+	 * a transport with nothing to say gets no entry.
+	 */
+	public function test_the_browser_gets_the_connection_details_of_each_transport() {
+		$outside  = new class() implements WP_RTC_Transport {
+			public function get_slug(): string {
+				return 'outside';
+			}
+			public function get_protocol_version(): int {
+				return 1;
+			}
+			public function register_routes(): void {}
+			public function get_label(): string {
+				return 'Outside transport';
+			}
+			public function get_description(): string {
+				return '';
+			}
+			public function get_client_config(): array {
+				return array( 'stream' => 'https://outside.example/stream' );
+			}
+		};
+		$register = static function ( $transports ) use ( $outside ) {
+			$transports[] = $outside;
+			return $transports;
+		};
+		add_filter( 'wp_rtc_transports', $register );
+
+		wp_rtc_print_client_settings();
+		$script = $this->core_data_inline_script();
+		remove_filter( 'wp_rtc_transports', $register );
+
+		// An earlier test's print stays on the script handle, so read the
+		// last one.
+		$this->assertGreaterThan( 0, preg_match_all( '/window\._wpCollaborationTransportConfig = (.+);$/m', $script, $matches ) );
+		$config = json_decode( end( $matches[1] ), true );
+
+		$this->assertSame( array( 'stream' => 'https://outside.example/stream' ), $config['outside'] );
+		$this->assertArrayHasKey( 'url', $config['websocket'] );
+		$this->assertArrayNotHasKey( 'http-polling', $config );
+	}
+
 	public function test_the_browser_is_told_nothing_while_collaboration_is_off() {
 		$before = $this->core_data_inline_script();
 		update_option( 'wp_rtc_enabled', false );

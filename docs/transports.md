@@ -445,23 +445,26 @@ runs two editors through it.
 
 On the server:
 
-- Register a `WP_RTC_Transport` (`get_slug`, `get_protocol_version`,
-  `register_routes`) on the `wp_rtc_transports` filter, which also
-  passes the storage and the engine registry. The routes of every
-  registered transport are reachable, whichever one is active.
-- Select it. The active transport is the answer to the
-  `wp_collaboration_transport` filter. The settings screen answers it
-  with the `wp_rtc_transport` option, and with nothing stored the
-  `WP_COLLABORATION_TRANSPORT` constant applies. The option takes a
-  slug of lowercase letters, digits, hyphens and underscores. The
-  "Transport" list on the settings screen has an entry for the
-  transport, so the screen shows it and a save keeps it. The
-  `wp_rtc_settings_transport_entry` filter sets the entry's label and
-  description. A stored slug that is no longer registered reads as
-  polling.
-- Give the browser the connection details on the
-  `wp_rtc_transport_client_config` filter. They arrive in
-  `window._wpCollaborationTransportConfig`, under the slug.
+- Register a `WP_RTC_Transport` on the `wp_rtc_transports` filter,
+  which also passes the storage and the engine registry. This is the
+  one hook the plugin needs. The object says the rest:
+  - `get_slug` and `get_protocol_version` name the transport to the
+    browser.
+  - `register_routes` adds its REST routes. The routes of every
+    registered transport are reachable, whichever one is active.
+  - `get_label` and `get_description` name its entry in the
+    "Transport" list on the settings screen.
+  - `get_client_config` gives the browser the connection details.
+    They arrive in `window._wpCollaborationTransportConfig`, under
+    the slug.
+- Select it. The settings screen lists the transport, shows it as the
+  choice and keeps it through a save. It stores the slug in the
+  `wp_rtc_transport` option, which takes lowercase letters, digits,
+  hyphens and underscores. Code can select the transport too: the
+  active transport is the answer to the `wp_collaboration_transport`
+  filter, which the settings screen answers with the option. With
+  nothing stored, the `WP_COLLABORATION_TRANSPORT` constant applies.
+  A stored slug that is no longer registered reads as polling.
 - To learn that a room has new rows, listen to `wp_rtc_room_changed`
   or compare `get_room_versions`
   ([storage.md](storage.md#the-version-counter-and-change-notices)).
@@ -469,8 +472,9 @@ On the server:
   request check and the handling of a room's request
   (`check_permissions`, `validate_request`, `process_room_request`,
   `update_awareness`). A transport that takes the same request can
-  extend the class and replace `get_slug` and `register_routes`. The
-  class is the plugin's own and can change between releases.
+  extend the class and replace `get_slug`, `register_routes`,
+  `get_label` and `get_description`. The class is the plugin's own and
+  can change between releases.
 
 In the browser:
 

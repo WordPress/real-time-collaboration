@@ -39,6 +39,15 @@ class Tests_Collaboration_WpSyncTransportRegistry extends WP_UnitTestCase {
 				return 3;
 			}
 			public function register_routes(): void {}
+			public function get_label(): string {
+				return 'Fake';
+			}
+			public function get_description(): string {
+				return '';
+			}
+			public function get_client_config(): array {
+				return array();
+			}
 		};
 
 		add_filter(
@@ -84,6 +93,15 @@ class Tests_Collaboration_WpSyncTransportRegistry extends WP_UnitTestCase {
 				return 1;
 			}
 			public function register_routes(): void {}
+			public function get_label(): string {
+				return 'Fake';
+			}
+			public function get_description(): string {
+				return '';
+			}
+			public function get_client_config(): array {
+				return array();
+			}
 		};
 		add_filter(
 			'wp_rtc_transports',

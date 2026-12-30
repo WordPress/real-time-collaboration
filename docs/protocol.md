@@ -476,7 +476,8 @@ checks still apply. An extension engine has two pieces:
   `wp_rtc_bench_authoring_profiles` (`tests/benchmarks/README.md`).
 
 A transport is a `WP_RTC_Transport` (`get_slug`,
-`get_protocol_version`, `register_routes`) on the `wp_rtc_transports`
+`get_protocol_version`, `register_routes`, `get_label`,
+`get_description`, `get_client_config`) on the `wp_rtc_transports`
 filter, plus a browser registration: `registerSyncTransport` inside the
 plugin, the `sync.transports` filter from another plugin. The websocket
 transport

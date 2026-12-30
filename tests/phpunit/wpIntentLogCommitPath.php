@@ -2116,7 +2116,7 @@ class Tests_Collaboration_WpIntentLogCommitPath extends WP_UnitTestCase {
 			$this->assertSame( array( WP_Intent_Log_Engine::UPDATE_TYPE_SNAPSHOT ), array_column( $opened['updates'], 'type' ) );
 			$snapshot = json_decode( $opened['updates'][0]['data'], true );
 			$this->assertSame( 'Hello world', $snapshot['doc']['root'][0]['fields']['content']['text'], 'The saved post, not the working copy.' );
-			$this->assertSame( 1, $opened['total_updates'], 'No old row is left.' );
+			$this->assertCount( 1, ( new $storage_class() )->get_updates_after_cursor( $room, 0 ), 'No old row is left.' );
 			$this->assertSame( WP_Intent_Log_Engine::PROTOCOL_VERSION, $storage->get_room_meta( $room, WP_Intent_Log_Engine::PROTOCOL_META_KEY ) );
 			$this->assertSame( WP_Intent_Log_Engine::SLUG, $storage->get_room_engine( $room ) );
 		}

@@ -172,8 +172,8 @@ function socketUrl(): string {
  * @return The address, or an empty string.
  */
 function announcedSocketUrl(): string {
-	// Announced through the framework's `wp_rtc_transport_client_config`
-	// filter (hooked by this plugin's PHP half).
+	// What `WP_WebSocket_Sync_Transport::get_client_config()` returns on
+	// the server.
 	const transportConfig = (
 		window as Window & {
 			_wpCollaborationTransportConfig?: {

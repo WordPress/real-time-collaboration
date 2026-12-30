@@ -290,17 +290,16 @@ if ( ! function_exists( 'wp_rtc_print_client_settings' ) ) {
 			$sync['transportProtocol'] = $active_transport->get_protocol_version();
 		}
 
-		/**
-		 * Filters the connection details the browser gets for each
-		 * transport, keyed by transport slug. The WebSocket transport adds
-		 * its socket address here.
-		 *
-		 * @since 0.1.0
-		 *
-		 * @param array    $config     Connection details by transport slug.
-		 * @param string[] $transports Announced transport slugs.
-		 */
-		$transport_config = (object) apply_filters( 'wp_rtc_transport_client_config', array(), $sync['transports'] );
+		// Each announced transport says what the browser needs to reach
+		// it. The WebSocket transport gives its socket address.
+		$transport_config = array();
+		foreach ( $sync['transports'] as $slug ) {
+			$transport = $transport_registry->get_transport( $slug );
+			$config    = null !== $transport ? $transport->get_client_config() : array();
+			if ( array() !== $config ) {
+				$transport_config[ $slug ] = $config;
+			}
+		}
 
 		wp_add_inline_script(
 			'wp-core-data',
@@ -308,7 +307,7 @@ if ( ! function_exists( 'wp_rtc_print_client_settings' ) ) {
 			// Shown in the browser only. The server stamps the real user
 			// on every edit from the signed-in request.
 			'window._wpCollaborationUserId = ' . wp_json_encode( get_current_user_id() ) . ';' .
-			'window._wpCollaborationTransportConfig = ' . wp_json_encode( $transport_config ) . ';',
+			'window._wpCollaborationTransportConfig = ' . wp_json_encode( (object) $transport_config ) . ';',
 			'after'
 		);
 	}

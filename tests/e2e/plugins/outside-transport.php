@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: RTC Test Plugin, Outside Transport
- * Description: Fixture for the browser tests: a transport that another plugin adds, through the hooks of Real-Time Collaboration only. It registers the transport on the server and in the browser, selects it, and names its entry on the settings screen. In the browser it hands each room to polling, so two editors still sync.
+ * Description: Fixture for the browser tests: a transport that another plugin adds, through the hooks of Real-Time Collaboration only. It registers the transport on the server and in the browser, and selects it. The transport names its entry on the settings screen. In the browser it hands each room to polling, so two editors still sync.
  * Version: 0.0.0-fixture
  * Author: Real-Time Collaboration e2e fixtures
  * License: GPL-2.0-or-later
@@ -17,13 +17,13 @@ if ( ! defined( 'ABSPATH' ) ) {
  * What a plugin does to add a transport (docs/transports.md, "A transport
  * from another plugin"):
  *
- * 1. Register a `WP_RTC_Transport` on the `wp_rtc_transports` filter.
+ * 1. Register a `WP_RTC_Transport` on the `wp_rtc_transports` filter. The
+ *    object names its entry on the settings screen and gives the browser
+ *    its connection details.
  * 2. Select it: store its slug in the `wp_rtc_transport` option, which the
  *    settings screen does, or answer the `wp_collaboration_transport`
  *    filter, as here.
- * 3. Give the browser its connection details on the
- *    `wp_rtc_transport_client_config` filter.
- * 4. Register the browser half on the `sync.transports` filter, from a
+ * 3. Register the browser half on the `sync.transports` filter, from a
  *    script that runs before the editor loads its first record.
  *
  * A real transport moves the updates itself. This one has no route and no
@@ -57,6 +57,28 @@ add_filter(
 			 * No route of its own: the rooms use the polling routes.
 			 */
 			public function register_routes(): void {}
+
+			/**
+			 * The name of the entry on the settings screen.
+			 */
+			public function get_label(): string {
+				return 'Outside transport (fixture)';
+			}
+
+			/**
+			 * The text under the name.
+			 */
+			public function get_description(): string {
+				return 'Another plugin provides this transport.';
+			}
+
+			/**
+			 * What the browser test reads from
+			 * `window._wpCollaborationTransportConfig.outside`.
+			 */
+			public function get_client_config(): array {
+				return array( 'from' => 'the outside transport fixture' );
+			}
 		};
 
 		return $transports;
@@ -70,29 +92,6 @@ add_filter(
 		return WP_RTC_FIXTURE_OUTSIDE_TRANSPORT;
 	},
 	20
-);
-
-add_filter(
-	'wp_rtc_transport_client_config',
-	static function ( $config ) {
-		$config                                     = is_array( $config ) ? $config : array();
-		$config[ WP_RTC_FIXTURE_OUTSIDE_TRANSPORT ] = array( 'from' => 'the outside transport fixture' );
-
-		return $config;
-	}
-);
-
-add_filter(
-	'wp_rtc_settings_transport_entry',
-	static function ( $text, $slug ) {
-		if ( WP_RTC_FIXTURE_OUTSIDE_TRANSPORT === $slug ) {
-			$text['label'] = 'Outside transport (fixture)';
-		}
-
-		return $text;
-	},
-	10,
-	2
 );
 
 add_action(

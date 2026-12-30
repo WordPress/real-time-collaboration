@@ -101,9 +101,10 @@ class Tests_Collaboration_WpRtcSettings extends WP_UnitTestCase {
 
 	/**
 	 * A transport that another plugin registers gets an entry in the
-	 * "Transport" list. The screen shows it as the choice, a save keeps
-	 * it, and the site uses it. Without the entry, the screen showed
-	 * such a transport as polling, and a save stored polling over it.
+	 * "Transport" list, which the transport names itself. The screen
+	 * shows it as the choice, a save keeps it, and the site uses it.
+	 * Without the entry, the screen showed such a transport as polling,
+	 * and a save stored polling over it.
 	 */
 	public function test_a_transport_from_another_plugin_is_listed_and_survives_a_save() {
 		$outside  = new class() implements WP_RTC_Transport {
@@ -114,6 +115,15 @@ class Tests_Collaboration_WpRtcSettings extends WP_UnitTestCase {
 				return 1;
 			}
 			public function register_routes(): void {}
+			public function get_label(): string {
+				return 'Outside transport';
+			}
+			public function get_description(): string {
+				return 'Updates travel outside.';
+			}
+			public function get_client_config(): array {
+				return array();
+			}
 		};
 		$register = static function ( $transports ) use ( $outside ) {
 			$transports[] = $outside;
@@ -125,21 +135,13 @@ class Tests_Collaboration_WpRtcSettings extends WP_UnitTestCase {
 		$choices = WP_RTC_Settings::delivery_choices();
 		$this->assertSame( array( 'polling', 'polling-webrtc', 'websocket', $entry ), array_keys( $choices ) );
 		$this->assertSame( 'outside', $choices[ $entry ]['transport'] );
-		// Until the other plugin names its entry, the slug is the label.
-		$this->assertSame( 'outside', $choices[ $entry ]['label'] );
+		$this->assertSame( 'Outside transport', $choices[ $entry ]['label'] );
+		$this->assertSame( 'Updates travel outside.', $choices[ $entry ]['description'] );
 
-		add_filter(
-			'wp_rtc_settings_transport_entry',
-			static function ( $text, $slug ) {
-				if ( 'outside' === $slug ) {
-					$text['label'] = 'Outside transport';
-				}
-				return $text;
-			},
-			10,
-			2
-		);
-		$this->assertSame( 'Outside transport', WP_RTC_Settings::delivery_choices()[ $entry ]['label'] );
+		// The plugin's own transports name their entries the same way.
+		$registry = wp_rtc_get_transport_registry();
+		$this->assertSame( $registry->get_transport( 'http-polling' )->get_label(), $choices['polling']['label'] );
+		$this->assertSame( $registry->get_transport( 'websocket' )->get_description(), $choices['websocket']['description'] );
 
 		// The other plugin selects its transport, and the screen shows it.
 		update_option( WP_RTC_Settings::TRANSPORT_OPTION, 'outside' );
@@ -152,6 +154,7 @@ class Tests_Collaboration_WpRtcSettings extends WP_UnitTestCase {
 		$html = ob_get_clean();
 		$this->assertMatchesRegularExpression( '/value="transport:outside"\s+checked=/', $html );
 		$this->assertStringContainsString( 'Outside transport', $html );
+		$this->assertStringContainsString( 'Updates travel outside.', $html );
 
 		// A save posts the checked entry, and the transport stays.
 		$this->assertSame( $entry, $settings->sanitize_delivery( WP_RTC_Settings::delivery() ) );
@@ -172,20 +175,19 @@ class Tests_Collaboration_WpRtcSettings extends WP_UnitTestCase {
 	 * its daemon is. Without one it does not try the socket.
 	 */
 	public function test_the_browser_gets_a_socket_address_only_when_one_is_set() {
-		$plugin     = WP_RTC_Plugin::instance();
-		$transports = array( 'websocket', 'http-polling' );
+		$websocket = wp_rtc_get_transport_registry()->get_transport( 'websocket' );
 
 		// The tests site defines the host constant, which counts.
 		$this->assertTrue( defined( 'WP_RTC_WEBSOCKET_HOST' ) );
 		$this->assertTrue( WP_WebSocket_Sync_Transport::has_socket_address() );
 		$this->assertSame(
 			WP_WebSocket_Sync_Transport::get_socket_url(),
-			$plugin->filter_transport_client_config( array(), $transports )['websocket']['url']
+			$websocket->get_client_config()['url']
 		);
 
 		update_option( WP_RTC_Settings::WEBSOCKET_URL_OPTION, 'wss://daemon.example.com' );
 		$this->assertTrue( WP_WebSocket_Sync_Transport::has_socket_address() );
-		$this->assertSame( 'wss://daemon.example.com', $plugin->filter_transport_client_config( array(), $transports )['websocket']['url'] );
+		$this->assertSame( 'wss://daemon.example.com', $websocket->get_client_config()['url'] );
 	}
 
 	public function test_the_polling_interval_defaults_to_five_seconds() {

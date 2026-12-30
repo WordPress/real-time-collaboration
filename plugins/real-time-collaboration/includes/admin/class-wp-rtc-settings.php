@@ -186,75 +186,65 @@ if ( ! class_exists( 'WP_RTC_Settings' ) ) {
 		 * what serves when the connection is down and tabs fall back to
 		 * polling.
 		 *
-		 * A transport that another plugin registered gets an entry of its
-		 * own, named DELIVERY_OUTSIDE_PREFIX and its slug. The screen then
-		 * shows it as the choice, and a save keeps it.
+		 * Each transport names its own entry (`get_label()` and
+		 * `get_description()` of WP_RTC_Transport). Polling has a second
+		 * entry, with the advisory channel, which is named here. A
+		 * transport that another plugin registered gets an entry of its
+		 * own, with the key DELIVERY_OUTSIDE_PREFIX and its slug. The
+		 * screen then shows it as the choice, and a save keeps it.
 		 *
 		 * @since 0.0.1
 		 *
 		 * @return array<string, array{transport: string, advisory: string, label: string, description: string}> Choices.
 		 */
 		public static function delivery_choices(): array {
+			$registry = wp_rtc_get_transport_registry();
+
 			$choices = array(
-				self::DELIVERY_POLLING        => array(
-					'transport'   => 'http-polling',
-					'advisory'    => '',
-					'label'       => __( 'Polling', 'real-time-collaboration' ),
-					'description' => __( 'The editor polls the server on an interval.', 'real-time-collaboration' ),
-				),
+				self::DELIVERY_POLLING        => self::delivery_choice( $registry, 'http-polling', '' ),
 				self::DELIVERY_POLLING_WEBRTC => array(
 					'transport'   => 'http-polling',
 					'advisory'    => self::ADVISORY_WEBRTC,
 					'label'       => __( 'Polling with a WebRTC advisory channel', 'real-time-collaboration' ),
 					'description' => __( 'Peers connect to each other to share announcements and poll for updates only when needed. WebRTC connectivity is not guaranteed. Peers fall back to polling on failure.', 'real-time-collaboration' ),
 				),
-				self::DELIVERY_WEBSOCKET      => array(
-					'transport'   => 'websocket',
-					'advisory'    => self::ADVISORY_WEBRTC,
-					'label'       => __( 'WebSocket, with polling as the backup (default)', 'real-time-collaboration' ),
-					'description' => __( 'Updates are exchanged over a persistent socket connection to the sync daemon. A tab polls until its socket opens and whenever the socket is down. A site with no sync daemon address set does not try the socket: its tabs poll, with a WebRTC advisory channel.', 'real-time-collaboration' ),
-				),
+				self::DELIVERY_WEBSOCKET      => self::delivery_choice( $registry, 'websocket', self::ADVISORY_WEBRTC ),
 			);
 
-			foreach ( wp_rtc_get_transport_registry()->get_announced_slugs() as $slug ) {
+			foreach ( $registry->get_announced_slugs() as $slug ) {
 				if ( 'http-polling' === $slug || 'websocket' === $slug ) {
 					continue;
 				}
 
-				$text = array(
-					'label'       => $slug,
-					'description' => __( 'Another plugin provides this transport.', 'real-time-collaboration' ),
-				);
-
-				/**
-				 * Filters how the "Transport" list on the settings screen
-				 * names a transport that another plugin registered.
-				 *
-				 * @since n.e.x.t
-				 *
-				 * @param array{label: string, description: string} $text The entry's label and description.
-				 * @param string                                    $slug The transport slug.
-				 */
-				$filtered = apply_filters( 'wp_rtc_settings_transport_entry', $text, $slug );
-				if ( is_array( $filtered ) ) {
-					foreach ( array( 'label', 'description' ) as $part ) {
-						if ( isset( $filtered[ $part ] ) && is_string( $filtered[ $part ] ) && '' !== $filtered[ $part ] ) {
-							$text[ $part ] = $filtered[ $part ];
-						}
-					}
-				}
-
-				$choices[ self::DELIVERY_OUTSIDE_PREFIX . $slug ] = array(
-					'transport'   => $slug,
-					// As with WebSocket, the advisory channel serves only
-					// while a room is on polling.
-					'advisory'    => self::ADVISORY_DEFAULT,
-					'label'       => $text['label'],
-					'description' => $text['description'],
-				);
+				// As with WebSocket, the advisory channel serves only
+				// while a room is on polling.
+				$choices[ self::DELIVERY_OUTSIDE_PREFIX . $slug ] = self::delivery_choice( $registry, $slug, self::ADVISORY_DEFAULT );
 			}
 
 			return $choices;
+		}
+
+		/**
+		 * One entry of the "Transport" list, named by its transport.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param WP_RTC_Transport_Registry $registry The registered transports.
+		 * @param string                    $slug     The entry's transport.
+		 * @param string                    $advisory The advisory channel the entry stores.
+		 * @return array{transport: string, advisory: string, label: string, description: string} The entry.
+		 */
+		private static function delivery_choice( WP_RTC_Transport_Registry $registry, string $slug, string $advisory ): array {
+			$transport = $registry->get_transport( $slug );
+
+			return array(
+				'transport'   => $slug,
+				'advisory'    => $advisory,
+				// Only code that takes the plugin's own transports out of
+				// the registry leaves one of them without an object.
+				'label'       => null !== $transport ? $transport->get_label() : $slug,
+				'description' => null !== $transport ? $transport->get_description() : '',
+			);
 		}
 
 		/**
