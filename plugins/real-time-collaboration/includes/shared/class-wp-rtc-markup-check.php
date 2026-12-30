@@ -63,6 +63,31 @@ if ( ! class_exists( 'WP_RTC_Markup_Check' ) ) {
 		const TEXT_ELEMENTS = array( 'iframe', 'noembed', 'noframes', 'noscript', 'script', 'style', 'textarea', 'title', 'xmp' );
 
 		/**
+		 * Elements whose content a browser reads as MathML or SVG, by
+		 * other rules than HTML content.
+		 *
+		 * @since n.e.x.t
+		 * @var string[]
+		 */
+		const FOREIGN_ELEMENTS = array( 'math', 'svg' );
+
+		/**
+		 * The most `&` characters a fragment can have and still be read
+		 * with its character references decoded. A fragment with more is
+		 * compared as it is written.
+		 *
+		 * Decoding is the slow part of read(): about two seconds for a
+		 * million references. The filter writes one for every `<`, `>`
+		 * and `&` of a text, so a megabyte of `>` would cost that much
+		 * each time it is judged. With this limit it costs what the
+		 * filter costs.
+		 *
+		 * @since n.e.x.t
+		 * @var int
+		 */
+		const MAX_DECODED_REFERENCES = 10000;
+
+		/**
 		 * Whether a fragment that stands alone needs the capability. An
 		 * attribute value and the post's title stand alone: nothing is
 		 * written before or after them.
@@ -133,6 +158,35 @@ if ( ! class_exists( 'WP_RTC_Markup_Check' ) ) {
 			}
 
 			return self::requires_unfiltered_html( $open . 'x' . $close, false );
+		}
+
+		/**
+		 * Whether a browser reads the content after a wrapper's opening
+		 * half by other rules than HTML content: as text, as MathML or as
+		 * SVG.
+		 *
+		 *     '<script>'               // True: the content is a script.
+		 *     '<math display="block">' // True: the content is MathML.
+		 *     '<div class="a">'        // False.
+		 *
+		 * Inside such a wrapper, content that is harmless alone can be
+		 * something else. Text becomes a script. A `<br>` inside `<math>`
+		 * makes the filter remove everything from the `<math>` on. So the
+		 * two halves and the content cannot be judged apart, and the
+		 * caller judges the markup they make together with
+		 * fragment_requires_unfiltered_html().
+		 *
+		 * An opening half that read() cannot read gets the same answer.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $open The opening half.
+		 * @return bool Whether the content must be judged with the wrapper.
+		 */
+		public static function wrapper_changes_how_content_is_read( string $open ): bool {
+			$read = self::read( $open );
+
+			return null === $read || $read['leaves_foreign_open'];
 		}
 
 		/**
@@ -276,6 +330,14 @@ if ( ! class_exists( 'WP_RTC_Markup_Check' ) ) {
 		 * memory of the fragment (a new block can be a megabyte of
 		 * markup), so each part goes into a running digest.
 		 *
+		 * A fragment with more than MAX_DECODED_REFERENCES `&` characters
+		 * is read without decoding its references, and its result says
+		 * so. It then equals only a fragment whose text and values are
+		 * written the same, letter for letter, a `style` value too:
+		 *
+		 *     str_repeat( '>', 20000 )    // Read decoded. It has no `&`.
+		 *     str_repeat( '&gt;', 20000 ) // Not decoded, so the two results differ.
+		 *
 		 * @since n.e.x.t
 		 *
 		 * @param string $html Fragment.
@@ -285,6 +347,7 @@ if ( ! class_exists( 'WP_RTC_Markup_Check' ) ) {
 		 *     @type string $digest              A digest of the parts.
 		 *     @type bool   $ends_with_less_than Whether the last character is a `<`.
 		 *     @type bool   $has_empty_value     Whether an attribute is written with an empty value.
+		 *     @type bool   $leaves_foreign_open Whether a `<math>` or an `<svg>` has no closing tag.
 		 * }
 		 */
 		private static function read( string $html ): ?array {
@@ -316,7 +379,28 @@ if ( ! class_exists( 'WP_RTC_Markup_Check' ) ) {
 				hash_update( $digest, serialize( $part ) );
 			};
 
+			// Decoding costs time for each `&`. Past the limit, text and values count as they are written.
+			$decodes = substr_count( $html, '&' ) <= self::MAX_DECODED_REFERENCES;
+			if ( ! $decodes ) {
+				$add( array( '#not-decoded' ) );
+			}
+			$text_of  = static function ( string $written ) use ( $decodes ): string {
+				if ( ! $decodes ) {
+					return $written;
+				}
+
+				return WP_HTML_Decoder::decode_text_node( $written );
+			};
+			$value_of = static function ( string $written ) use ( $decodes ): string {
+				if ( ! $decodes ) {
+					return $written;
+				}
+
+				return WP_HTML_Decoder::decode_attribute( $written );
+			};
+
 			$has_empty_value = false;
+			$foreign_open    = 0;
 			$text            = '';
 			$at              = 0;
 			$length          = strlen( $html );
@@ -338,7 +422,7 @@ if ( ! class_exists( 'WP_RTC_Markup_Check' ) ) {
 				}
 
 				if ( '' !== $text ) {
-					$add( array( '#text', WP_HTML_Decoder::decode_text_node( $text ) ) );
+					$add( array( '#text', $text_of( $text ) ) );
 					$text = '';
 				}
 
@@ -361,11 +445,16 @@ if ( ! class_exists( 'WP_RTC_Markup_Check' ) ) {
 				}
 
 				if ( 1 === preg_match( $closing, $html, $closer, 0, $at ) ) {
-					if ( 'br' === strtolower( $closer[1] ) ) {
+					$closed = strtolower( $closer[1] );
+					if ( 'br' === $closed ) {
 						// A browser reads `</br>` as `<br>`, and the filter writes it so.
 						$add( array( '#tag', 'br', false, array() ) );
 					} else {
-						$add( array( '#closer', strtolower( $closer[1] ) ) );
+						$add( array( '#closer', $closed ) );
+					}
+
+					if ( $foreign_open > 0 && in_array( $closed, self::FOREIGN_ELEMENTS, true ) ) {
+						--$foreign_open;
 					}
 					$at += strlen( $closer[0] );
 					continue;
@@ -393,12 +482,17 @@ if ( ! class_exists( 'WP_RTC_Markup_Check' ) ) {
 
 					// An attribute without a value has the empty value.
 					$written = $found[2] ?? $found[3] ?? $found[4] ?? null;
-					$decoded = null === $written ? '' : WP_HTML_Decoder::decode_attribute( $written );
+					$decoded = null === $written ? '' : $value_of( $written );
 					if ( null !== $written && '' === $decoded ) {
 						$has_empty_value = true;
 					}
 					if ( 'style' === $attribute_name ) {
-						$decoded = self::style_declarations( $decoded );
+						// A value that is not decoded can hide a quote (`&quot;`), so it is not divided.
+						if ( $decodes ) {
+							$decoded = self::style_declarations( $decoded );
+						} else {
+							$decoded = array( 'whole' => $decoded );
+						}
 					}
 					$attributes[ $attribute_name ] = $decoded;
 				}
@@ -407,6 +501,11 @@ if ( ! class_exists( 'WP_RTC_Markup_Check' ) ) {
 				// Only on a void element does the closing `/` mean nothing.
 				$self_closing = '/' === $opener[3] && ! WP_HTML_Processor::is_void( strtoupper( $element ) );
 				$add( array( '#tag', $element, $self_closing, $attributes ) );
+
+				// A `/` ends a `<math>` or an `<svg>`, as it ends no HTML element.
+				if ( ! $self_closing && in_array( $element, self::FOREIGN_ELEMENTS, true ) ) {
+					++$foreign_open;
+				}
 
 				if ( 'plaintext' === $element ) {
 					// Nothing ends this element. All that follows is its text.
@@ -424,7 +523,7 @@ if ( ! class_exists( 'WP_RTC_Markup_Check' ) ) {
 					}
 					if ( 'textarea' === $element || 'title' === $element ) {
 						// In these two a browser reads references, as it does in text.
-						$content = WP_HTML_Decoder::decode_text_node( $content );
+						$content = $text_of( $content );
 					}
 					$add( array( '#content', $content ) );
 					$add( array( '#closer', $element ) );
@@ -432,13 +531,14 @@ if ( ! class_exists( 'WP_RTC_Markup_Check' ) ) {
 				}
 			}
 			if ( '' !== $text ) {
-				$add( array( '#text', WP_HTML_Decoder::decode_text_node( $text ) ) );
+				$add( array( '#text', $text_of( $text ) ) );
 			}
 
 			return array(
 				'digest'              => hash_final( $digest ),
 				'ends_with_less_than' => '<' === substr( $html, -1 ),
 				'has_empty_value'     => $has_empty_value,
+				'leaves_foreign_open' => $foreign_open > 0,
 			);
 		}
 
@@ -461,6 +561,9 @@ if ( ! class_exists( 'WP_RTC_Markup_Check' ) ) {
 		 * change the filter makes to it counts:
 		 *
 		 * - The value has a backslash or a comment.
+		 * - The value has a `{` or a `}`. No property of a `style`
+		 *   attribute takes one, and Chromium reads a value with a `{}`
+		 *   block differently when a space follows it.
 		 * - A quote or a bracket is not closed, or a text in quotes has a
 		 *   line break.
 		 * - The value has a quote and also an address without quotes,
@@ -475,7 +578,7 @@ if ( ! class_exists( 'WP_RTC_Markup_Check' ) ) {
 		 */
 		private static function style_declarations( string $style ): array {
 			$whole = array( 'whole' => $style );
-			if ( false !== strpos( $style, '\\' ) || false !== strpos( $style, '/*' ) ) {
+			if ( false !== strpbrk( $style, '\\{}' ) || false !== strpos( $style, '/*' ) ) {
 				return $whole;
 			}
 			if ( false !== strpbrk( $style, '"\'' ) && 1 === preg_match( '~url\([ \t\n\f\r]*+(?!["\'])~i', $style ) ) {
@@ -485,7 +588,6 @@ if ( ! class_exists( 'WP_RTC_Markup_Check' ) ) {
 			$closers = array(
 				'(' => ')',
 				'[' => ']',
-				'{' => '}',
 			);
 			$open    = array();
 			$pieces  = array();

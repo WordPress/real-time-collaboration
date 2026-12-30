@@ -297,11 +297,13 @@ if ( ! class_exists( 'WP_Intent_Log_Planner' ) ) {
 			 * Block names materialize into comment delimiters UNESCAPED
 			 * (serialize_block escapes attrs, not the name), so a name
 			 * outside the block-name grammar could break out of the comment
-			 * and inject markup. Reject for everyone.
+			 * and inject markup. Reject for everyone. `D` makes the `$` mean
+			 * the end of the name. Without it a name can end with a line
+			 * break.
 			 */
 			$is_block_type = static function ( $value ): bool {
 				return is_string( $value )
-					&& (bool) preg_match( '/^[a-z][a-z0-9-]*(\/[a-z][a-z0-9-]*)?$/', $value );
+					&& (bool) preg_match( '/^[a-z][a-z0-9-]*(\/[a-z][a-z0-9-]*)?$/D', $value );
 			};
 			$is_block      = null;
 			$is_block      = static function ( $value ) use ( &$is_block, $is_sync_id, $is_block_type ): bool {

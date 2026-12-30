@@ -512,6 +512,42 @@ together. It deletes some elements that have no end (`<math>`), so one
 half alone would tell nothing. Each half must also be plain markup
 alone.
 
+A browser reads the content of some wrappers by other rules than HTML
+content: as text inside `<script>`, `<style>` or `<textarea>`, and as
+MathML or SVG inside `<math>` or `<svg>`. There, content that is
+harmless alone can be something else, so the parts are not judged
+apart. After each edit that changes what such a wrapper holds, the
+server judges the markup it would write for the whole block:
+
+| Wrapper | Content after the edit | Held |
+| --- | --- | --- |
+| `<script>` | the typed text `x()` | yes |
+| `<math display="block">` | `<mi>x</mi>` | no |
+| `<math display="block">` | `a<strong>b</strong>` | yes |
+| `<p onclick="x()">` | the typed text `Hi` | no |
+
+The filter removes a `<math>` that holds an HTML tag, and all the
+content after it, so the third row is held. The last wrapper needed an
+approval itself, but it does not change how its content is read. An
+edit to the block's text or wrapper is judged this way, and so is an
+edit that adds, moves, removes or changes a block anywhere inside it.
+
+An element format (`strong`, `a|{"href":…}`) is judged around one
+letter. So it must be one of the inline tags the text codec itself
+writes as a format (`FORMAT_TAGS` in `WP_Intent_Log_Rich_Text`). Any
+other tag as a format is held. A tab sends such an element whole, as
+raw HTML.
+
+In a `style` value, a value with a `{` or a `}` is compared whole, as
+it is written. No property of a `style` attribute takes one.
+
+Decoding character references is the slow part of the comparison. A
+fragment with more than
+<!-- const:MAX_DECODED_REFERENCES -->10000<!-- /const --> `&`
+characters is compared without decoding them, so its text and values
+must be written the same before and after the filter. A megabyte of
+`>` is held for that reason, as fast as the filter runs.
+
 | Credential | Used for | Lives |
 | --- | --- | --- |
 | Cookie + REST nonce | the REST routes | the WordPress session |
