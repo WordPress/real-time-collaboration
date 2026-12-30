@@ -1622,9 +1622,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 
 		/**
 		 * Whether `text` and `formats`, where present, are a string and a
-		 * list of `{ start, end, format }` ranges.
+		 * list of `{ start, end, format }` ranges of that text.
 		 *
 		 * @since 0.0.3
+		 * @since n.e.x.t A range must start and end at a position of the text.
 		 *
 		 * @param array $field A field of an inserted block, or the block
 		 *                     itself for the short form.
@@ -1649,6 +1650,60 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				) {
 					return false;
 				}
+			}
+
+			return self::ranges_fit_text( $field['formats'], $field['text'] ?? '' );
+		}
+
+		/**
+		 * Whether every format range starts and ends at a position the
+		 * text has: not after its end, and not inside a character that is
+		 * two UTF-16 units long. A text edit refuses such a range too
+		 * (`out-of-range`, `splits-character`).
+		 *
+		 * The engine writes a tag where a range starts and where it ends.
+		 * A range that ends at no position of the text leaves its tag open,
+		 * and the open element takes in the content after the block:
+		 *
+		 *     text 'x', `textarea` from 0 to 9 // '<textarea>x'
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array[] $ranges Ranges, each with a whole `start` and `end`.
+		 * @param string  $text   The text they format.
+		 * @return bool Whether every range fits the text.
+		 */
+		private static function ranges_fit_text( array $ranges, string $text ): bool {
+			if ( array() === $ranges ) {
+				return true;
+			}
+
+			$length = WP_Intent_Log_Document::text_length( $text );
+			$edges  = array();
+			foreach ( $ranges as $range ) {
+				if ( $range['end'] > $length ) {
+					return false;
+				}
+				$edges[ $range['start'] ] = true;
+				$edges[ $range['end'] ]   = true;
+			}
+
+			// Only a character of four bytes is two units long.
+			$wide     = "\xF0\xF1\xF2\xF3\xF4";
+			$bytes    = strlen( $text );
+			$at       = 0;
+			$position = 0;
+			while ( $at < $bytes ) {
+				$narrow = strcspn( $text, $wide, $at );
+				if ( $at + $narrow >= $bytes ) {
+					break;
+				}
+				$position += WP_Intent_Log_Document::text_length( substr( $text, $at, $narrow ) );
+				if ( isset( $edges[ $position + 1 ] ) ) {
+					return false;
+				}
+				$position += 2;
+				$at       += $narrow + 4;
 			}
 
 			return true;
@@ -1726,13 +1781,27 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 *                                           // '<img alt="" src="a.jpg?w=8&amp;h=6">'.
 		 *     '<img src="a.jpg" onerror="x()"/>'    // Protected: the filter removes onerror.
 		 *
+		 * A fragment with a null byte is protected. A browser reads a `<`
+		 * before a null byte as text, and so does the comparison. A program
+		 * that removes the null byte (`wp_kses_no_null()`) leaves a tag:
+		 *
+		 *     "<\0img src=x onerror=x()>" // To a browser, text.
+		 *     '<img src=x onerror=x()>'    // With the null byte removed.
+		 *
 		 * @since 7.2.0
 		 *
 		 * @param string $html Fragment.
 		 * @return bool True when protected.
 		 */
 		private static function fragment_requires_unfiltered_html( string $html ): bool {
+			if ( false !== strpos( $html, "\0" ) ) {
+				return true;
+			}
 			$filtered = wp_kses_post( $html );
+			if ( ! is_string( $filtered ) ) {
+				// The filter gave up, on a fragment too long for it.
+				return true;
+			}
 			if ( $filtered === $html ) {
 				return false;
 			}
@@ -1752,14 +1821,19 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			 * is asked about the form without a value too.
 			 */
 			$valueless = self::with_valueless_attributes( $html );
+			if ( $valueless === $html ) {
+				return true;
+			}
+			$filtered = wp_kses_post( $valueless );
 
-			return $valueless === $html || self::markup_tokens( wp_kses_post( $valueless ) ) !== $tokens;
+			return ! is_string( $filtered ) || self::markup_tokens( $filtered ) !== $tokens;
 		}
 
 		/**
 		 * Whether a piece of markup that this plugin joins to other content
 		 * carries markup its author may not publish. Such a piece is the
-		 * raw HTML inside a text field, or one half of a block's wrapper.
+		 * raw HTML inside a text field. (A half of a block's wrapper is
+		 * joined too, see wrapper_requires_unfiltered_html().)
 		 *
 		 * A piece is judged alone, so it must also read the same with any
 		 * content before and after it. It needs approval when the content
@@ -1779,20 +1853,35 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @return bool True when protected.
 		 */
 		private static function joined_fragment_requires_unfiltered_html( string $html ): bool {
+			return self::fragment_ends_inside_markup( $html ) || self::fragment_requires_unfiltered_html( $html );
+		}
+
+		/**
+		 * Whether a piece of markup ends with a `<`, or inside a tag, a
+		 * comment or an element whose content is text (`<textarea>`). The
+		 * content written after such a piece is read as a part of it.
+		 *
+		 *     '1 <'          // true
+		 *     '<div title="' // true
+		 *     '<textarea>'   // true
+		 *     '<p>1 < 2'     // false
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param string $html The piece.
+		 * @return bool Whether the piece ends inside markup.
+		 */
+		private static function fragment_ends_inside_markup( string $html ): bool {
 			if ( '<' === substr( $html, -1 ) ) {
 				return true;
 			}
 
-			// A piece that ends inside a tag, a comment or a `<textarea>` is not whole.
 			$processor = new WP_HTML_Tag_Processor( $html );
 			while ( $processor->next_token() ) {
 				continue;
 			}
-			if ( $processor->paused_at_incomplete_token() ) {
-				return true;
-			}
 
-			return self::fragment_requires_unfiltered_html( $html );
+			return $processor->paused_at_incomplete_token();
 		}
 
 		/**
@@ -1823,6 +1912,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * What a browser reads in an HTML fragment: its tags with their
 		 * attributes, its text and its comments, in order. Two fragments
 		 * with the same list give a browser the same content.
+		 *
+		 * The list is not kept. It takes many times the memory of the
+		 * fragment (a new block can be a megabyte of markup), so each entry
+		 * goes into a running digest and the digest is returned.
 		 *
 		 * How the markup is written is left out: the case of a tag or
 		 * attribute name, the order of the attributes, the quotes around a
@@ -1857,12 +1950,12 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * @since n.e.x.t
 		 *
 		 * @param string $html Fragment.
-		 * @return array|null The list, or null when the fragment ends inside
-		 *                    a tag, holds something other than tags, text
-		 *                    and comments, or has a tag or comment the
-		 *                    codec could read differently.
+		 * @return string|null A digest of the list, or null when the fragment
+		 *                     ends inside a tag, holds something other than
+		 *                     tags, text and comments, or has a tag or
+		 *                     comment the codec could read differently.
 		 */
-		private static function markup_tokens( string $html ): ?array {
+		private static function markup_tokens( string $html ): ?string {
 			$processor = new class( $html ) extends WP_HTML_Tag_Processor {
 				/**
 				 * The current tag or comment as the fragment writes it.
@@ -1876,7 +1969,12 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					return substr( $this->html, $span->start, $span->length );
 				}
 			};
-			$tokens    = array();
+			$tokens    = hash_init( 'sha256' );
+			$add       = static function ( array $token ) use ( $tokens ): void {
+				// Each part is written with its length, so two lists never run together.
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Only for the digest. Nothing reads it back.
+				hash_update( $tokens, serialize( $token ) );
+			};
 			$text      = null;
 			while ( $processor->next_token() ) {
 				$type = $processor->get_token_type();
@@ -1886,15 +1984,15 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					continue;
 				}
 				if ( null !== $text ) {
-					$tokens[] = array( '#text', $text );
-					$text     = null;
+					$add( array( '#text', $text ) );
+					$text = null;
 				}
 
 				if ( '#comment' === $type ) {
 					if ( false !== strpos( $processor->token_source(), '<', 1 ) ) {
 						return null;
 					}
-					$tokens[] = array( $type, $processor->get_comment_type(), $processor->get_modifiable_text() );
+					$add( array( $type, $processor->get_comment_type(), $processor->get_modifiable_text() ) );
 					continue;
 				}
 				if ( '#tag' !== $type ) {
@@ -1911,7 +2009,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					return null;
 				}
 				if ( $processor->is_tag_closer() ) {
-					$tokens[] = array( '#closer', $tag );
+					$add( array( '#closer', $tag ) );
 					continue;
 				}
 
@@ -1931,16 +2029,16 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 
 				// Only on a void element does the closing `/` mean nothing.
 				$self_closing = ! WP_HTML_Processor::is_void( $tag ) && $processor->has_self_closing_flag();
-				$tokens[]     = array( '#tag', $tag, $self_closing, $attributes, $processor->get_modifiable_text() );
+				$add( array( '#tag', $tag, $self_closing, $attributes, $processor->get_modifiable_text() ) );
 			}
 			if ( $processor->paused_at_incomplete_token() ) {
 				return null;
 			}
 			if ( null !== $text ) {
-				$tokens[] = array( '#text', $text );
+				$add( array( '#text', $text ) );
 			}
 
-			return $tokens;
+			return hash_final( $tokens );
 		}
 
 		/**
@@ -2131,7 +2229,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			if (
 				null === $decoded ||
 				! is_array( $decoded['attrs'] ) ||
-				! preg_match( '/^[a-z][a-z0-9-]*$/', $decoded['tag'] )
+				! preg_match( '/^[a-z][a-z0-9-]*$/D', $decoded['tag'] )
 			) {
 				return true;
 			}
@@ -2159,13 +2257,19 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * Whether a `_wrapper` internal attr would emit protected markup.
 		 * materialize() rebuilds the wrapper's open/close fragments VERBATIM
 		 * around the field content, so they are judged as a fragment. The
-		 * content between them is not known here, so each half is also
-		 * judged as a piece that stands alone: an opening half that ends
-		 * inside a tag would take the content for its attributes.
+		 * content between them is not known here, so neither half may end
+		 * inside markup: an opening half that ends inside a tag would take
+		 * the content for its attributes.
 		 *
 		 * This wrapper is protected, for example:
 		 *
 		 *     array( 'open' => '<div title="', 'close' => '"></div>' )
+		 *
+		 * The filter is asked about the two halves together and not about
+		 * one alone. It deletes some elements that have no end, so the
+		 * opening half of this wrapper alone would tell nothing:
+		 *
+		 *     array( 'open' => '<math display="block">', 'close' => '</math>' )
 		 *
 		 * @since 7.2.0
 		 *
@@ -2181,7 +2285,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			if ( ! is_string( $open ) || ! is_string( $close ) ) {
 				return true;
 			}
-			if ( self::joined_fragment_requires_unfiltered_html( $open ) || self::joined_fragment_requires_unfiltered_html( $close ) ) {
+			if ( self::fragment_ends_inside_markup( $open ) || self::fragment_ends_inside_markup( $close ) ) {
 				return true;
 			}
 

@@ -223,6 +223,14 @@ describes them as protocol 6 sends them:
   When one person formats a range while another types inside it, the
   typed text gets the format, whichever edit arrives first.
 
+  A new block (`insert_block`) carries its text with ranges instead:
+  `formats` is a list of `{ start, end, format }`. Each range must
+  start and end at a position of the text: not after its end, and not
+  inside a character that is two units long. The server writes a tag
+  where a range starts and where it ends, so any other range would
+  leave its tag open. A block with such a range is refused as
+  `invalid-payload`, for every user.
+
 - **One group at a time.** A tab sends a group of edits and waits for the
   answer before it sends the next. Each edit names the tab's position
   (`baseSeq`) when it was sent, and counts only on the rows up to there
@@ -464,11 +472,19 @@ held when the filter rewrites it: a closing tag with attributes, a
 value without quotes that holds a quote, or a `<` inside a comment or
 a `<textarea>`. Markup that ends inside a tag is held too.
 
+Markup with a null byte is always held. A browser reads a `<` before a
+null byte as text, and a program that removes the byte leaves a tag.
+Markup the filter gives up on, because it is too long for it, is held
+too.
+
 Raw HTML inside a block's text, and each half of a block's wrapper, is
-written next to other content. Such a piece is judged alone, so it must
-read the same whatever follows it. A piece that ends with a `<`, or
-inside a tag, a comment or a `<textarea>`, is held: `1 <` and
-`img src=x onerror=x()>` are both text alone and a tag together.
+written next to other content, so it must read the same whatever
+follows it. A piece that ends with a `<`, or inside a tag, a comment or
+a `<textarea>`, is held: `1 <` and `img src=x onerror=x()>` are both
+text alone and a tag together. The filter is asked about a piece of raw
+HTML alone, and about the two halves of a wrapper together. It deletes
+some elements that have no end (`<math>`), so one half alone would tell
+nothing.
 
 | Credential | Used for | Lives |
 | --- | --- | --- |
