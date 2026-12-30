@@ -2845,6 +2845,8 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			'capital letters'                    => array( '<P CLASS="x">Tom</P>' ),
 			'a ; at the end of a style'          => array( '<p style="color: red; background-color: blue;">Styled</p>' ),
 			'download with an empty value'       => array( '<a class="b" download="" href="https://example.com/f.pdf">x</a>' ),
+			'download in capital letters'        => array( "<a href=\"https://example.com/f.pdf\" DOWNLOAD=''>x</a>" ),
+			'a bare & before a reference name'   => array( '<a href="https://example.com/page?id=3&section=2&copy=1">x</a>' ),
 			'a value without quotes'             => array( '<a href=https://example.com/>x</a>' ),
 			'a space before the end of a tag'    => array( '<p class="x" >Tom</p >' ),
 			'a line break between attributes'    => array( "<img alt=\"\"\n\tsrc=\"https://example.com/a.jpg\">" ),
@@ -2915,6 +2917,11 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			'a closing / on an element that is not void'  => array( '<div/>' ),
 			'download with a file name'                   => array( '<a download="f.pdf" href="https://example.com/f.pdf">x</a>' ),
 			'download beside an event attribute'          => array( '<a download="" onclick="x()" href="f.pdf">x</a>' ),
+			// Only `download` on a link may have an empty value where the filter wants none.
+			'download named twice'                        => array( '<a download="" href="f.pdf" download="f.pdf">x</a>' ),
+			'an empty download on an image'               => array( '<img src="a.jpg" alt="" download="">' ),
+			'an empty event attribute'                    => array( '<img src="a.jpg" alt="" onerror="">' ),
+			'an empty attribute the filter does not know' => array( '<p contenteditable="">x</p>' ),
 			'a block comment the filter closes'           => array( '<p>a</p><!-- wp:foo -->' ),
 			'a script in capital letters'                 => array( '<SCRIPT>alert(1)</SCRIPT>' ),
 			'a script with a space in its end tag'        => array( '<script >alert(1)</script >' ),
@@ -2955,6 +2962,19 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			'a < before a letter in text'                 => array( '1 <b and no end' ),
 			'a null byte in a tag name'                   => array( "<scr\0ipt>alert(1)</scr\0ipt>" ),
 			'a null byte in a script URL'                 => array( "<a href=\"java\0script:alert(1)\">x</a>" ),
+			/*
+			 * A browser reads a `<` before a null byte as text. A program
+			 * that removes the null byte (`wp_kses_no_null()`) leaves a tag.
+			 */
+			'a null byte after a <'                       => array( "<\0img src=x onerror=alert(1)>" ),
+			'a null byte after the < of a script'         => array( "<\0script>alert(1)</script>" ),
+			'a null byte after the < of an end tag'       => array( "<p>x<\0/p><img src=x onerror=alert(1)>" ),
+			'a null byte in a reference'                  => array( "&\0lt;b&\0gt;" ),
+			'a null byte in text'                         => array( "Fish \0 Chips" ),
+			'a null byte at the end of text'              => array( "Fish & Chips\0" ),
+			'a null byte in a value'                      => array( "<img src=\"a.jpg\" alt=\"a\0b\"/>" ),
+			'a null byte in a comment'                    => array( "<!-- a\0b -->" ),
+			'a null byte in a textarea'                   => array( "<textarea>a\0b</textarea>" ),
 			'a title element'                             => array( '<title><script>alert(1)</script></title>' ),
 			'an element the browser shows as text'        => array( '<xmp><script>alert(1)</script></xmp>' ),
 			'an element with no script support text'      => array( '<noscript><p title="</noscript><img src=x onerror=alert(1)>">' ),
@@ -2980,6 +3000,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			'a link inside a textarea'                    => array( '<div><textarea></div><a href=javascript:alert(1)>x</a><p></textarea><div></div></p>' ),
 			'a quoted link inside a textarea'             => array( '<div class=\'a\'><textarea></div><a href="javascript:alert(1)">x</a><p></textarea><div></div></p>' ),
 			'a link inside a comment'                     => array( '<div class=\'a\'><!-- </div><a href="javascript:alert(1)">x</a> --><div></div>' ),
+			// Inside `<math>` a browser reads the content of a `<title>` or a `<textarea>` as tags.
+			'a tag in a title inside math'                => array( '<math><title><img src=x onerror=alert(1)></title></math>' ),
+			'a tag in a textarea inside math'             => array( '<math><textarea><img src=x onerror=alert(1)></textarea></math>' ),
+			'a tag in a text inside math'                 => array( '<math><mtext><img src=x onerror=alert(1)></mtext></math>' ),
 			'a vertical tab between two addresses'        => array( "<a href=/safe\x0Bhref=javascript:alert(1)>x</a>" ),
 			'a no-break space between two addresses'      => array( "<a href=/safe\u{00A0}href=javascript:alert(1)>x</a>" ),
 			'a vertical tab before a quoted value'        => array( "<a title=\x0B\"x > y\" href=\"/safe\">x</a>" ),
@@ -3289,6 +3313,95 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	}
 
 	/**
+	 * Raw HTML at each moment while its author types it, in a block that
+	 * holds it as one piece (classic content, a paragraph edited as
+	 * HTML). The piece is sent after each key.
+	 *
+	 * @return array[] The piece so far, whether it needs approval.
+	 */
+	public static function data_raw_html_while_it_is_typed(): array {
+		return array(
+			'<'                               => array( '<', true ),
+			'<b'                              => array( '<b', true ),
+			'<b>'                             => array( '<b>', false ),
+			'<b>bold'                         => array( '<b>bold', false ),
+			'<b>bold<'                        => array( '<b>bold<', true ),
+			'<b>bold</'                       => array( '<b>bold</', true ),
+			'<b>bold</b'                      => array( '<b>bold</b', true ),
+			'<b>bold</b>'                     => array( '<b>bold</b>', false ),
+			'<a href="'                       => array( '<a href="', true ),
+			'<a href="https://example.com/"'  => array( '<a href="https://example.com/"', true ),
+			'<a href="https://example.com/">' => array( '<a href="https://example.com/">', false ),
+			'<!--'                            => array( '<!--', true ),
+			'<!-- note'                       => array( '<!-- note', true ),
+			'<!-- note -->'                   => array( '<!-- note -->', false ),
+			'<img src="a.jpg'                 => array( '<img src="a.jpg', true ),
+			'<img src="a.jpg">'               => array( '<img src="a.jpg">', false ),
+			'<textarea>'                      => array( '<textarea>', true ),
+			'<textarea>abc'                   => array( '<textarea>abc', true ),
+			'<textarea>abc</textarea>'        => array( '<textarea>abc</textarea>', false ),
+			'1 <'                             => array( '1 <', true ),
+			'1 < 2'                           => array( '1 < 2', false ),
+			'I <3 WP'                         => array( 'I <3 WP', false ),
+			'a<b'                             => array( 'a<b', true ),
+			'Fish &'                          => array( 'Fish &', false ),
+			'Fish &am'                        => array( 'Fish &am', false ),
+			'Fish &amp;'                      => array( 'Fish &amp;', false ),
+			'Fish &amp; Chips'                => array( 'Fish &amp; Chips', false ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_raw_html_while_it_is_typed
+	 *
+	 * @param string $html           The piece so far.
+	 * @param bool   $needs_approval Whether it needs approval.
+	 */
+	public function test_raw_html_is_judged_at_each_moment_while_it_is_typed( string $html, bool $needs_approval ) {
+		foreach ( array(
+			'new' => '__return_false',
+			'old' => '__return_true',
+		) as $parser => $forced ) {
+			add_filter( 'wp_kses_force_legacy_parser', $forced, 100 );
+			foreach ( self::edits_joining( $html ) as $place => $intent ) {
+				$this->assertSame( $needs_approval, WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "As $place with the $parser parser." );
+			}
+			remove_filter( 'wp_kses_force_legacy_parser', $forced, 100 );
+		}
+	}
+
+	/**
+	 * A browser reads `&lt` and `&sect` as one character each, although
+	 * no `;` ends them. The filter's new parser reads them the same way
+	 * and keeps the character. The old parser writes the `&` as `&amp;`,
+	 * and then the page shows other letters (`&section` where it showed
+	 * `§ion`), so the text is held.
+	 *
+	 * Inside an address in a tag, a browser reads no character there,
+	 * and neither parser changes one (see `a bare & before a reference
+	 * name` in data_markup_the_filter_only_rewrites()).
+	 */
+	public function test_a_reference_with_no_semicolon_follows_the_filter() {
+		if ( ! function_exists( 'wp_sanitize_html_kses' ) ) {
+			$this->markTestSkipped( 'This WordPress has only the old parser.' );
+		}
+
+		foreach ( array( '1 &lt 2', 'https://example.com/page?id=3&section=2' ) as $text ) {
+			add_filter( 'wp_kses_force_legacy_parser', '__return_false', 99 );
+			foreach ( self::edits_carrying( $text ) as $place => $intent ) {
+				$this->assertFalse( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "$text is held as $place with the new parser." );
+			}
+
+			add_filter( 'wp_kses_force_legacy_parser', '__return_true', 100 );
+			$this->assertStringContainsString( '&amp;', wp_kses_post( $text ) );
+			foreach ( self::edits_carrying( $text ) as $place => $intent ) {
+				$this->assertTrue( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "$text is not held as $place with the old parser." );
+			}
+			remove_filter( 'wp_kses_force_legacy_parser', '__return_true', 100 );
+		}
+	}
+
+	/**
 	 * The two halves of a block's wrapper. The server writes the block's
 	 * text between them.
 	 *
@@ -3308,6 +3421,18 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			'a closing half that ends with a <' => array( '<p>', '</p><', true ),
 			'a closing half with an open tag'   => array( '<p>', '</p><div title="', true ),
 			'an event attribute'                => array( '<p onclick="alert(1)">', '</p>', true ),
+			/*
+			 * The filter's new parser deletes a `<math>` that has no end,
+			 * so the opening half alone tells nothing. The whole wrapper does.
+			 */
+			'a math element'                    => array( '<math display="block" class="wp-block-math">', '</math>', false ),
+			'a math element in a figure'        => array( "<figure class='wp-block-math'><math display=\"block\"><mrow>", '</mrow></math></figure>', false ),
+			'a math element with an event'      => array( '<math display="block" onclick="alert(1)">', '</math>', true ),
+			'an unsafe tag before the text'     => array( '<img src=x onerror=alert(1)><p>', '</p>', true ),
+			'an unsafe tag after the text'      => array( '<p>', '</p><img src=x onerror=alert(1)>', true ),
+			'a script around the text'          => array( '<p><script>', '</script></p>', true ),
+			'a title around the text'           => array( '<title>', '</title>', true ),
+			'a null byte after a <'             => array( "<p><\0img src=x onerror=alert(1)>", '</p>', true ),
 		);
 	}
 
@@ -3348,8 +3473,15 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			),
 		);
 
-		$this->assertSame( $needs_approval, WP_Intent_Log_Engine::intent_requires_unfiltered_html( $changed ), 'A changed wrapper.' );
-		$this->assertSame( $needs_approval, WP_Intent_Log_Engine::intent_requires_unfiltered_html( $inserted ), 'A new block.' );
+		foreach ( array(
+			'new' => '__return_false',
+			'old' => '__return_true',
+		) as $parser => $forced ) {
+			add_filter( 'wp_kses_force_legacy_parser', $forced, 100 );
+			$this->assertSame( $needs_approval, WP_Intent_Log_Engine::intent_requires_unfiltered_html( $changed ), "A changed wrapper with the $parser parser." );
+			$this->assertSame( $needs_approval, WP_Intent_Log_Engine::intent_requires_unfiltered_html( $inserted ), "A new block with the $parser parser." );
+			remove_filter( 'wp_kses_force_legacy_parser', $forced, 100 );
+		}
 	}
 
 	/**
@@ -3476,6 +3608,8 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			'a script as a format'                   => array( 'script', true ),
 			'an iframe as a format'                  => array( 'iframe|{"src":"https://example.com/"}', true ),
 			'a tag name with an attribute in it'     => array( 'a onclick=x()', true ),
+			'a tag name that ends with a line break' => array( "strong\n", true ),
+			'a tag name in capital letters'          => array( 'STRONG', true ),
 			'attributes that cannot be read'         => array( 'a|{"href":', true ),
 			'an attribute that is not text'          => array( 'a|{"href":["https://example.com/"]}', true ),
 			'raw HTML that cannot be read'           => array( 'obj|{"html":5}', true ),
@@ -3574,6 +3708,55 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	}
 
 	/**
+	 * The editor sends a changed attribute by itself, and it reads many
+	 * attributes out of a block's markup (a caption, an address, the
+	 * cells of a table). Gutenberg keeps each core block's attributes
+	 * beside its markup.
+	 */
+	public function test_core_block_attributes_as_the_editor_holds_them_need_no_approval() {
+		$fixtures = glob( dirname( __DIR__, 2 ) . '/gutenberg/test/integration/fixtures/blocks/*.json' );
+		$fixtures = is_array( $fixtures ) ? preg_grep( '~\.parsed\.json$~', $fixtures, PREG_GREP_INVERT ) : array();
+		if ( count( $fixtures ) < 300 ) {
+			$this->markTestSkipped( 'The Gutenberg copy has no block fixtures.' );
+		}
+
+		$held   = array();
+		$judged = 0;
+		$judge  = null;
+		$judge  = static function ( array $blocks, string $fixture ) use ( &$judge, &$held, &$judged ) {
+			foreach ( $blocks as $block ) {
+				foreach ( $block['attributes'] ?? array() as $key => $value ) {
+					++$judged;
+					$intent = array(
+						'intentId' => 'fixture',
+						'type'     => 'set_attr',
+						'payload'  => array(
+							'syncId'      => 'fixture-nb',
+							'key'         => (string) $key,
+							'value'       => $value,
+							'seenVersion' => 0,
+						),
+					);
+					if ( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ) ) {
+						$held[] = "$fixture: $key";
+					}
+				}
+				$judge( $block['innerBlocks'] ?? array(), $fixture );
+			}
+		};
+		foreach ( $fixtures as $fixture ) {
+			// See test_core_blocks_as_the_editor_saves_them_need_no_approval() for the two changes.
+			$json = preg_replace( '~data:(?:image|audio|video)/[^"\')\\\\]*~', 'https://example.com/media.bin', file_get_contents( $fixture ) );
+			$json = str_replace( 'http://localhost:8889/', self::uploads_origin() . '/', $json );
+			$judge( (array) json_decode( $json, true ), basename( $fixture, '.json' ) );
+		}
+
+		$this->assertGreaterThan( 1500, $judged );
+		// A name in this list is an attribute of a core block an author cannot change.
+		$this->assertSame( array(), $held );
+	}
+
+	/**
 	 * A File block can show its PDF on the page. The filter keeps that
 	 * preview only when the file is in this site's own uploads.
 	 */
@@ -3587,6 +3770,57 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		foreach ( self::edits_carrying( sprintf( $preview, 'https://another-site.example' ) ) as $place => $intent ) {
 			$this->assertTrue( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ), "A file on another site is not held as $place." );
 		}
+	}
+
+	/**
+	 * The filter's old parser gives up on a fragment that is too long for
+	 * one of its patterns, and then it returns nothing, not even an empty
+	 * text. The pattern's limit is lowered here so a short fragment is
+	 * too long.
+	 */
+	public function test_a_fragment_the_filter_gives_up_on_needs_approval() {
+		add_filter( 'wp_kses_force_legacy_parser', '__return_true', 100 );
+		$html = '<!-->' . str_repeat( 'a', 20000 ) . '-->';
+		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Put back below. A fragment long enough for the real limit is a megabyte.
+		$limit = ini_set( 'pcre.backtrack_limit', '1000' );
+		try {
+			$filtered = wp_kses_post( $html );
+			$held     = array();
+			foreach ( self::edits_carrying( $html ) as $place => $intent ) {
+				$held[ $place ] = WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent );
+			}
+		} finally {
+			// phpcs:ignore WordPress.PHP.IniSet.Risky -- The value from before the test.
+			ini_set( 'pcre.backtrack_limit', $limit );
+		}
+
+		if ( is_string( $filtered ) ) {
+			$this->markTestSkipped( 'The filter read this fragment to its end, so it tests nothing.' );
+		}
+		$this->assertCount( 13, $held );
+		$this->assertSame( array(), array_keys( $held, false, true ), 'Not held in these places.' );
+	}
+
+	/**
+	 * Markup of many small tags that the filter only rewrites. The whole
+	 * of a block's markup travels in one edit, and a table of this size
+	 * is ordinary. The comparison must not need many times its size.
+	 */
+	public function test_a_long_fragment_is_compared_without_a_copy_of_every_tag() {
+		if ( ! function_exists( 'memory_reset_peak_usage' ) ) {
+			$this->markTestSkipped( 'This PHP cannot measure the memory of one call.' );
+		}
+		// 150 KB. Kept as a list of its tags, this took 40 MB.
+		$html   = str_repeat( '<i>a', 37500 ) . ' & <br/>';
+		$intent = self::edits_carrying( $html )['an attribute'];
+
+		memory_reset_peak_usage();
+		$before = memory_get_usage();
+		$held   = WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent );
+		$needed = memory_get_peak_usage() - $before;
+
+		$this->assertFalse( $held );
+		$this->assertLessThan( 8 * MB_IN_BYTES, $needed );
 	}
 
 	/**
@@ -3685,5 +3919,184 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			)
 		);
 		$this->assertSame( 'invalid-payload', $transform['verdicts'][0]['reason'] );
+	}
+
+	/**
+	 * The text of a new block with its format ranges. The engine writes a
+	 * tag where a range starts and where it ends, so a range that ends at
+	 * no position of the text leaves its tag open:
+	 *
+	 *     text 'x', `textarea` from 0 to 9 // '<textarea>x'
+	 *
+	 * A text edit refuses such a range already (`out-of-range`,
+	 * `splits-character`).
+	 *
+	 * @return array[] Parts of the block, whether the block is refused.
+	 */
+	public static function data_format_ranges_of_a_new_block(): array {
+		$range = static function ( int $start, int $end, string $format = 'strong' ): array {
+			return array(
+				'start'  => $start,
+				'end'    => $end,
+				'format' => $format,
+			);
+		};
+		$field = static function ( string $text, array ...$ranges ): array {
+			return array(
+				'text'    => $text,
+				'formats' => $ranges,
+			);
+		};
+		$in    = static function ( array $content ): array {
+			return array( 'fields' => array( 'content' => $content ) );
+		};
+		// One character, two units long.
+		$emoji    = "\u{1F600}";
+		$raw_html = 'obj|{"html":"<img src=\\"https://example.com/a.jpg\\" alt=\\"\\">"}';
+
+		return array(
+			'the whole text'                          => array( $in( $field( 'Hello', $range( 0, 5 ) ) ), false ),
+			'the end of the text'                     => array( $in( $field( 'Hello', $range( 2, 5 ) ) ), false ),
+			'nothing, at the end of the text'         => array( $in( $field( 'Hello', $range( 5, 5 ) ) ), false ),
+			'ranges that overlap'                     => array( $in( $field( 'Hello', $range( 0, 3 ), $range( 2, 5, 'em' ) ) ), false ),
+			'a character of two units'                => array( $in( $field( "a{$emoji}b", $range( 1, 3 ) ) ), false ),
+			'raw HTML on its character'               => array( $in( $field( "a\u{FFFC}", $range( 1, 2, $raw_html ) ) ), false ),
+			'the short form'                          => array( $field( 'Hello', $range( 0, 5 ) ), false ),
+			'no ranges and no text'                   => array( array(), false ),
+			'an end after the text'                   => array( $in( $field( 'x', $range( 0, 9, 'textarea' ) ) ), true ),
+			'an end one after the text'               => array( $in( $field( 'Hello', $range( 0, 6 ) ) ), true ),
+			'a start after the text'                  => array( $in( $field( 'x', $range( 7, 9 ) ) ), true ),
+			'nothing, after the text'                 => array( $in( $field( 'x', $range( 2, 2 ) ) ), true ),
+			'a range of a text that is empty'         => array( $in( $field( '', $range( 0, 1 ) ) ), true ),
+			'a range of a field with no text'         => array( $in( array( 'formats' => array( $range( 0, 1 ) ) ) ), true ),
+			'an end inside a character'               => array( $in( $field( $emoji, $range( 0, 1 ) ) ), true ),
+			'a start inside a character'              => array( $in( $field( "{$emoji}a", $range( 1, 3 ) ) ), true ),
+			'an end after the text counted in bytes'  => array( $in( $field( $emoji, $range( 0, 4 ) ) ), true ),
+			'raw HTML after the text'                 => array( $in( $field( 'x', $range( 1, 2, $raw_html ) ) ), true ),
+			'an end after the text in the short form' => array( $field( 'x', $range( 0, 9 ) ), true ),
+			'a range in the short form with no text'  => array( array( 'formats' => array( $range( 0, 1 ) ) ), true ),
+			'an end after the text of a second field' => array(
+				array(
+					'fields' => array(
+						'content'  => $field( 'Hello' ),
+						'citation' => $field( 'x', $range( 0, 9 ) ),
+					),
+				),
+				true,
+			),
+			'an end after the text of a block inside' => array(
+				array(
+					'children' => array(
+						array(
+							'syncId'    => 'range-child',
+							'blockType' => 'core/paragraph',
+							'fields'    => array( 'content' => $field( 'x', $range( 0, 9 ) ) ),
+						),
+					),
+				),
+				true,
+			),
+		);
+	}
+
+	/**
+	 * @dataProvider data_format_ranges_of_a_new_block
+	 *
+	 * @param array $parts   Parts of the block.
+	 * @param bool  $refused Whether the block is refused.
+	 */
+	public function test_a_format_range_outside_the_text_of_a_new_block_is_refused_for_everyone( array $parts, bool $refused ) {
+		$insert = $this->poll(
+			array(
+				self::intent_update(
+					array(
+						'intentId' => 'range-1',
+						'baseSeq'  => 0,
+						'type'     => 'insert_block',
+						'payload'  => array(
+							'block'          => array_merge(
+								array(
+									'syncId'    => 'range-nb',
+									'blockType' => 'core/paragraph',
+								),
+								$parts
+							),
+							'parentId'       => null,
+							'afterSiblingId' => null,
+						),
+					)
+				),
+			)
+		);
+
+		if ( $refused ) {
+			$this->assertSame( 'discarded', $insert['verdicts'][0]['status'] );
+			$this->assertSame( 'invalid-payload', $insert['verdicts'][0]['reason'] );
+		} else {
+			$this->assertSame( 'applied', $insert['verdicts'][0]['status'] );
+		}
+	}
+
+	/**
+	 * Every tag the engine writes for a new block's text has its end, so
+	 * the block cannot take the content after it into an open element.
+	 */
+	public function test_a_new_block_an_author_may_add_is_written_with_every_tag_closed() {
+		$this->revoke_unfiltered_html();
+		$engine = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
+		$insert = static function ( string $id, array $formats ): array {
+			return self::intent_update(
+				array(
+					'intentId' => $id,
+					'baseSeq'  => 0,
+					'type'     => 'insert_block',
+					'payload'  => array(
+						'block'          => array(
+							'syncId'    => $id . '-nb',
+							'blockType' => 'core/paragraph',
+							'attrs'     => array(
+								'_wrapper' => array(
+									'open'  => '<p>',
+									'close' => '</p>',
+								),
+							),
+							'fields'    => array(
+								'content' => array(
+									'text'    => 'abcde',
+									'formats' => $formats,
+								),
+							),
+						),
+						'parentId'       => null,
+						'afterSiblingId' => null,
+					),
+				)
+			);
+		};
+		$range  = static function ( int $start, int $end, string $format ): array {
+			return array(
+				'start'  => $start,
+				'end'    => $end,
+				'format' => $format,
+			);
+		};
+
+		$result = $this->poll(
+			array(
+				$insert( 'open-tag', array( $range( 0, 9, 'textarea' ) ) ),
+				$insert( 'closed-tags', array( $range( 0, 3, 'strong' ), $range( 2, 5, 'em' ) ) ),
+			)
+		);
+		$this->assertSame(
+			array(
+				'open-tag'    => 'discarded',
+				'closed-tags' => 'applied',
+			),
+			array_column( $result['verdicts'], 'status', 'intentId' )
+		);
+
+		$content = $engine->materialize( $this->room() );
+		$this->assertStringNotContainsString( '<textarea>', $content );
+		$this->assertStringContainsString( '<p><strong>ab<em>c</em></strong><em>de</em></p>', $content );
 	}
 }

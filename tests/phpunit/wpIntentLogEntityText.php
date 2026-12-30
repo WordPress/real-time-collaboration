@@ -416,6 +416,8 @@ class Tests_Collaboration_WpIntentLogEntityText extends WP_UnitTestCase {
 			'a link with a script URL'      => array( ' <a href="javascript:alert(1)">more</a>', true ),
 			'a link with its address twice' => array( ' <a href="x" href="javascript:alert(1)">more</a>', true ),
 			'a tag that does not end'       => array( ' <img src=x onerror=alert(1) ', true ),
+			'a null byte after a <'         => array( " <\0img src=x onerror=alert(1)>", true ),
+			'a null byte in text'           => array( " Salt \0 pepper", true ),
 		);
 	}
 
