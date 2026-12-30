@@ -122,7 +122,6 @@ class Tests_Collaboration_WpRtcServer extends WP_UnitTestCase {
 		);
 		$this->assertStringContainsString( 'window._wpCollaborationUserId = ' . get_current_user_id() . ';', $script );
 		$this->assertStringContainsString( 'window._wpCollaborationTransportConfig = {"websocket":{"url":', $script );
-		$this->assertStringContainsString( 'window._wpCollaborationCanUnfilteredHtml = ', $script );
 	}
 
 	public function test_the_browser_is_told_nothing_while_collaboration_is_off() {

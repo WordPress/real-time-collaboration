@@ -26,7 +26,7 @@ edit-to-visible latency as a user experiences it.
   content transport. Error frames still count toward traffic. The transport is self-labeled from the traffic actually seen
   (websocket frames / `/updates`), and compared against the
   requested transport. A mismatch usually means a
-  `WP_COLLABORATION_TRANSPORT` constant/env override on the site, or a
+  `WP_COLLABORATION_TRANSPORT` constant on the site, or a
   failed negotiation.
 - **Server-side per-request metrics** (community-harness conventions) —
   every `/wp-rtc/` request the windows make is tagged with the

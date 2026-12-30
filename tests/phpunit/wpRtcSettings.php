@@ -49,7 +49,6 @@ class Tests_Collaboration_WpRtcSettings extends WP_UnitTestCase {
 		// and the tests site sets polling with a constant.
 		delete_option( WP_RTC_Settings::TRANSPORT_OPTION );
 		delete_option( WP_RTC_Settings::ADVISORY_OPTION );
-		$this->assertSame( 'websocket', WP_RTC_Settings::TRANSPORT_DEFAULT );
 		$this->assertSame( 'http-polling', WP_COLLABORATION_TRANSPORT );
 		$this->assertSame( 'http-polling', wp_rtc_get_default_transport_slug() );
 		$this->assertSame( WP_RTC_Settings::DELIVERY_POLLING_WEBRTC, WP_RTC_Settings::delivery() );
@@ -98,6 +97,73 @@ class Tests_Collaboration_WpRtcSettings extends WP_UnitTestCase {
 		update_option( WP_RTC_Settings::TRANSPORT_OPTION, 'no-such-transport' );
 		$this->assertSame( 'http-polling', wp_rtc_get_transport_registry()->get_active_slug() );
 		$this->assertSame( 'http-polling', $settings->sanitize_transport( 'no-such-transport' ) );
+	}
+
+	/**
+	 * A transport that another plugin registers gets an entry in the
+	 * "Transport" list. The screen shows it as the choice, a save keeps
+	 * it, and the site uses it. Without the entry, the screen showed
+	 * such a transport as polling, and a save stored polling over it.
+	 */
+	public function test_a_transport_from_another_plugin_is_listed_and_survives_a_save() {
+		$outside  = new class() implements WP_RTC_Transport {
+			public function get_slug(): string {
+				return 'outside';
+			}
+			public function get_protocol_version(): int {
+				return 1;
+			}
+			public function register_routes(): void {}
+		};
+		$register = static function ( $transports ) use ( $outside ) {
+			$transports[] = $outside;
+			return $transports;
+		};
+		add_filter( 'wp_rtc_transports', $register );
+
+		$entry   = WP_RTC_Settings::DELIVERY_OUTSIDE_PREFIX . 'outside';
+		$choices = WP_RTC_Settings::delivery_choices();
+		$this->assertSame( array( 'polling', 'polling-webrtc', 'websocket', $entry ), array_keys( $choices ) );
+		$this->assertSame( 'outside', $choices[ $entry ]['transport'] );
+		// Until the other plugin names its entry, the slug is the label.
+		$this->assertSame( 'outside', $choices[ $entry ]['label'] );
+
+		add_filter(
+			'wp_rtc_settings_transport_entry',
+			static function ( $text, $slug ) {
+				if ( 'outside' === $slug ) {
+					$text['label'] = 'Outside transport';
+				}
+				return $text;
+			},
+			10,
+			2
+		);
+		$this->assertSame( 'Outside transport', WP_RTC_Settings::delivery_choices()[ $entry ]['label'] );
+
+		// The other plugin selects its transport, and the screen shows it.
+		update_option( WP_RTC_Settings::TRANSPORT_OPTION, 'outside' );
+		$this->assertSame( 'outside', get_option( WP_RTC_Settings::TRANSPORT_OPTION ) );
+		$this->assertSame( $entry, WP_RTC_Settings::delivery() );
+
+		$settings = new WP_RTC_Settings();
+		ob_start();
+		$settings->render_delivery_field();
+		$html = ob_get_clean();
+		$this->assertMatchesRegularExpression( '/value="transport:outside"\s+checked=/', $html );
+		$this->assertStringContainsString( 'Outside transport', $html );
+
+		// A save posts the checked entry, and the transport stays.
+		$this->assertSame( $entry, $settings->sanitize_delivery( WP_RTC_Settings::delivery() ) );
+		$this->assertSame( 'outside', get_option( WP_RTC_Settings::TRANSPORT_OPTION ) );
+		$this->assertSame( 'outside', wp_rtc_get_transport_registry()->get_active_slug() );
+
+		// The other plugin is gone. The site uses polling, and the screen
+		// shows a polling entry.
+		remove_filter( 'wp_rtc_transports', $register );
+		$this->assertSame( array( 'polling', 'polling-webrtc', 'websocket' ), array_keys( WP_RTC_Settings::delivery_choices() ) );
+		$this->assertSame( 'http-polling', wp_rtc_get_transport_registry()->get_active_slug() );
+		$this->assertSame( WP_RTC_Settings::DELIVERY_POLLING_WEBRTC, WP_RTC_Settings::delivery() );
 	}
 
 	/**

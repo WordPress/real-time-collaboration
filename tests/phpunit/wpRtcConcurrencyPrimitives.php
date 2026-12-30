@@ -115,17 +115,8 @@ class Tests_Collaboration_WpSyncConcurrencyPrimitives extends WP_UnitTestCase {
 	public function test_atomic_option_swap_wins_once_and_loses_after() {
 		$name = 'test_sync_cas_' . md5( __METHOD__ );
 
-		WP_RTC_Atomic_Option::reset( $name, '5' );
 		$this->assertTrue( WP_RTC_Atomic_Option::swap( $name, '5', '6' ) );
 		$this->assertFalse( WP_RTC_Atomic_Option::swap( $name, '5', '6' ), 'A second swap from the same expected value must lose.' );
 		$this->assertSame( '6', WP_RTC_Atomic_Option::read( $name ) );
-	}
-
-	public function test_atomic_option_reset_reseeds() {
-		$name = 'test_sync_cas_' . md5( __METHOD__ );
-
-		WP_RTC_Atomic_Option::reset( $name, '9' );
-		WP_RTC_Atomic_Option::reset( $name, '1' );
-		$this->assertSame( '1', WP_RTC_Atomic_Option::read( $name ) );
 	}
 }

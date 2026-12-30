@@ -107,10 +107,9 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 			// loaded by the plugin entry, ahead of activation).
 			require_once WP_RTC_PATH . 'includes/storage/class-wp-rtc-table-storage.php';
 
-			// Shared concurrency primitives (Core-style lock + optimistic
-			// CAS), each with a filterable drop-in backend seam.
+			// Shared concurrency primitives: a Core-style lock, with a
+			// filterable drop-in backend seam, and an optimistic CAS.
 			require_once WP_RTC_PATH . 'includes/storage/interface-wp-rtc-lock-backend.php';
-			require_once WP_RTC_PATH . 'includes/storage/interface-wp-rtc-cas-backend.php';
 			require_once WP_RTC_PATH . 'includes/storage/class-wp-rtc-room-lock.php';
 			require_once WP_RTC_PATH . 'includes/storage/class-wp-rtc-atomic-option.php';
 
@@ -379,9 +378,7 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 				 * Whether the user may approve markup held for
 				 * unfiltered-HTML review. This only decides what the review
 				 * UI shows: the server checks the authoring user's capability
-				 * again on every write. The framework prints the same flag
-				 * as a global of its own. The plugin reads this one so the
-				 * UI outlives the framework's globals.
+				 * again on every write.
 				 */
 				$settings['canUnfilteredHtml'] = current_user_can( 'unfiltered_html' );
 

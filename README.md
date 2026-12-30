@@ -61,14 +61,15 @@ https://github.com/user-attachments/assets/3563cba8-0537-4aa1-8794-9c712439b3a4
 ### Transports
 
 - **http-polling**: the editor asks the server for updates on a short
-  timer. Every host can run it (default). Beside it, an **advisory
+  timer. Every host can run it. Beside it, an **advisory
   channel** links the browser tabs on one post. It tells each tab who
   else is here and when to fetch new changes, and it never carries
   content, so a tab polls only when there is something to fetch. It runs
-  over WebRTC between browsers or over a WebSocket.
-- **websocket**: the server pushes updates over a persistent connection
-  served by a bundled PHP daemon (`wp collaboration sync-server`). A tab
-  that cannot reach the daemon uses polling instead.
+  over WebRTC between browsers.
+- **websocket** (default): the server pushes updates over a persistent
+  connection served by a bundled PHP daemon
+  (`wp collaboration sync-server`). A tab that cannot reach the daemon,
+  or a site with no daemon address set, uses polling instead.
 
 [docs/transports.md](docs/transports.md) compares them and says what
 each needs from a host.

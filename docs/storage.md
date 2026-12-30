@@ -39,8 +39,7 @@ with an underscore belong to the storage:
 The advisory channel keeps each tab's waiting handshake messages in
 options rows,
 swapped atomically by `WP_RTC_Atomic_Option` (a compare-and-swap:
-change a value only if nobody changed it first; the
-`wp_rtc_cas_backend` filter can substitute Redis). Intent-log's
+change a value only if nobody changed it first). Intent-log's
 per-room lock is an options row too (`WP_RTC_Room_Lock`, replaceable
 through `wp_rtc_lock_backend`). A commit, the making of a room's first
 document, and a reset all hold that lock.
