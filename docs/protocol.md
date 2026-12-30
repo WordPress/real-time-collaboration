@@ -223,6 +223,14 @@ describes them as protocol 6 sends them:
   When one person formats a range while another types inside it, the
   typed text gets the format, whichever edit arrives first.
 
+  A new block (`insert_block`) carries its text with ranges instead:
+  `formats` is a list of `{ start, end, format }`. Each range must
+  start and end at a position of the text: not after its end, and not
+  inside a character that is two units long. The server writes a tag
+  where a range starts and where it ends, so any other range would
+  leave its tag open. A block with such a range is refused as
+  `invalid-payload`, for every user.
+
 - **One group at a time.** A tab sends a group of edits and waits for the
   answer before it sends the next. Each edit names the tab's position
   (`baseSeq`) when it was sent, and counts only on the rows up to there
@@ -334,8 +342,9 @@ string. A name that is not a property of the post, or whose value is not
 text, is left out.
 
 For an author without `unfiltered_html`, the server checks the full
-`plain` value after each merged edit. If `wp_kses_post()` would change
-the value, the server holds the edit and its transaction for approval.
+`plain` value after each merged edit. If `wp_kses_post()` would remove
+or change something in the value, the server holds the edit and its
+transaction for approval.
 A held post text edit carries the author's text and formats in
 `context.proposedField`. Reviewers can still see the proposal after the
 server trims the original document from the log.
@@ -433,10 +442,111 @@ the plugin checks that the user may edit that entity (403 and the
 list of refused rooms otherwise). A tab's `client_id` and presence token
 are bound to the user who first used them. The engine checks each
 edit on the server before anyone else sees it. Markup the author may
-not publish (what `wp_kses_post` would change, for a user without
-`unfiltered_html`) is held for review. Only a user with
+not publish (what `wp_kses_post` would remove or change, for a user
+without `unfiltered_html`) is held for review. Only a user with
 `unfiltered_html` may approve a held edit, and only such a user or the
 edit's author may dismiss it.
+
+The filter also writes safe markup its own way, and that alone holds
+nothing. The check (`WP_RTC_Markup_Check`) asks three questions, in
+this order:
+
+1. **Is the markup written plainly?** The server reads it with its own
+   small reader. Markup the reader does not accept is held, and the
+   filter is not asked.
+2. **May other content follow it?** A piece that is written next to
+   other content is held when it ends with a `<`.
+3. **Does the filter's answer read the same?** The server reads the
+   markup before and after the filter, and compares the tags, their
+   attributes and values, the text and the comments.
+
+| The author's markup | The filter writes | Held |
+| --- | --- | --- |
+| `<img src="a.jpg" alt=""/>` | `<img alt="" src="a.jpg">` | no |
+| `<p class='x'>Tom & Jerry</p>` | `<p class="x">Tom &amp; Jerry</p>` | no |
+| `<p style="color: red;">` | `<p style="color: red">` | no |
+| `<p style="--label:'Buy; Now'">` | `<p style="--label:'Buy;Now'">` | yes |
+| `<img src="a.jpg" onerror="x()"/>` | `<img src="a.jpg">` | yes |
+| `<a href="/a" href="javascript:x()">` | not asked | yes |
+
+The `--label` row is held because the filter took a space out of a text
+in quotes, which changes what the page shows. Only a `;` that ends a
+declaration may lose the spaces around it.
+
+The last row is not written plainly. A browser reads only the first
+`href`, and the plugin's own reader of markup (the text codec) takes
+the last one. Plain markup is markup that a browser and the codec split
+into the same tags and attributes. It is made of these parts only:
+
+- Text. A `<` is text when no letter, `/`, `!` or `?` comes after it.
+- An opening tag. A space, a tab or a line break comes before each
+  attribute, and no attribute is named twice. A value is in double
+  quotes, in single quotes, or without quotes when it has no quote,
+  no `<` and no `>`. A `<` in a quoted value must not be one that could
+  start a tag.
+- A closing tag with nothing but its name.
+- A comment with no `<` in it.
+- An element whose content is text, such as `<textarea>`, whole, from
+  its opening tag to its closing tag, with no `<` in between.
+
+Anything else is held: markup that ends inside a tag, a closing tag
+with attributes, a value without quotes that holds a quote, a null
+byte. A browser reads a `<` before a null byte as text, and a program
+that removes the byte leaves a tag. This question comes first, and
+does not depend on the filter. So a site that lets authors write an
+element the filter removes by default (`<style>`) cannot open a way
+around it, and a way of writing markup that the reader does not know
+costs an approval and nothing more.
+
+Markup the filter gives up on, because it is too long for it, is held
+too.
+
+Raw HTML inside a block's text, and each half of a block's wrapper, is
+written next to other content, so it must read the same whatever
+follows it. A piece that ends with a `<` is held: `1 <` and
+`img src=x onerror=x()>` are both text alone and a tag together. A
+value that stands alone (an attribute, the title) may end with a `<`,
+as it does while its author types `1 < 2`. The filter is asked about a
+piece of raw HTML alone, and about the two halves of a wrapper
+together. It deletes some elements that have no end (`<math>`), so one
+half alone would tell nothing. Each half must also be plain markup
+alone.
+
+A browser reads the content of some wrappers by other rules than HTML
+content: as text inside `<script>`, `<style>` or `<textarea>`, and as
+MathML or SVG inside `<math>` or `<svg>`. There, content that is
+harmless alone can be something else, so the parts are not judged
+apart. After each edit that changes what such a wrapper holds, the
+server judges the markup it would write for the whole block:
+
+| Wrapper | Content after the edit | Held |
+| --- | --- | --- |
+| `<script>` | the typed text `x()` | yes |
+| `<math display="block">` | `<mi>x</mi>` | no |
+| `<math display="block">` | `a<strong>b</strong>` | yes |
+| `<p onclick="x()">` | the typed text `Hi` | no |
+
+The filter removes a `<math>` that holds an HTML tag, and all the
+content after it, so the third row is held. The last wrapper needed an
+approval itself, but it does not change how its content is read. An
+edit to the block's text or wrapper is judged this way, and so is an
+edit that adds, moves, removes or changes a block anywhere inside it.
+
+An element format (`strong`, `a|{"href":…}`) is judged around one
+letter. So it must be one of the inline tags the text codec itself
+writes as a format (`FORMAT_TAGS` in `WP_Intent_Log_Rich_Text`). Any
+other tag as a format is held. A tab sends such an element whole, as
+raw HTML.
+
+In a `style` value, a value with a `{` or a `}` is compared whole, as
+it is written. No property of a `style` attribute takes one.
+
+Decoding character references is the slow part of the comparison. A
+fragment with more than
+<!-- const:MAX_DECODED_REFERENCES -->10000<!-- /const --> `&`
+characters is compared without decoding them, so its text and values
+must be written the same before and after the filter. A megabyte of
+`>` is held for that reason, as fast as the filter runs.
 
 | Credential | Used for | Lives |
 | --- | --- | --- |

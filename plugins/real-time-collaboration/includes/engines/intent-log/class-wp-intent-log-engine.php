@@ -551,12 +551,17 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				list( $units, $requires_approval ) = self::split_by_markup_policy( $units );
 			}
 
-			// 5. Plain fields are stored verbatim. Check each value after
+			// 5. Plain fields are stored verbatim, and the content of some
+			// wrappers is read with the wrapper. Check each of those after
 			// merging, before storing any row. Removing a unit can change
 			// the positions of later edits, so plan the remaining units again.
 			do {
 				$plan          = WP_Intent_Log_Planner::plan_batch( $units, $state['log'], $doc_at, $base_seq );
-				$protected_ids = $filter_markup ? self::protected_plain_edits( $plan['rows'], $doc_at( $head_seq ) ) : array();
+				$protected_ids = array();
+				if ( $filter_markup ) {
+					$protected_ids = self::protected_plain_edits( $plan['rows'], $doc_at( $head_seq ) )
+						+ self::protected_wrapped_edits( $plan['rows'], $doc_at( $head_seq ) );
+				}
 				if ( $protected_ids ) {
 					list( $units, $held ) = self::split_by_markup_policy( $units, $protected_ids );
 					$requires_approval    = array_merge( $requires_approval, $held );
@@ -846,12 +851,286 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					continue;
 				}
 				WP_Intent_Log_Text_Ops::apply( $doc['entity']['fields'][ $name ], $payload['ops'] );
-				if ( self::fragment_requires_unfiltered_html( $doc['entity']['fields'][ $name ]['text'] ) ) {
+				if ( WP_RTC_Markup_Check::fragment_requires_unfiltered_html( $doc['entity']['fields'][ $name ]['text'] ) ) {
 					$protected_ids[ $intent['intentId'] ] = true;
 					$blocked[ $name ]                     = true;
 				}
 			}
 			return $protected_ids;
+		}
+
+		/**
+		 * Checks a block together with its wrapper after each accepted
+		 * edit, when a browser reads the content of that wrapper by other
+		 * rules than HTML content
+		 * (WP_RTC_Markup_Check::wrapper_changes_how_content_is_read()).
+		 *
+		 * The parts of an edit are judged one at a time, and that is
+		 * right inside an ordinary wrapper. Inside these wrappers it is
+		 * not:
+		 *
+		 *     '<script>' + "alert(1)" + '</script>'       // The text is a script.
+		 *     '<math>' + 'a<strong>b</strong>' + '</math>' // The filter removes the
+		 *                                                 // `<math>` and all after it.
+		 *
+		 * So every edit that changes what such a wrapper holds is judged
+		 * by the markup the server would write for the block: an edit to
+		 * its text or its wrapper, and an edit that adds, moves, removes
+		 * or changes a block anywhere inside it. A Math block's own
+		 * content passes. Text typed into a `<script>` wrapper never does.
+		 *
+		 * An edit that leaves the inside of the wrapper as it is needs
+		 * nothing more: the block can be moved, and its other settings
+		 * can change.
+		 *
+		 * An edit that needs approval is left out of the document the
+		 * later edits are judged on. Later edits inside the same block
+		 * depend on it, and need approval too.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $rows Planned rows, in order.
+		 * @param array $doc  Document before the batch.
+		 * @return array Edit ids that require approval, as a set.
+		 */
+		private static function protected_wrapped_edits( array $rows, array $doc ): array {
+			// Most documents and requests have no such wrapper.
+			$found = self::blocks_have_special_wrapper( $doc['root'] );
+			foreach ( $rows as $row ) {
+				if ( $found ) {
+					break;
+				}
+				if ( null === $row['accepted'] || 'applied' !== $row['verdict']['status'] ) {
+					continue;
+				}
+				foreach ( WP_Intent_Log_Document::payload_part_intents( $row['accepted'] ) as $part ) {
+					$payload = $part['payload'];
+					if ( 'insert_block' === $part['type'] ) {
+						$found = $found || self::blocks_have_special_wrapper( array( $payload['block'] ) );
+					} elseif ( 'set_attr' === $part['type'] && '_wrapper' === $payload['key'] ) {
+						$found = $found || self::is_special_wrapper( $payload['value'] );
+					}
+				}
+			}
+			if ( ! $found ) {
+				return array();
+			}
+
+			$protected_ids = array();
+			$blocked       = array();
+			foreach ( $rows as $row ) {
+				$intent = $row['accepted'];
+				if ( null === $intent || 'applied' !== $row['verdict']['status'] ) {
+					continue;
+				}
+
+				$touched = self::blocks_an_edit_touches( $intent, $doc );
+				$result  = WP_Intent_Log_Document::apply_intent( $doc, $intent );
+				if ( 'applied' !== $result['verdict']['status'] ) {
+					// It depends on an edit that was left out. The next plan decides.
+					continue;
+				}
+
+				$protected = false;
+				foreach ( $touched as $sync_id => $inside_changed ) {
+					$path = WP_Intent_Log_Document::find_path( $result['doc']['root'], (string) $sync_id );
+					if ( null === $path ) {
+						continue;
+					}
+					// Every block around this one, and the block itself when its inside changed.
+					$siblings = $result['doc']['root'];
+					$last     = count( $path ) - 1;
+					foreach ( $path as $depth => $index ) {
+						$block    = $siblings[ $index ];
+						$siblings = $block['children'];
+						if ( $depth === $last && ! $inside_changed ) {
+							continue;
+						}
+						if ( ! self::is_special_wrapper( $block['attrs']['_wrapper'] ?? null ) ) {
+							continue;
+						}
+						if ( ! isset( $blocked[ $block['syncId'] ] ) && ! WP_RTC_Markup_Check::fragment_requires_unfiltered_html( self::block_inner_markup( $block ) ) ) {
+							continue;
+						}
+						$blocked[ $block['syncId'] ] = true;
+						$protected                   = true;
+						break 2;
+					}
+				}
+
+				if ( $protected ) {
+					$protected_ids[ $intent['intentId'] ] = true;
+				} else {
+					$doc = $result['doc'];
+				}
+			}
+
+			return $protected_ids;
+		}
+
+		/**
+		 * Whether a `_wrapper` value is one whose content must be judged
+		 * with it. A value that is not two strings is never applied for a
+		 * sender without `unfiltered_html`, and it is not one.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param mixed $wrapper The `_wrapper` attribute value.
+		 * @return bool Whether the content is judged with the wrapper.
+		 */
+		private static function is_special_wrapper( $wrapper ): bool {
+			static $known = array();
+
+			if ( ! is_array( $wrapper ) || ! is_string( $wrapper['open'] ?? null ) ) {
+				return false;
+			}
+			// The sync daemon runs for a long time, so the list is kept short: a digest for each wrapper, and few of them.
+			$key = md5( $wrapper['open'] );
+			if ( ! isset( $known[ $key ] ) ) {
+				if ( count( $known ) >= 200 ) {
+					$known = array();
+				}
+				$known[ $key ] = WP_RTC_Markup_Check::wrapper_changes_how_content_is_read( $wrapper['open'] );
+			}
+
+			return $known[ $key ];
+		}
+
+		/**
+		 * Whether any of these blocks, or a block inside one, has a
+		 * wrapper whose content must be judged with it.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array[] $blocks Engine blocks or block specs.
+		 * @return bool Whether one has such a wrapper.
+		 */
+		private static function blocks_have_special_wrapper( array $blocks ): bool {
+			foreach ( $blocks as $block ) {
+				if ( ! is_array( $block ) ) {
+					continue;
+				}
+				$attrs = is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array();
+				if ( self::is_special_wrapper( $attrs['_wrapper'] ?? null ) ) {
+					return true;
+				}
+				if ( is_array( $block['children'] ?? null ) && self::blocks_have_special_wrapper( $block['children'] ) ) {
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		/**
+		 * The blocks whose written markup an edit changes: the block it
+		 * names, the blocks it adds, and the block that holds a block it
+		 * takes away.
+		 *
+		 * For each one, whether the edit changes what the block's own
+		 * wrapper holds. A move, a new block type or another attribute
+		 * changes only what the blocks around it hold:
+		 *
+		 *     edit_text on 'a'               // array( 'a' => true )
+		 *     set_attr 'align' on 'a'        // array( 'a' => false )
+		 *     move_block 'a' from 'p' to 'q' // array( 'p' => true, 'a' => false )
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $intent Accepted edit.
+		 * @param array $doc    Document before the edit.
+		 * @return bool[] Block id => whether its own inside changes. Some
+		 *                blocks may not exist after the edit.
+		 */
+		private static function blocks_an_edit_touches( array $intent, array $doc ): array {
+			$touched   = array();
+			$add       = static function ( $sync_id, bool $inside_changed ) use ( &$touched ): void {
+				if ( is_string( $sync_id ) ) {
+					$touched[ $sync_id ] = $inside_changed || ( $touched[ $sync_id ] ?? false );
+				}
+			};
+			$parent_of = static function ( $sync_id ) use ( $doc ): ?string {
+				$path = is_string( $sync_id ) ? WP_Intent_Log_Document::find_path( $doc['root'], $sync_id ) : null;
+				if ( null === $path || count( $path ) < 2 ) {
+					return null;
+				}
+				$siblings = $doc['root'];
+				$parent   = null;
+				foreach ( array_slice( $path, 0, -1 ) as $index ) {
+					$parent   = $siblings[ $index ];
+					$siblings = $parent['children'];
+				}
+
+				return $parent['syncId'];
+			};
+			$add_spec  = static function ( array $block ) use ( &$add_spec, $add ): void {
+				$add( $block['syncId'], true );
+				foreach ( $block['children'] ?? array() as $child ) {
+					$add_spec( $child );
+				}
+			};
+
+			foreach ( WP_Intent_Log_Document::payload_part_intents( $intent ) as $part ) {
+				$payload = $part['payload'];
+				switch ( $part['type'] ) {
+					case 'insert_block':
+						$add_spec( $payload['block'] );
+						break;
+					case 'remove_block':
+						$add( $parent_of( $payload['syncId'] ), true );
+						break;
+					case 'move_block':
+						$add( $parent_of( $payload['syncId'] ), true );
+						$add( $payload['syncId'], false );
+						break;
+					case 'split_block':
+						$add( $payload['syncId'], true );
+						$add( $payload['newSyncId'], true );
+						break;
+					case 'merge_blocks':
+						$add( $parent_of( $payload['absorbedId'] ), true );
+						$add( $payload['survivorId'], true );
+						break;
+					case 'edit_text':
+					case 'set_text':
+						$add( $payload['syncId'], true );
+						break;
+					case 'set_attr':
+					case 'remove_attr':
+						$add( $payload['syncId'], '_wrapper' === $payload['key'] );
+						break;
+					case 'transform_block':
+						$add( $payload['syncId'], false );
+						break;
+				}
+			}
+
+			return $touched;
+		}
+
+		/**
+		 * The markup the server writes for a block between its comment
+		 * delimiters: the wrapper, the text and the blocks inside.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array $block Engine block.
+		 * @return string Markup.
+		 */
+		private static function block_inner_markup( array $block ): string {
+			$written = self::to_serializable_block( $block );
+			$markup  = '';
+			$child   = 0;
+			foreach ( $written['innerContent'] as $piece ) {
+				if ( is_string( $piece ) ) {
+					$markup .= $piece;
+				} else {
+					$markup .= serialize_block( $written['innerBlocks'][ $child ] );
+					++$child;
+				}
+			}
+
+			return $markup;
 		}
 
 		/**
@@ -1622,9 +1901,10 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 
 		/**
 		 * Whether `text` and `formats`, where present, are a string and a
-		 * list of `{ start, end, format }` ranges.
+		 * list of `{ start, end, format }` ranges of that text.
 		 *
 		 * @since 0.0.3
+		 * @since n.e.x.t A range must start and end at a position of the text.
 		 *
 		 * @param array $field A field of an inserted block, or the block
 		 *                     itself for the short form.
@@ -1649,6 +1929,60 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				) {
 					return false;
 				}
+			}
+
+			return self::ranges_fit_text( $field['formats'], $field['text'] ?? '' );
+		}
+
+		/**
+		 * Whether every format range starts and ends at a position the
+		 * text has: not after its end, and not inside a character that is
+		 * two UTF-16 units long. A text edit refuses such a range too
+		 * (`out-of-range`, `splits-character`).
+		 *
+		 * The engine writes a tag where a range starts and where it ends.
+		 * A range that ends at no position of the text leaves its tag open,
+		 * and the open element takes in the content after the block:
+		 *
+		 *     text 'x', `textarea` from 0 to 9 // '<textarea>x'
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param array[] $ranges Ranges, each with a whole `start` and `end`.
+		 * @param string  $text   The text they format.
+		 * @return bool Whether every range fits the text.
+		 */
+		private static function ranges_fit_text( array $ranges, string $text ): bool {
+			if ( array() === $ranges ) {
+				return true;
+			}
+
+			$length = WP_Intent_Log_Document::text_length( $text );
+			$edges  = array();
+			foreach ( $ranges as $range ) {
+				if ( $range['end'] > $length ) {
+					return false;
+				}
+				$edges[ $range['start'] ] = true;
+				$edges[ $range['end'] ]   = true;
+			}
+
+			// Only a character of four bytes is two units long.
+			$wide     = "\xF0\xF1\xF2\xF3\xF4";
+			$bytes    = strlen( $text );
+			$at       = 0;
+			$position = 0;
+			while ( $at < $bytes ) {
+				$narrow = strcspn( $text, $wide, $at );
+				if ( $at + $narrow >= $bytes ) {
+					break;
+				}
+				$position += WP_Intent_Log_Document::text_length( substr( $text, $at, $narrow ) );
+				if ( isset( $edges[ $position + 1 ] ) ) {
+					return false;
+				}
+				$position += 2;
+				$at       += $narrow + 4;
 			}
 
 			return true;
@@ -1713,20 +2047,6 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		}
 
 		/**
-		 * Whether an HTML fragment carries markup the kses post filter would
-		 * alter — content a user without `unfiltered_html` could not have
-		 * authored through a normal filtered save.
-		 *
-		 * @since 7.2.0
-		 *
-		 * @param string $html Fragment.
-		 * @return bool True when protected.
-		 */
-		private static function fragment_requires_unfiltered_html( string $html ): bool {
-			return wp_kses_post( $html ) !== $html;
-		}
-
-		/**
 		 * Whether a rich-text span format id would emit protected markup.
 		 *
 		 * Object formats (`obj|{"html":…}`) re-emit their HTML verbatim, so
@@ -1735,7 +2055,20 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 * what kses judges. Malformed ids are protected: never trust what
 		 * cannot be fully understood.
 		 *
+		 * An element format is judged around one letter, and not around
+		 * the text and the formats it will hold. That is only right for
+		 * an element that does not change how its content is read. So a
+		 * format must be one of the inline tags the codec itself turns
+		 * into a format (WP_Intent_Log_Rich_Text::FORMAT_TAGS). A tab
+		 * sends every other element as an object format, whole:
+		 *
+		 *     'strong'   // Judged as '<strong>x</strong>'.
+		 *     'math'     // Protected. With a `<br>` inside, the filter
+		 *                // removes the rest of the post.
+		 *     'textarea' // Protected. Tags inside it would be read as text.
+		 *
 		 * @since 7.2.0
+		 * @since n.e.x.t A format must be one of the codec's format tags.
 		 *
 		 * @param string $format Span format id.
 		 * @return bool True when protected.
@@ -1748,13 +2081,13 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 				if ( ! is_array( $args ) || ! is_string( $args['html'] ?? null ) ) {
 					return true;
 				}
-				return self::fragment_requires_unfiltered_html( $args['html'] );
+				return WP_RTC_Markup_Check::joined_fragment_requires_unfiltered_html( $args['html'] );
 			}
 			$decoded = WP_Intent_Log_Rich_Text::decode_format( $format );
 			if (
 				null === $decoded ||
 				! is_array( $decoded['attrs'] ) ||
-				! preg_match( '/^[a-z][a-z0-9-]*$/', $decoded['tag'] )
+				! in_array( $decoded['tag'], WP_Intent_Log_Rich_Text::FORMAT_TAGS, true )
 			) {
 				return true;
 			}
@@ -1775,13 +2108,16 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 					),
 				)
 			);
-			return self::fragment_requires_unfiltered_html( $html );
+			return WP_RTC_Markup_Check::fragment_requires_unfiltered_html( $html );
 		}
 
 		/**
 		 * Whether a `_wrapper` internal attr would emit protected markup.
 		 * materialize() rebuilds the wrapper's open/close fragments VERBATIM
-		 * around the field content, so they are judged as a fragment.
+		 * around the field content, so the two halves are judged as the
+		 * markup they are (WP_RTC_Markup_Check).
+		 *
+		 * A wrapper that is not two strings is protected.
 		 *
 		 * @since 7.2.0
 		 *
@@ -1797,7 +2133,8 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 			if ( ! is_string( $open ) || ! is_string( $close ) ) {
 				return true;
 			}
-			return self::fragment_requires_unfiltered_html( $open . 'x' . $close );
+
+			return WP_RTC_Markup_Check::wrapper_requires_unfiltered_html( $open, $close );
 		}
 
 		/**
@@ -1817,7 +2154,7 @@ if ( ! class_exists( 'WP_Intent_Log_Engine' ) ) {
 		 */
 		private static function attr_value_requires_unfiltered_html( $value ): bool {
 			if ( is_string( $value ) ) {
-				return self::fragment_requires_unfiltered_html( $value );
+				return WP_RTC_Markup_Check::fragment_requires_unfiltered_html( $value );
 			}
 			if ( is_array( $value ) ) {
 				foreach ( $value as $item ) {
