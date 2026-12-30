@@ -7,6 +7,8 @@
  * - Plain markup that the filter only rewrites needs none.
  * - A piece that other content follows must not end with a `<`.
  * - Each half of a wrapper must be whole markup alone.
+ * - Some wrappers change how a browser reads their content.
+ * - A fragment with very many `&` is compared as it is written.
  *
  * What the check answers for each kind of edit is tested through the
  * engine, in wpIntentLogEngine.php.
@@ -136,6 +138,15 @@ class Tests_Collaboration_WpRtcMarkupCheck extends WP_UnitTestCase {
 			'a script'                       => array( '<script>alert(1)</script>' ),
 			'a style declaration'            => array( '<p style="color: red; behavior: url(x.htc)">x</p>' ),
 			'a space in a quoted style text' => array( '<p style="--label:\'Buy; Now\';">x</p>' ),
+			/*
+			 * Chromium reads the first of these two as blue and the second,
+			 * which is what the filter writes, as no colour at all:
+			 *
+			 *     background-color:blue;background-color:{"var("}var(--y,")") ;
+			 *     background-color:blue;background-color:{"var("}var(--y,")")
+			 */
+			'a space after a style block'    => array( '<p style="background-color:blue;background-color:{&quot;var(&quot;}var(--y,&quot;)&quot;) ;">x</p>' ),
+			'a style with a closing brace'   => array( '<p style="color: red; } ;">x</p>' ),
 		);
 	}
 
@@ -179,6 +190,86 @@ class Tests_Collaboration_WpRtcMarkupCheck extends WP_UnitTestCase {
 	 * default. The filter then changes nothing in this fragment. How it
 	 * is written is judged all the same.
 	 */
+	/**
+	 * The opening half of a wrapper.
+	 *
+	 * @return array[] Opening half, whether a browser reads the content
+	 *                 after it by other rules than HTML content.
+	 */
+	public static function data_opening_halves(): array {
+		return array(
+			'no wrapper'                      => array( '', false ),
+			'a paragraph'                     => array( '<p class="a">', false ),
+			'a figure with an image'          => array( '<figure class="wp-block-image"><img src="a.jpg" alt=""/><figcaption>', false ),
+			'a script'                        => array( '<script>', true ),
+			'a script with a type'            => array( '<script type="module">', true ),
+			'a style sheet'                   => array( '<style>', true ),
+			'a textarea'                      => array( '<textarea rows="2">', true ),
+			'an iframe'                       => array( '<iframe src="https://example.com/">', true ),
+			'a script inside a paragraph'     => array( '<p><script>', true ),
+			'plain text to the end'           => array( '<plaintext>', true ),
+			'a math element'                  => array( '<math display="block">', true ),
+			'a math element in capitals'      => array( '<MATH>', true ),
+			'a math element in a figure'      => array( "<figure class='wp-block-math'><math><mrow>", true ),
+			'a drawing'                       => array( '<svg viewBox="0 0 1 1">', true ),
+			'a math element that has ended'   => array( '<div><math><mi>x</mi></math>', false ),
+			'a math element ended by its /'   => array( '<div><math/>', false ),
+			'a second math element left open' => array( '<math></math><math>', true ),
+			'a half that cannot be read'      => array( '<div title="', true ),
+			'a script that has ended'         => array( '<div><script>x()</script>', false ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_opening_halves
+	 *
+	 * @param string $open    The opening half.
+	 * @param bool   $changes Whether the content is read by other rules.
+	 */
+	public function test_some_wrappers_change_how_their_content_is_read( string $open, bool $changes ) {
+		$this->assertSame( $changes, WP_RTC_Markup_Check::wrapper_changes_how_content_is_read( $open ) );
+		$this->assertSame( 0, $this->filter_runs, 'The filter was asked.' );
+	}
+
+	public function test_a_fragment_with_very_many_references_is_compared_as_it_is_written() {
+		$limit = WP_RTC_Markup_Check::MAX_DECODED_REFERENCES;
+
+		// The filter writes `&gt;` for each `>`. At the limit the two are still read decoded.
+		$this->assertFalse( WP_RTC_Markup_Check::fragment_requires_unfiltered_html( str_repeat( '>', $limit ) ), 'At the limit.' );
+		$this->assertTrue( WP_RTC_Markup_Check::fragment_requires_unfiltered_html( str_repeat( '>', $limit + 1 ) ), 'Past the limit.' );
+
+		// Past the limit, markup the filter leaves alone is not held.
+		$many = str_repeat( 'a &amp; b ', $limit + 1 );
+		$this->assertSame( $many, wp_kses_post( $many ) );
+		$this->assertFalse( WP_RTC_Markup_Check::fragment_requires_unfiltered_html( $many ), 'Left alone.' );
+
+		// And a tag the filter only rewrites still reads the same.
+		$this->assertFalse( WP_RTC_Markup_Check::fragment_requires_unfiltered_html( '<br/>' . $many ), 'A tag rewritten.' );
+		$this->assertTrue( WP_RTC_Markup_Check::fragment_requires_unfiltered_html( '<br onclick="x()"/>' . $many ), 'A tag changed.' );
+
+		// A text the filter writes in another way is held there, though it reads the same.
+		$this->assertTrue( WP_RTC_Markup_Check::fragment_requires_unfiltered_html( '1 > 0 ' . $many ), 'A text rewritten.' );
+
+		// A quote written as a reference hides the text in quotes, so a style is not divided there.
+		$this->assertTrue( WP_RTC_Markup_Check::fragment_requires_unfiltered_html( '<p style="--label:&quot;Buy; Now&quot;">x</p>' . $many ), 'A space in a quoted style text.' );
+		$this->assertTrue( WP_RTC_Markup_Check::fragment_requires_unfiltered_html( '<p style="--label:&quot;Buy; Now&quot;">x</p>' ), 'The same, read decoded.' );
+	}
+
+	public function test_a_megabyte_of_greater_than_signs_costs_what_the_filter_costs() {
+		$dense = str_repeat( '>', 1048576 );
+
+		$start = microtime( true );
+		wp_kses_post( $dense );
+		$filter = microtime( true ) - $start;
+
+		$start = microtime( true );
+		$this->assertTrue( WP_RTC_Markup_Check::fragment_requires_unfiltered_html( $dense ) );
+		$check = microtime( true ) - $start;
+
+		// Decoding a million references took about thirty times the filter's time.
+		$this->assertLessThan( 5 * $filter + 0.2, $check );
+	}
+
 	public function test_markup_the_filter_leaves_alone_is_still_judged_by_how_it_is_written() {
 		$allow_style = static function ( $tags, $context ) {
 			if ( 'post' === $context ) {

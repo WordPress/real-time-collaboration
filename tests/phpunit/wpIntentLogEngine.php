@@ -3489,16 +3489,23 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 	 * first `</textarea>`, and it finds that one inside a quoted value.
 	 *
 	 *     '<textarea><a title="</textarea><img src=x onerror=alert(1)>">x</a></textarea>'
+	 *
+	 * The piece needs approval by itself, wherever it is written. And a
+	 * `<textarea>` is no format: a format is judged around one letter,
+	 * and this element changes how the tags inside it are read.
 	 */
 	public function test_raw_html_inside_a_textarea_cannot_end_it() {
 		$this->assertTrue(
 			WP_Intent_Log_Engine::intent_requires_unfiltered_html(
-				self::block_of_pieces( array( array( '<a title="</textarea><img src=x onerror=alert(1)>">x</a>' ) ), array( 'textarea' ) )
+				self::block_of_pieces( array( array( '<a title="</textarea><img src=x onerror=alert(1)>">x</a>' ) ) )
 			)
 		);
-		$this->assertFalse(
+
+		$harmless = array( array( '<a title=\'1 < 2\' href="/a">x</a>' ) );
+		$this->assertFalse( WP_Intent_Log_Engine::intent_requires_unfiltered_html( self::block_of_pieces( $harmless ) ) );
+		$this->assertTrue(
 			WP_Intent_Log_Engine::intent_requires_unfiltered_html(
-				self::block_of_pieces( array( array( '<a title=\'1 < 2\' href="/a">x</a>' ) ), array( 'textarea' ) )
+				self::block_of_pieces( $harmless, array( 'textarea' ) )
 			)
 		);
 	}
@@ -3638,6 +3645,11 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			'an attribute name that ends the tag'    => array( 'a|{"href":"https://example.com/","x><script>alert(1)</script":"1"}', true ),
 			'an attribute value that ends the quote' => array( 'a|{"href":"https://example.com/\\" onclick=\\"x()"}', false ),
 			'a script as a format'                   => array( 'script', true ),
+			// These three pass the filter around one letter. Around other tags they do not.
+			'a math element as a format'             => array( 'math', true ),
+			'a textarea as a format'                 => array( 'textarea', true ),
+			'a title as a format'                    => array( 'title', true ),
+			'a block element as a format'            => array( 'div', true ),
 			'an iframe as a format'                  => array( 'iframe|{"src":"https://example.com/"}', true ),
 			'a tag name with an attribute in it'     => array( 'a onclick=x()', true ),
 			'a tag name that ends with a line break' => array( "strong\n", true ),
@@ -3704,6 +3716,10 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 			$this->markTestSkipped( 'The Gutenberg copy has no block fixtures.' );
 		}
 
+		$wrapped = new ReflectionMethod( 'WP_Intent_Log_Engine', 'protected_wrapped_edits' );
+		$wrapped->setAccessible( true );
+		$empty = WP_Intent_Log_Document::create_document();
+
 		$held = array();
 		foreach ( $fixtures as $fixture ) {
 			/*
@@ -3730,6 +3746,18 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 				);
 				if ( WP_Intent_Log_Engine::intent_requires_unfiltered_html( $intent ) ) {
 					$held[] = basename( $fixture, '.serialized.html' );
+					break;
+				}
+
+				// A wrapper that changes how its content is read is judged with that content.
+				$rows = array(
+					array(
+						'accepted' => $intent,
+						'verdict'  => array( 'status' => 'applied' ),
+					),
+				);
+				if ( array() !== $wrapped->invoke( null, $rows, $empty ) ) {
+					$held[] = basename( $fixture, '.serialized.html' ) . ' (with its wrapper)';
 					break;
 				}
 			}
@@ -4130,5 +4158,467 @@ class Tests_Collaboration_WpIntentLogEngine extends WP_Test_REST_TestCase {
 		$content = $engine->materialize( $this->room() );
 		$this->assertStringNotContainsString( '<textarea>', $content );
 		$this->assertStringContainsString( '<p><strong>ab<em>c</em></strong><em>de</em></p>', $content );
+	}
+
+	/**
+	 * Gives the seeded paragraph a wrapper, as a person who may publish
+	 * any markup, and then takes the capability away again.
+	 *
+	 * @param string $open  The opening half.
+	 * @param string $close The closing half.
+	 */
+	private function wrap_the_paragraph_as_a_privileged_person( string $open, string $close ): void {
+		$this->grant_unfiltered_html();
+		$response = $this->poll(
+			array(
+				self::intent_update(
+					array(
+						'intentId' => 'wrapped-by-editor',
+						'baseSeq'  => 0,
+						'type'     => 'set_attr',
+						'payload'  => array(
+							'syncId'      => self::paragraph_id(),
+							'key'         => '_wrapper',
+							'value'       => array(
+								'open'  => $open,
+								'close' => $close,
+							),
+							'seenVersion' => 0,
+						),
+					)
+				),
+			)
+		);
+		$this->assertSame( 'applied', $response['verdicts'][0]['status'] );
+		$this->revoke_unfiltered_html();
+	}
+
+	/**
+	 * A paragraph block with plain text, for an `insert_block` edit.
+	 *
+	 * @param string $sync_id Block id.
+	 * @param string $text    Its text.
+	 * @return array Block spec.
+	 */
+	private static function plain_paragraph( string $sync_id, string $text ): array {
+		return array(
+			'syncId'    => $sync_id,
+			'blockType' => 'core/paragraph',
+			'attrs'     => array(
+				'_wrapper' => array(
+					'open'  => '<p>',
+					'close' => '</p>',
+				),
+			),
+			'text'      => $text,
+		);
+	}
+
+	/**
+	 * The server keeps the tag around a Custom HTML block's markup apart
+	 * from its content. For `<script>x()</script>` the content is the
+	 * plain text `x()`, and plain text is not markup. Inside that
+	 * wrapper it is a script all the same.
+	 */
+	public function test_every_change_inside_a_script_wrapper_needs_approval() {
+		$this->wrap_the_paragraph_as_a_privileged_person( '<script>', '</script>' );
+		$script = self::paragraph_id();
+
+		// A paragraph beside the script is an ordinary edit.
+		$beside = $this->poll(
+			array(
+				self::intent_update(
+					array(
+						'intentId' => 'beside',
+						'baseSeq'  => 1,
+						'type'     => 'insert_block',
+						'payload'  => array(
+							'block'          => self::plain_paragraph( 'beside-nb', 'alert(1)' ),
+							'parentId'       => null,
+							'afterSiblingId' => $script,
+						),
+					)
+				),
+			)
+		);
+		$this->assertSame( 'applied', $beside['verdicts'][0]['status'] );
+
+		$edits = array(
+			'typed text'             => array( 'edit_text', self::text_edit( $script, 0, 11, 'alert(1)' ) ),
+			'one deleted letter'     => array( 'edit_text', self::text_edit( $script, 0, 1, '' ) ),
+			'a new text'             => array(
+				'set_text',
+				array(
+					'syncId'      => $script,
+					'field'       => 'content',
+					'newText'     => 'alert(1)',
+					'seenVersion' => 0,
+				),
+			),
+			'a block added inside'   => array(
+				'insert_block',
+				array(
+					'block'          => self::plain_paragraph( 'inside-nb', 'alert(1)' ),
+					'parentId'       => $script,
+					'afterSiblingId' => null,
+				),
+			),
+			'a block moved inside'   => array(
+				'move_block',
+				array(
+					'syncId'         => 'beside-nb',
+					'newParentId'    => $script,
+					'afterSiblingId' => null,
+				),
+			),
+			'a block merged into it' => array(
+				'merge_blocks',
+				array(
+					'survivorId' => $script,
+					'absorbedId' => 'beside-nb',
+					'field'      => 'content',
+					'joinOffset' => 11,
+				),
+			),
+			'a split'                => array(
+				'split_block',
+				array(
+					'syncId'    => $script,
+					'field'     => 'content',
+					'offset'    => 5,
+					'newSyncId' => 'tail-nb',
+				),
+			),
+		);
+		foreach ( $edits as $name => $edit ) {
+			$response = $this->poll(
+				array(
+					self::intent_update(
+						array(
+							'intentId' => 'in-script-' . sanitize_title( $name ),
+							'baseSeq'  => 2,
+							'type'     => $edit[0],
+							'payload'  => $edit[1],
+						)
+					),
+				)
+			);
+			$this->assertSame( 'held', $response['verdicts'][0]['status'], $name );
+			$this->assertSame( WP_Intent_Log_Engine::HOLD_REQUIRES_APPROVAL, $response['verdicts'][0]['reason'], $name );
+		}
+
+		$engine  = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
+		$content = (string) $engine->materialize( $this->room() );
+		$this->assertStringContainsString( '<script>Hello world</script>', $content );
+		$this->assertStringContainsString( '<p>alert(1)</p>', $content );
+	}
+
+	public function test_an_edit_and_a_later_edit_inside_a_script_wrapper_are_held_in_one_request() {
+		$this->wrap_the_paragraph_as_a_privileged_person( '<style>', '</style>' );
+
+		$edit     = static function ( string $id, string $sync_id, string $text ): array {
+			return self::intent_update(
+				array(
+					'intentId' => $id,
+					'baseSeq'  => 1,
+					'type'     => 'edit_text',
+					'payload'  => self::text_edit( $sync_id, 0, 0, $text ),
+				)
+			);
+		};
+		$response = $this->poll(
+			array(
+				self::intent_update(
+					array(
+						'intentId' => 'other-block',
+						'baseSeq'  => 1,
+						'type'     => 'insert_block',
+						'payload'  => array(
+							'block'          => self::plain_paragraph( 'other-nb', 'Second' ),
+							'parentId'       => null,
+							'afterSiblingId' => self::paragraph_id(),
+						),
+					)
+				),
+				$edit( 'style-1', self::paragraph_id(), 'body{display:none}' ),
+				$edit( 'other-1', 'other-nb', 'The ' ),
+				$edit( 'style-2', self::paragraph_id(), '*{color:red}' ),
+			)
+		);
+		$this->assertSame(
+			array(
+				'other-block' => 'applied',
+				'style-1'     => 'held',
+				'other-1'     => 'applied',
+				'style-2'     => 'held',
+			),
+			array_column( $response['verdicts'], 'status', 'intentId' )
+		);
+
+		$engine  = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
+		$content = (string) $engine->materialize( $this->room() );
+		$this->assertStringContainsString( '<style>Hello world</style>', $content );
+		$this->assertStringContainsString( '<p>The Second</p>', $content );
+	}
+
+	/**
+	 * These edits leave the script as it is. Only the place of the block
+	 * or the settings in its comment change.
+	 */
+	public function test_a_change_that_leaves_the_inside_of_a_script_wrapper_alone_applies() {
+		$this->wrap_the_paragraph_as_a_privileged_person( '<script>', '</script>' );
+		$script = self::paragraph_id();
+
+		$edits = array(
+			'a group beside it'  => array(
+				'insert_block',
+				array(
+					'block'          => array(
+						'syncId'    => 'group-nb',
+						'blockType' => 'core/group',
+						'attrs'     => array(
+							'_wrapper' => array(
+								'open'  => '<div class="wp-block-group">',
+								'close' => '</div>',
+							),
+						),
+					),
+					'parentId'       => null,
+					'afterSiblingId' => $script,
+				),
+			),
+			'a move into it'     => array(
+				'move_block',
+				array(
+					'syncId'         => $script,
+					'newParentId'    => 'group-nb',
+					'afterSiblingId' => null,
+				),
+			),
+			'another setting'    => array(
+				'set_attr',
+				array(
+					'syncId'      => $script,
+					'key'         => 'className',
+					'value'       => 'is-wide',
+					'seenVersion' => 0,
+				),
+			),
+			'another block type' => array(
+				'transform_block',
+				array(
+					'syncId'       => $script,
+					'newBlockType' => 'core/html',
+				),
+			),
+		);
+		$sent  = 1;
+		foreach ( $edits as $name => $edit ) {
+			$response = $this->poll(
+				array(
+					self::intent_update(
+						array(
+							'intentId' => 'around-script-' . sanitize_title( $name ),
+							'baseSeq'  => $sent,
+							'type'     => $edit[0],
+							'payload'  => $edit[1],
+						)
+					),
+				)
+			);
+			$this->assertSame( 'applied', $response['verdicts'][0]['status'], $name );
+			++$sent;
+		}
+
+		$engine = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
+		$this->assertStringContainsString( '<script>Hello world</script>', (string) $engine->materialize( $this->room() ) );
+	}
+
+	public function test_a_change_inside_a_script_wrapper_applies_for_a_privileged_author() {
+		$this->wrap_the_paragraph_as_a_privileged_person( '<script>', '</script>' );
+		$this->grant_unfiltered_html();
+
+		$response = $this->poll(
+			array(
+				self::intent_update(
+					array(
+						'intentId' => 'script-by-editor',
+						'baseSeq'  => 1,
+						'type'     => 'edit_text',
+						'payload'  => self::text_edit( self::paragraph_id(), 0, 11, 'x()' ),
+					)
+				),
+			)
+		);
+		$this->assertSame( 'applied', $response['verdicts'][0]['status'] );
+
+		$engine = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
+		$this->assertStringContainsString( '<script>x()</script>', (string) $engine->materialize( $this->room() ) );
+	}
+
+	/**
+	 * A wrapper that needs approval for one of its attributes does not
+	 * change how its content is read. Text typed inside it is ordinary.
+	 */
+	public function test_typing_inside_a_wrapper_with_a_protected_attribute_applies() {
+		$this->wrap_the_paragraph_as_a_privileged_person( '<p onclick="x()">', '</p>' );
+
+		$response = $this->poll(
+			array(
+				self::intent_update(
+					array(
+						'intentId' => 'in-onclick',
+						'baseSeq'  => 1,
+						'type'     => 'edit_text',
+						'payload'  => self::text_edit( self::paragraph_id(), 0, 0, 'Oh, ' ),
+					)
+				),
+			)
+		);
+		$this->assertSame( 'applied', $response['verdicts'][0]['status'] );
+	}
+
+	/**
+	 * The filter removes a `<math>` that holds an HTML tag, and all the
+	 * content after it. So the wrapper of a Math block is judged with
+	 * what it holds.
+	 */
+	public function test_a_math_wrapper_is_judged_with_what_it_holds() {
+		$this->revoke_unfiltered_html();
+
+		$math   = array(
+			'open'  => '<math display="block">',
+			'close' => '</math>',
+		);
+		$bold   = array(
+			'text'    => 'ab',
+			'formats' => array(
+				array(
+					'start'  => 0,
+					'end'    => 1,
+					'format' => 'strong',
+				),
+			),
+		);
+		$insert = static function ( string $id, string $sync_id, array $wrapper, array $content, int $base_seq ): array {
+			return self::intent_update(
+				array(
+					'intentId' => $id,
+					'baseSeq'  => $base_seq,
+					'type'     => 'insert_block',
+					'payload'  => array(
+						'block'          => array(
+							'syncId'    => $sync_id,
+							'blockType' => 'core/math',
+							'attrs'     => array( '_wrapper' => $wrapper ),
+							'fields'    => array( 'content' => $content ),
+						),
+						'parentId'       => null,
+						'afterSiblingId' => null,
+					),
+				)
+			);
+		};
+
+		// What the Math block saves.
+		$formula  = array(
+			'text'    => "\u{FFFC}",
+			'formats' => array(
+				array(
+					'start'  => 0,
+					'end'    => 1,
+					'format' => 'obj|' . wp_json_encode( array( 'html' => '<semantics><mrow><mi>x</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">x=1</annotation></semantics>' ), JSON_UNESCAPED_SLASHES ),
+				),
+			),
+		);
+		$response = $this->poll( array( $insert( 'math-formula', 'formula-nb', $math, $formula, 0 ) ) );
+		$this->assertSame( 'applied', $response['verdicts'][0]['status'], 'A formula.' );
+
+		// Bold text inside the same wrapper.
+		$response = $this->poll( array( $insert( 'math-bold', 'bold-nb', $math, $bold, 1 ) ) );
+		$this->assertSame( 'held', $response['verdicts'][0]['status'], 'Bold text in a new block.' );
+
+		// The same wrapper put around bold text that is already there.
+		$paragraph = array(
+			'open'  => '<p>',
+			'close' => '</p>',
+		);
+		$response  = $this->poll( array( $insert( 'plain-bold', 'plain-nb', $paragraph, $bold, 1 ) ) );
+		$this->assertSame( 'applied', $response['verdicts'][0]['status'], 'Bold text in a paragraph.' );
+		$response = $this->poll(
+			array(
+				self::intent_update(
+					array(
+						'intentId' => 'math-around-bold',
+						'baseSeq'  => 2,
+						'type'     => 'set_attr',
+						'payload'  => array(
+							'syncId'      => 'plain-nb',
+							'key'         => '_wrapper',
+							'value'       => $math,
+							'seenVersion' => 1,
+						),
+					)
+				),
+			)
+		);
+		$this->assertSame( 'held', $response['verdicts'][0]['status'], 'The wrapper around bold text.' );
+
+		// Bold text typed into the formula.
+		$response = $this->poll(
+			array(
+				self::intent_update(
+					array(
+						'intentId' => 'bold-in-formula',
+						'baseSeq'  => 2,
+						'type'     => 'edit_text',
+						'payload'  => array(
+							'syncId' => 'formula-nb',
+							'field'  => 'content',
+							'ops'    => array(
+								array( 'retain' => 1 ),
+								array(
+									'insert'     => 'y',
+									'attributes' => array( 'strong' => true ),
+								),
+							),
+						),
+					)
+				),
+			)
+		);
+		$this->assertSame( 'held', $response['verdicts'][0]['status'], 'Bold text typed into a formula.' );
+
+		$engine  = new WP_Intent_Log_Engine( new WP_RTC_Table_Storage() );
+		$content = (string) $engine->materialize( $this->room() );
+		$this->assertStringContainsString( '<math display="block"><semantics>', $content );
+		$this->assertStringContainsString( '<p><strong>a</strong>b</p>', $content );
+		$this->assertStringNotContainsString( '<strong>y</strong>', $content );
+		$this->assertSame( 1, substr_count( $content, '<math' ) );
+	}
+
+	public function test_a_block_name_that_ends_with_a_line_break_is_refused() {
+		$named    = static function ( string $id, string $name ): array {
+			return self::intent_update(
+				array(
+					'intentId' => $id,
+					'baseSeq'  => 0,
+					'type'     => 'transform_block',
+					'payload'  => array(
+						'syncId'       => self::paragraph_id(),
+						'newBlockType' => $name,
+					),
+				)
+			);
+		};
+		$response = $this->poll( array( $named( 'name-with-break', "core/html\n" ), $named( 'name', 'core/heading' ) ) );
+
+		$this->assertSame(
+			array(
+				'name-with-break' => 'discarded',
+				'name'            => 'applied',
+			),
+			array_column( $response['verdicts'], 'status', 'intentId' )
+		);
 	}
 }
