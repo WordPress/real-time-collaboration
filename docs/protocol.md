@@ -35,7 +35,7 @@ is at most 1 MB. Shapes: `plugins/real-time-collaboration/src/transports/http-po
                "engine": "intent-log", "engine_protocol": 5, "awareness": {},
                "updates": [ { "type": "intent", "data": "…" } ],
                "presence_token": "…", "debug": false } ],
-  "advisory": { "seq": 7 } }
+  "advisory": { "seq": 7 }, "user_id": 1 }
 ```
 
 ```json
@@ -64,6 +64,7 @@ is at most 1 MB. Shapes: `plugins/real-time-collaboration/src/transports/http-po
 | `roomResetId` | A token that changes on every reset of the room. A tab that sees a new value starts again from the beginning. The plugin's storage uses the id of the row the room started with, sent as text. It stays the same when old rows are deleted, so it is not always the id of a row that still exists. |
 | `presence_token` | The tab's per-tab token, sent on the post's own room; the first request carrying it is the tab's join. |
 | `advisory` | The advisory channel's discovery probe, answered beside the rooms. |
+| `user_id` | The user who opened the editor page, beside `rooms`. Optional. The request is refused with **403 `rest_sync_user_changed`** when the login belongs to another user. The socket address carries it too, and the daemon refuses the handshake. |
 | `debug` / `_debug` | Asks for the engine's diagnostics, served when the `wp_rtc_debug_enabled` filter allows (default `SCRIPT_DEBUG`). |
 
 Other statuses: 403 `rest_cannot_edit`, 413 when a body or a room is

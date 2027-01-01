@@ -20,10 +20,14 @@ const syncApiPath = '/wp-rtc/v1/updates';
 export function postSyncUpdate(
 	payload: SyncPayload
 ): Promise< SyncResponse > {
+	const { _wpCollaborationUserId: userId } = window as {
+		_wpCollaborationUserId?: number;
+	};
 	return apiFetch( {
 		method: 'POST',
 		path: syncApiPath,
-		data: payload,
+		// The user who opened this page. The login can change meanwhile.
+		data: { ...payload, user_id: userId },
 	} );
 }
 

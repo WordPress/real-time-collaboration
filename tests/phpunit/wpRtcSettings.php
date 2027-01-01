@@ -108,18 +108,20 @@ class Tests_Collaboration_WpRtcSettings extends WP_UnitTestCase {
 	public function test_the_browser_gets_a_socket_address_only_when_one_is_set() {
 		$plugin     = WP_RTC_Plugin::instance();
 		$transports = array( 'websocket', 'http-polling' );
+		$user_id    = self::factory()->user->create();
+		wp_set_current_user( $user_id );
 
 		// The tests site defines the host constant, which counts.
 		$this->assertTrue( defined( 'WP_RTC_WEBSOCKET_HOST' ) );
 		$this->assertTrue( WP_WebSocket_Sync_Transport::has_socket_address() );
 		$this->assertSame(
-			WP_WebSocket_Sync_Transport::get_socket_url(),
+			WP_WebSocket_Sync_Transport::get_socket_url() . '?user_id=' . $user_id,
 			$plugin->filter_transport_client_config( array(), $transports )['websocket']['url']
 		);
 
-		update_option( WP_RTC_Settings::WEBSOCKET_URL_OPTION, 'wss://daemon.example.com' );
+		update_option( WP_RTC_Settings::WEBSOCKET_URL_OPTION, 'wss://daemon.example.com/rtc?site.id=1' );
 		$this->assertTrue( WP_WebSocket_Sync_Transport::has_socket_address() );
-		$this->assertSame( 'wss://daemon.example.com', $plugin->filter_transport_client_config( array(), $transports )['websocket']['url'] );
+		$this->assertSame( 'wss://daemon.example.com/rtc?site.id=1&user_id=' . $user_id, $plugin->filter_transport_client_config( array(), $transports )['websocket']['url'] );
 	}
 
 	public function test_the_polling_interval_defaults_to_five_seconds() {

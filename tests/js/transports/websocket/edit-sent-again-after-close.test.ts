@@ -80,6 +80,38 @@ function latestSocket(): FakeWebSocket {
 	return socket;
 }
 
+/**
+ * The server's first message: a document with one paragraph, "Hello".
+ *
+ * @param socket The stand-in socket.
+ */
+function receiveDocument( socket: FakeWebSocket ): void {
+	socket.receive( {
+		type: 'sync',
+		rooms: [
+			{
+				room: ROOM,
+				awareness: {},
+				updates: [
+					{
+						data: JSON.stringify( {
+							doc: createDocument( [
+								{
+									syncId: 'p1',
+									blockType: 'core/paragraph',
+									text: 'Hello',
+								},
+							] ),
+						} ),
+						type: INTENT_LOG_UPDATE_TYPES.SNAPSHOT,
+					},
+				],
+				lastRowId: 1,
+			},
+		],
+	} );
+}
+
 describe( 'an edit sent on a WebSocket that dies before the server reads it', () => {
 	beforeEach( () => {
 		jest.useFakeTimers();
@@ -89,6 +121,7 @@ describe( 'an edit sent on a WebSocket that dies before the server reads it', ()
 				websocket: { url: 'ws://localhost:8787' },
 			},
 		} );
+		mockPostSyncUpdate.mockClear();
 		// The polling server has nothing new and answers no edit.
 		mockPostSyncUpdate.mockImplementation(
 			async ( payload: SyncPayload ): Promise< SyncResponse > => ( {
@@ -125,30 +158,7 @@ describe( 'an edit sent on a WebSocket that dies before the server reads it', ()
 		// The socket opens and the server sends the document.
 		const firstSocket = latestSocket();
 		firstSocket.open();
-		firstSocket.receive( {
-			type: 'sync',
-			rooms: [
-				{
-					room: ROOM,
-					awareness: {},
-					updates: [
-						{
-							data: JSON.stringify( {
-								doc: createDocument( [
-									{
-										syncId: 'p1',
-										blockType: 'core/paragraph',
-										text: 'Hello',
-									},
-								] ),
-							} ),
-							type: INTENT_LOG_UPDATE_TYPES.SNAPSHOT,
-						},
-					],
-					lastRowId: 1,
-				},
-			],
-		} );
+		receiveDocument( firstSocket );
 
 		// The person types. The edit is written to the open socket.
 		const edit = session.author( 'edit_text', {
@@ -187,5 +197,94 @@ describe( 'an edit sent on a WebSocket that dies before the server reads it', ()
 		expect( mockPostSyncUpdate ).toHaveBeenCalled();
 		expect( secondSocket.sent.length ).toBeGreaterThan( 0 );
 		expect( sentAfterTheClose.some( carriesTheEdit ) ).toBe( true );
+	} );
+
+	it( 'is sent after the user logs in again, and the edits of others still arrive', async () => {
+		const session = createIntentLogSession( {
+			userId: 1,
+			clientId: 11,
+		} );
+		const onChange = jest.fn();
+		session.onChange( onChange );
+		const onStatusChange = jest.fn();
+		websocketManager.registerRoom( {
+			room: ROOM,
+			session,
+			onStatusChange,
+		} );
+		await jest.advanceTimersByTimeAsync( 0 );
+		const firstSocket = latestSocket();
+		firstSocket.open();
+		receiveDocument( firstSocket );
+		const edit = session.author( 'edit_text', {
+			syncId: 'p1',
+			field: 'content',
+			ops: [ { retain: 5 }, { insert: ' world' } ],
+		} );
+
+		// The login ends: the server closes the socket, and it refuses
+		// the request that polling makes instead. That writes an error to
+		// the console.
+		const consoleError = jest
+			.spyOn( console, 'error' )
+			.mockImplementation( () => {} );
+		mockPostSyncUpdate.mockRejectedValue( {
+			code: 'rest_cookie_invalid_nonce',
+			data: { status: 403 },
+		} );
+		onStatusChange.mockClear();
+		firstSocket.close();
+		await jest.advanceTimersByTimeAsync( 1000 );
+		expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 1 );
+
+		// The user logs in, so the next socket opens.
+		const secondSocket = latestSocket();
+		expect( secondSocket ).not.toBe( firstSocket );
+		// Until then, polling alone reports: once for its one request.
+		expect( onStatusChange.mock.calls ).toEqual( [
+			[ { status: 'connecting' } ],
+		] );
+		secondSocket.open();
+		await jest.advanceTimersByTimeAsync( 0 );
+		expect(
+			updatesSentOn( secondSocket ).filter( ( update ) =>
+				update.data.includes( edit.intentId )
+			)
+		).toHaveLength( 1 );
+
+		onChange.mockClear();
+		secondSocket.receive( {
+			type: 'sync',
+			rooms: [
+				{
+					room: ROOM,
+					awareness: {},
+					updates: [
+						{
+							data: JSON.stringify( {
+								intentId: 'u2c22:1',
+								authorTabId: 'u2c22',
+								baseSeq: 0,
+								txnId: null,
+								type: 'edit_text',
+								payload: {
+									syncId: 'p1',
+									field: 'content',
+									ops: [ { insert: 'Oh. ' } ],
+								},
+								seq: 1,
+							} ),
+							type: INTENT_LOG_UPDATE_TYPES.INTENT,
+						},
+					],
+					lastRowId: 2,
+				},
+			],
+		} );
+		expect( onChange ).toHaveBeenCalled();
+		expect( session.getDocument()!.root[ 0 ].fields.content.text ).toBe(
+			'Oh. Hello world'
+		);
+		consoleError.mockRestore();
 	} );
 } );

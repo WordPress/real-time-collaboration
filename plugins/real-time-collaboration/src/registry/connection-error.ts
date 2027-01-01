@@ -15,6 +15,8 @@ export enum ConnectionErrorCode {
 	ENGINE_MISMATCH = 'engine-mismatch',
 	PROTOCOL_MISMATCH = 'protocol-mismatch',
 	UNKNOWN_ERROR = 'unknown-error',
+	/** The editor does not know this code. The plugin shows a notice. */
+	USER_CHANGED = 'user-changed',
 }
 
 export class ConnectionError extends Error {

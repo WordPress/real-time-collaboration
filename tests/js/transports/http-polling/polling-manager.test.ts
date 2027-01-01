@@ -202,6 +202,7 @@ function getServerAwareness(
 
 describe( 'polling-manager', () => {
 	let pollingManager: PollingManager;
+	let flushUpdatesNow: () => Promise< void >;
 	let mockPostSyncUpdate: jest.Mock<
 		typeof import('../../../../plugins/real-time-collaboration/src/transports/http-polling/utils').postSyncUpdate
 	>;
@@ -209,6 +210,7 @@ describe( 'polling-manager', () => {
 		typeof import('../../../../plugins/real-time-collaboration/src/transports/http-polling/utils').postSyncUpdateNonBlocking
 	>;
 	let mockApplyFilters: jest.Mock;
+	let mockAddAction: jest.Mock;
 	let inspector: typeof import('../../../../plugins/real-time-collaboration/src/transports/http-polling/../../../src/debug/inspector').syncDebugApi;
 
 	beforeEach( () => {
@@ -219,11 +221,13 @@ describe( 'polling-manager', () => {
 		jest.isolateModules( () => {
 			const managerModule = require( '../../../../plugins/real-time-collaboration/src/transports/http-polling/polling-manager' );
 			pollingManager = managerModule.pollingManager;
+			flushUpdatesNow = managerModule.flushUpdatesNow;
 			mockPostSyncUpdate =
 				require( '../../../../plugins/real-time-collaboration/src/transports/http-polling/utils' ).postSyncUpdate;
 			mockPostSyncUpdateNonBlocking =
 				require( '../../../../plugins/real-time-collaboration/src/transports/http-polling/utils' ).postSyncUpdateNonBlocking;
 			mockApplyFilters = require( '@wordpress/hooks' ).applyFilters;
+			mockAddAction = require( '@wordpress/hooks' ).addAction;
 			// Same isolated registry as the polling manager: the inspector
 			// buffer must be the instance the tap writes to.
 			inspector =
@@ -1392,6 +1396,22 @@ describe( 'polling-manager', () => {
 	} );
 
 	describe( 'forbidden error handling', () => {
+		// The server's answer to a request without a valid login.
+		const loginEndedError = {
+			code: 'rest_cookie_invalid_nonce',
+			message: 'Cookie check failed',
+			data: { status: 403 },
+		};
+
+		// What Heartbeat does once after the user logs in again.
+		function logIn(): void {
+			for ( const [ hook, , callback ] of mockAddAction.mock.calls ) {
+				if ( 'heartbeat.nonces-expired' === hook ) {
+					( callback as () => void )();
+				}
+			}
+		}
+
 		it( 'silently unregisters only the forbidden room on a 403', async () => {
 			// Respond with two rooms on the first poll.
 			const twoRoomResponse = {
@@ -1643,7 +1663,11 @@ describe( 'polling-manager', () => {
 			).toEqual( failedPrimaryRoom!.updates );
 		} );
 
-		it( 'retries normally on a 401 (not treated as forbidden)', async () => {
+		it.each( [
+			[ 'a 401', 'rest_not_logged_in', 401 ],
+			[ 'a 403 page that is not JSON', 'invalid_json', 403 ],
+			[ 'a JSON 403 from a firewall', 403, 403 ],
+		] )( 'retries normally on %s', async ( _name, code, status ) => {
 			mockPostSyncUpdate.mockResolvedValueOnce( syncResponse );
 
 			const onStatusChange = jest.fn();
@@ -1656,11 +1680,10 @@ describe( 'polling-manager', () => {
 
 			await jest.advanceTimersByTimeAsync( 0 );
 
-			// Fail with a 401 — should go through normal retry path.
 			mockPostSyncUpdate.mockRejectedValueOnce( {
-				code: 'rest_not_logged_in',
-				message: 'You are not currently logged in.',
-				data: { status: 401 },
+				code,
+				message: 'The request failed.',
+				data: { status },
 			} );
 			await jest.advanceTimersByTimeAsync( 4000 );
 
@@ -1731,12 +1754,13 @@ describe( 'polling-manager', () => {
 			expect( mockPostSyncUpdateNonBlocking ).not.toHaveBeenCalled();
 		} );
 
-		it( 'resumes polling for a newly-registered room after a generic 403 unregistered all rooms', async () => {
+		it( 'resumes polling for a newly-registered room after a generic 403 paused polling', async () => {
 			mockPostSyncUpdate.mockResolvedValueOnce( syncResponse );
 
+			const session = createMockSession( 1 );
 			pollingManager.registerRoom( {
 				room: 'test-room',
-				session: createMockSession( 1 ),
+				session,
 				log: jest.fn(),
 				onStatusChange: jest.fn(),
 			} );
@@ -1745,12 +1769,8 @@ describe( 'polling-manager', () => {
 			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 1 );
 
 			// Next poll: a generic 403 without room details.
-			// All rooms get unregistered and the poll loop stops.
-			mockPostSyncUpdate.mockRejectedValueOnce( {
-				code: 'rest_cannot_edit',
-				message: 'You do not have permission to perform this action.',
-				data: { status: 403 },
-			} );
+			// The room stays and the poll loop stops.
+			mockPostSyncUpdate.mockRejectedValueOnce( loginEndedError );
 			await jest.advanceTimersByTimeAsync( 4000 );
 			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 2 );
 
@@ -1776,6 +1796,106 @@ describe( 'polling-manager', () => {
 
 			await jest.advanceTimersByTimeAsync( 0 );
 			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 3 );
+			expect(
+				mockPostSyncUpdate.mock.calls[ 2 ][ 0 ].rooms.map(
+					( room ) => room.room
+				)
+			).toEqual( [ 'test-room', 'new-room' ] );
+			expect( session.destroy ).not.toHaveBeenCalled();
+		} );
+
+		it( 'pauses when the login ends, and sends every edit after the next login', async () => {
+			mockPostSyncUpdate.mockResolvedValueOnce( syncResponse );
+
+			const session = createMockSession( 1 );
+			const onLocalUpdate = getOnLocalUpdate( session );
+			const onStatusChange = jest.fn();
+			pollingManager.registerRoom( {
+				room: 'test-room',
+				session,
+				log: jest.fn(),
+				onStatusChange,
+			} );
+			await jest.advanceTimersByTimeAsync( 0 );
+
+			const failedEdit = createMockUpdate( 3 );
+			const editWhilePaused = createMockUpdate( 6 );
+			onLocalUpdate( failedEdit, 3 );
+			mockPostSyncUpdate.mockRejectedValue( loginEndedError );
+			await jest.advanceTimersByTimeAsync( 4000 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 2 );
+
+			onLocalUpdate( editWhilePaused, 6 );
+			await jest.advanceTimersByTimeAsync( 60000 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 2 );
+			// WordPress shows its own login message.
+			expect( onStatusChange ).not.toHaveBeenCalledWith(
+				expect.objectContaining( { status: 'disconnected' } )
+			);
+
+			// The user also lost the right to edit, and the editor hears it.
+			// A return to the tab makes one request. Another return during that
+			// request makes one more, and the pause renews.
+			mockPostSyncUpdate.mockRejectedValue( {
+				...loginEndedError,
+				code: 'rest_cannot_edit',
+			} );
+			simulateVisibilityChange( 'hidden' );
+			simulateVisibilityChange( 'visible' );
+			simulateVisibilityChange( 'hidden' );
+			simulateVisibilityChange( 'visible' );
+			await jest.advanceTimersByTimeAsync( 60000 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 4 );
+			expect( onStatusChange ).toHaveBeenLastCalledWith( {
+				status: 'disconnected',
+				error: expect.objectContaining( {
+					code: 'authentication-failed',
+				} ),
+			} );
+
+			mockPostSyncUpdate.mockResolvedValue( syncResponse );
+			logIn();
+			await jest.advanceTimersByTimeAsync( 0 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 5 );
+			expect(
+				mockPostSyncUpdate.mock.calls[ 4 ][ 0 ].rooms[ 0 ].updates
+			).toEqual( [ failedEdit, editWhilePaused ] );
+
+			// The pause is over: a save sends the next edit at once.
+			onLocalUpdate( createMockUpdate( 3 ), 3 );
+			void flushUpdatesNow();
+			await jest.advanceTimersByTimeAsync( 0 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 6 );
+		} );
+
+		it( 'retries once when the login comes during the failing request', async () => {
+			mockPostSyncUpdate.mockRejectedValueOnce( loginEndedError );
+			mockPostSyncUpdate.mockRejectedValue( {
+				...loginEndedError,
+				code: 'rest_sync_user_changed',
+			} );
+			const onStatusChange = jest.fn();
+			pollingManager.registerRoom( {
+				room: 'test-room',
+				session: createMockSession( 1 ),
+				log: jest.fn(),
+				onStatusChange,
+			} );
+			// The first request is on its way.
+			logIn();
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 1 );
+			await jest.advanceTimersByTimeAsync( 0 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 2 );
+
+			// Another user logged in: a pause, and the editor hears why.
+			await jest.advanceTimersByTimeAsync( 60000 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 2 );
+			expect( onStatusChange ).toHaveBeenLastCalledWith( {
+				status: 'disconnected',
+				error: expect.objectContaining( {
+					code: 'user-changed',
+				} ),
+			} );
 		} );
 	} );
 

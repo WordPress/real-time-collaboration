@@ -1239,6 +1239,11 @@ if ( ! class_exists( 'WP_WebSocket_Sync_Server' ) ) {
 				return new WP_Error( 'websocket_invalid_cookie', 'Invalid auth cookie.' );
 			}
 
+			// A tab syncs only under the login that opened it.
+			if ( isset( $request['query']['user_id'] ) && (int) $request['query']['user_id'] !== (int) $cookie_user ) {
+				return new WP_Error( 'rest_sync_user_changed', 'Another user opened this editor.' );
+			}
+
 			// 3. Check permission before admitting the connection.
 			wp_set_current_user( 0 );
 			wp_set_current_user( (int) $cookie_user );

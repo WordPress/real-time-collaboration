@@ -89,6 +89,23 @@ no row repeats. Plain `ws://` must never leave a dev box;
 the `wss://` address behind TLS goes in the "WebSocket server"
 setting.
 
+## When a login ends
+
+When a login ends while a post is open, the tab keeps its unsent edits and
+polling pauses. WordPress shows its own login message. Polling continues
+when WordPress Heartbeat reports the new login, also one in another tab. A
+paused tab also tries once each time the user switches back to it, which
+covers a site without Heartbeat. The websocket transport keeps trying to
+open its socket, and that works after the login. A tab syncs only for the
+user who opened it. While another user is logged in, polling stays paused,
+and the editor shows a notice. If the first user did not log out, an open
+socket keeps syncing for that user. The tab then stops only when the socket
+has to connect again.
+
+Polling pauses in the same way when the server refuses the tab for another
+reason, for example because the user lost the right to edit posts. The
+visual editor then shows its dialog about permissions.
+
 ## When the last editor leaves
 
 A room keeps changes received by the server when tabs close, reload, or
@@ -295,13 +312,15 @@ neither sends nor shows carets.
   falls back to the timer when they cannot.
 - **The sync daemon** (the `websocket` transport): one PHP CLI
   process per site. Run it separately from web and cron workers, behind
-  TLS with WordPress cookies, Origin, and WebSocket upgrade headers passed. The proxy read timeout must
+  TLS with WordPress cookies, Origin, the query string, and WebSocket upgrade headers passed. The proxy read timeout must
   exceed the <!-- const:IDLE_TIMEOUT_S -->45<!-- /const -->-second idle timeout.
   `GET /health` checks the loop. `GET /ready` returns 503 until the
   database check succeeds, when that check is stale, or after shutdown
   starts. Editing connection limits leave reserved slots for probes.
   The daemon checks the database every five seconds. Clients use polling
   when storage or the socket fails.
+  Restart the daemon after a plugin update. It runs the old code until then.
+  Reload open editors too, for the same reason.
 
   `--max-lifetime=<seconds>` restarts the process after a random 90–100%
   of that interval. Zero disables the limit. A process manager must restart
@@ -386,7 +405,8 @@ becomes a label value.
 - `reason` of a refused WebSocket: `missing_cookie` (often a proxy that
   does not pass cookies on), `invalid_cookie`, `origin_not_allowed`,
   `cannot_edit`, `connection_limit_exceeded`, `ip_limit_exceeded`,
-  `not_ready`, `cache_refresh_failed` and `handshake_timeout`. Health
+  `not_ready`, `cache_refresh_failed`, `handshake_timeout` and `other`
+  (the socket address names another user than the login). Health
   checks and scrapes are not counted. Neither is a socket the daemon
   closes before it reads the request, which it does when it already
   holds its limit of WebSockets and

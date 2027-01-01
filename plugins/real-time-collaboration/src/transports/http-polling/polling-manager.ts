@@ -1,4 +1,9 @@
 /**
+ * WordPress dependencies
+ */
+import { addAction } from '@wordpress/hooks';
+
+/**
  * Internal dependencies
  */
 import { getClientLimitPerRoom } from '../connection-limit';
@@ -145,11 +150,17 @@ interface WPRestError {
 /**
  * Check if an error is a forbidden (403) response from the WordPress REST
  * API. These errors have a `data.status` property set by WP_Error.
+ * WordPress uses `rest_` codes for them. A firewall usually does not.
  *
  * @param error The caught error to inspect.
  */
 function isForbiddenError( error: unknown ): error is WPRestError {
-	return ( error as WPRestError | undefined )?.data?.status === 403;
+	const { code, data } = ( error ?? {} ) as Partial< WPRestError >;
+	return (
+		data?.status === 403 &&
+		typeof code === 'string' &&
+		code.startsWith( 'rest_' )
+	);
 }
 
 /**
@@ -202,8 +213,8 @@ function isEngineMismatchError( error: unknown ): error is WPRestError {
  * rooms listed in the error data. The updates of the remaining rooms go
  * out again on the next poll.
  *
- * If the error does not include room details, it is treated as a generic auth
- * failure and all rooms are unregistered.
+ * If the error does not include room details, it is treated as a login that
+ * ended. Every room keeps its session and its unsent edits, and sync pauses.
  *
  * @param error          The forbidden error, narrowed via isForbiddenError.
  * @param requestedRooms The rooms that were in the failing request.
@@ -244,20 +255,34 @@ function handleForbiddenError(
 			roomStates.get( room.room )?.session.connectionLost();
 		}
 	} else {
-		// Generic auth failure (e.g. not logged in) — unregister all rooms.
-		const rooms = [ ...roomStates.keys() ];
-		for ( const room of rooms ) {
-			const state = roomStates.get( room );
-			if ( state ) {
-				state.log(
-					'Permission denied, unregistering room',
-					{ error },
-					'error',
-					true // force
-				);
-				unregisterRoom( room, { sendDisconnectSignal: false } );
-			}
+		markRequestLost( { rooms: requestedRooms } );
+
+		if ( loggedInDuringRequest ) {
+			// Each login gives one signal, and it came already.
+			repollImmediately = true;
+			return;
 		}
+
+		isPausedUntilLogin = true;
+		roomStates.forEach( ( state ) => {
+			state.log(
+				'Permission denied, pausing sync until the user logs in again',
+				{ error },
+				'error',
+				true // force
+			);
+			// WordPress shows its own message when the login ended.
+			if ( 'rest_cookie_invalid_nonce' !== error.code ) {
+				state.onStatusChange( {
+					status: 'disconnected',
+					error: new ConnectionError(
+						'rest_sync_user_changed' === error.code
+							? ConnectionErrorCode.USER_CHANGED
+							: ConnectionErrorCode.AUTHENTICATION_FAILED
+					),
+				} );
+			}
+		} );
 	}
 }
 
@@ -363,13 +388,26 @@ let hasCheckedConnectionLimit = false;
 let isManualRetry = false;
 let hasCollaborators = false;
 let isActiveBrowser = 'visible' === document.visibilityState;
+/*
+ * Set when the server refused the whole request, usually because the login
+ * ended. Only the next login, a tab that becomes visible, a new room and the
+ * dialog's Retry button make a request then. That request ends the pause or
+ * renews it.
+ */
+let isPausedUntilLogin = false;
+/*
+ * Whether the user logged in again or returned to the tab after the latest
+ * request started.
+ */
+let loggedInDuringRequest = false;
 let isPolling = false;
 let isUnloadPending = false;
 let pollInterval = POLLING_INTERVAL_IN_MS;
 let pollingTimeoutId: ReturnType< typeof setTimeout > | null = null;
 /*
- * Set when a room restarted under us during this poll: the next poll must
- * follow at once (cursor 0) instead of waiting out the interval.
+ * Set when a room restarted under us during this poll, or the user logged in
+ * again: the next poll must follow at once instead of waiting out the
+ * interval.
  */
 let repollImmediately = false;
 let syncRequestBodySizeLimit = MAX_SYNC_REQUEST_BODY_SIZE_IN_BYTES;
@@ -476,10 +514,11 @@ function boundedByQueuedWork( delay: number | null ): number | null {
 
 /**
  * Sends what waits now, and resolves once that request has returned (or
- * failed). Used before a save and when the tab goes hidden.
+ * failed). Used before a save and when the tab goes hidden. Resolves at
+ * once while sync waits for a login.
  */
 export function flushUpdatesNow(): Promise< void > {
-	if ( 0 === roomStates.size || ! hasQueuedUpdates() ) {
+	if ( 0 === roomStates.size || isPausedUntilLogin || ! hasQueuedUpdates() ) {
 		return Promise.resolve();
 	}
 	return new Promise< void >( ( resolve ) => {
@@ -578,10 +617,10 @@ function scheduleNext( delay: number | null ): void {
  * message) can fire many times a second, and each retry that fails at
  * once counts toward the "connection lost" dialog. An offline tab would
  * show it within a moment. Only the dialog's own Retry button retries at
- * once.
+ * once. The wake paths do not poll at all while sync waits for a login.
  */
 function pollNow(): void {
-	if ( 0 === roomStates.size ) {
+	if ( 0 === roomStates.size || isPausedUntilLogin ) {
 		return;
 	}
 	if ( consecutiveFailures > 0 && ! isManualRetry ) {
@@ -615,7 +654,7 @@ function pollNow(): void {
  * returns.
  */
 function reschedule(): void {
-	if ( 0 === roomStates.size ) {
+	if ( 0 === roomStates.size || isPausedUntilLogin ) {
 		return;
 	}
 	if ( pollingTimeoutId ) {
@@ -830,6 +869,16 @@ function pollIfRoomIsAhead( cursor: number ): void {
 	} );
 }
 
+/**
+ * The user logged in again.
+ */
+function handleLogin(): void {
+	loggedInDuringRequest = true;
+	if ( isPausedUntilLogin ) {
+		poll();
+	}
+}
+
 function installAdvisoryHooks(): void {
 	if ( advisoryHooksInstalled ) {
 		return;
@@ -837,6 +886,12 @@ function installAdvisoryHooks(): void {
 	advisoryHooksInstalled = true;
 	installSignaling();
 	installSignalingLifecycle();
+	// Heartbeat fires this once after the user logs in again.
+	addAction(
+		'heartbeat.nonces-expired',
+		'real-time-collaboration/resume-after-login',
+		handleLogin
+	);
 	onOthersChanged( ( others ) => {
 		if ( others ) {
 			pollNow();
@@ -984,6 +1039,8 @@ function handleVisibilityChange() {
 
 	if ( isActiveBrowser && ! wasActive ) {
 		fastDiscoveryUntil = Date.now() + FAST_DISCOVERY_WINDOW_MS;
+		// The user may have logged in while a request was on its way.
+		loggedInDuringRequest = true;
 		/*
 		 * Remove scheduled polling and repoll immediately when reactivated.
 		 *
@@ -1003,7 +1060,8 @@ function handleVisibilityChange() {
 			poll();
 		} else if ( ! isPolling && 0 < roomStates.size ) {
 			// A stopped loop: poll once now (company may have arrived while
-			// hidden, and the discovery window just reopened).
+			// hidden, and the discovery window just reopened). The user may
+			// also have logged in again.
 			poll();
 		}
 	}
@@ -1331,16 +1389,16 @@ function markConnected( roomsInRequest: RoomState[] ): void {
 
 /**
  * Handles a failed request: permission and engine fences drop the
- * affected rooms, a too-large body shrinks the next one, a protocol
- * mismatch ends everything, and anything else backs off and sends the
- * same updates again.
+ * affected rooms, a login that ended pauses sync, a too-large body
+ * shrinks the next one, a protocol mismatch ends everything, and anything
+ * else backs off and sends the same updates again.
  *
  * @param error          What the request threw.
  * @param payload        The request.
  * @param roomsInRequest The rooms it carried.
  * @param startedAt      When it started (for the inspector).
- * @return Whether the loop must stop: every room is gone, or the server
- *         cannot speak our protocol.
+ * @return Whether the loop must stop: every room is gone, the login ended,
+ *         or the server cannot speak our protocol.
  */
 function handleRequestFailure(
 	error: unknown,
@@ -1361,13 +1419,10 @@ function handleRequestFailure(
 	}
 
 	// A 403 response means the user does not have permission to
-	// sync a specific entity. Silently unregister the affected
-	// room(s) and let polling continue for the rest.
+	// sync a specific entity, or is not logged in any more.
 	if ( isForbiddenError( error ) ) {
 		handleForbiddenError( error, payload.rooms );
-		// If every room was unregistered, stop the poll loop instead of
-		// scheduling another tick.
-		return roomStates.size === 0;
+		return roomStates.size === 0 || isPausedUntilLogin;
 	}
 
 	if ( isEngineMismatchError( error ) ) {
@@ -1492,12 +1547,13 @@ function handleRequestFailure(
 }
 
 /**
- * Finishes a poll: the flush waiters count these.
+ * Finishes a poll: the flush waiters count these. When the loop stopped, no
+ * later poll will come, so every waiter is done.
  */
 function finishSend(): void {
 	sendsFinished++;
 	for ( const waiter of sendDoneResolvers.splice( 0 ) ) {
-		if ( waiter.target <= sendsFinished ) {
+		if ( ! isPolling || waiter.target <= sendsFinished ) {
 			waiter.resolve();
 		} else {
 			sendDoneResolvers.push( waiter );
@@ -1514,6 +1570,9 @@ function poll(): void {
 			isPolling = false;
 			return;
 		}
+
+		isPausedUntilLogin = false;
+		loggedInDuringRequest = false;
 
 		// Reset the unloading flag at the start of each poll cycle so
 		// it doesn't permanently suppress disconnect after the user
@@ -1573,29 +1632,27 @@ function poll(): void {
 			// Whatever the cause, the probe's signals never arrived: back to
 			// the outbox for the next carrier.
 			probeFailed( payload.advisory?.seq );
-			if (
-				handleRequestFailure(
-					error,
-					payload,
-					roomsInRequest,
-					pollStarted
-				)
-			) {
-				// Reset isPolling so a future registerRoom() call can
-				// restart the loop.
-				isPolling = false;
-				return;
-			}
+			// Reset isPolling when the loop stops, so a future
+			// registerRoom() call or the next login can restart it.
+			isPolling = ! handleRequestFailure(
+				error,
+				payload,
+				roomsInRequest,
+				pollStarted
+			);
 		}
 
 		if ( pollInFlightCounted ) {
 			pollInFlightCounted = false;
 			finishSend();
 		}
+		if ( ! isPolling ) {
+			return;
+		}
 		if ( repollImmediately ) {
-			// A room restarted under us during this poll: the next poll
-			// must follow at once (cursor 0) instead of waiting out the
-			// interval.
+			// A room restarted under us during this poll (cursor 0), or
+			// the user logged in again: the next poll must follow at once
+			// instead of waiting out the interval.
 			repollImmediately = false;
 			scheduleNext( 0 );
 			return;
@@ -1920,6 +1977,7 @@ function dropRoom( room: string ): void {
  */
 function retryNow(): void {
 	isManualRetry = true;
+	isPausedUntilLogin = false;
 	pollNow();
 }
 

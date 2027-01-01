@@ -13,7 +13,9 @@ import {
 /**
  * WordPress dependencies
  */
-import { addFilter, removeFilter } from '@wordpress/hooks';
+import { select } from '@wordpress/data';
+import { addFilter, applyFilters, removeFilter } from '@wordpress/hooks';
+import { store as noticesStore } from '@wordpress/notices';
 
 /**
  * Internal dependencies
@@ -37,8 +39,13 @@ import {
 	createIntentLogProvider,
 	type IntentLogProviderOptions,
 } from '../../../plugins/real-time-collaboration/src/editor/provider';
+import {
+	ConnectionError,
+	ConnectionErrorCode,
+} from '../../../plugins/real-time-collaboration/src/registry/connection-error';
 import { resetProviderCreatorsForTesting } from '../../../plugins/real-time-collaboration/src/registry/transports';
 import type {
+	ConnectionStatus,
 	EngineSessionCodec,
 	ProviderCreator,
 } from '../../../plugins/real-time-collaboration/src/registry/types';
@@ -90,6 +97,7 @@ const NAMESPACE = 'real-time-collaboration/provider-test';
 let wire: WireServer;
 /** The connection of every session the provider made, in order. */
 let links: Array< { session: EngineSessionCodec; link: WireLink } > = [];
+let reportStatus: ( status: ConnectionStatus ) => void;
 
 const transport: ProviderCreator = async ( { session } ) => {
 	// The session is the intent-log session the provider made.
@@ -101,7 +109,12 @@ const transport: ProviderCreator = async ( { session } ) => {
 		),
 	} );
 
-	return { destroy: () => {}, on: () => {} };
+	return {
+		destroy: () => {},
+		on: ( _event, callback ) => {
+			reportStatus = callback as typeof reportStatus;
+		},
+	};
 };
 
 const context: EntitySyncContext = {
@@ -409,6 +422,34 @@ describe( 'provider: loading a record', () => {
 		expect( tab.provider.isLoaded?.( 'postType', 'post', 1 ) ).toBe(
 			false
 		);
+	} );
+
+	it( 'shows a notice, and not the dialog, until the first user is back', async () => {
+		const isDialogOff = () =>
+			applyFilters( 'editor.isSyncConnectionErrorHandled', false );
+		await openTab( [ paragraph( 'c-1', 'One', 'p1' ) ] );
+
+		reportStatus( {
+			status: 'disconnected',
+			error: new ConnectionError( ConnectionErrorCode.USER_CHANGED ),
+		} );
+		reportStatus( { status: 'disconnected', willAutoRetryInMs: 1 } );
+		expect( select( noticesStore ).getNotices() ).toHaveLength( 1 );
+		expect( isDialogOff() ).toBe( true );
+
+		reportStatus( { status: 'connected' } );
+		expect( select( noticesStore ).getNotices() ).toHaveLength( 0 );
+		expect( isDialogOff() ).toBe( false );
+
+		// The user lost the right to edit: the dialog tells that.
+		reportStatus( {
+			status: 'disconnected',
+			error: new ConnectionError(
+				ConnectionErrorCode.AUTHENTICATION_FAILED
+			),
+		} );
+		expect( select( noticesStore ).getNotices() ).toHaveLength( 0 );
+		expect( isDialogOff() ).toBe( false );
 	} );
 } );
 

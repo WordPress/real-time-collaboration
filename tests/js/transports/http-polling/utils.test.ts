@@ -33,6 +33,7 @@ describe( 'http-polling utils', () => {
 
 		it( 'sends a POST request to the sync endpoint', async () => {
 			mockApiFetch.mockResolvedValue( { rooms: [] } );
+			Object.assign( window, { _wpCollaborationUserId: 7 } );
 
 			const payload = {
 				rooms: [
@@ -49,7 +50,7 @@ describe( 'http-polling utils', () => {
 			await postSyncUpdate( payload );
 
 			expect( mockApiFetch ).toHaveBeenCalledWith( {
-				data: payload,
+				data: { ...payload, user_id: 7 },
 				method: 'POST',
 				path: '/wp-rtc/v1/updates',
 			} );
