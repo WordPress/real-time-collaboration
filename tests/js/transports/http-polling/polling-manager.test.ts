@@ -1663,7 +1663,10 @@ describe( 'polling-manager', () => {
 			).toEqual( failedPrimaryRoom!.updates );
 		} );
 
-		it( 'retries normally on a 401 (not treated as forbidden)', async () => {
+		it.each( [
+			[ 'a 401', 'rest_not_logged_in', 401 ],
+			[ 'a 403 page that is not JSON', 'invalid_json', 403 ],
+		] )( 'retries normally on %s', async ( _name, code, status ) => {
 			mockPostSyncUpdate.mockResolvedValueOnce( syncResponse );
 
 			const onStatusChange = jest.fn();
@@ -1676,11 +1679,10 @@ describe( 'polling-manager', () => {
 
 			await jest.advanceTimersByTimeAsync( 0 );
 
-			// Fail with a 401 — should go through normal retry path.
 			mockPostSyncUpdate.mockRejectedValueOnce( {
-				code: 'rest_not_logged_in',
-				message: 'You are not currently logged in.',
-				data: { status: 401 },
+				code,
+				message: 'The request failed.',
+				data: { status },
 			} );
 			await jest.advanceTimersByTimeAsync( 4000 );
 

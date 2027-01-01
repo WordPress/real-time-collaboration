@@ -150,11 +150,15 @@ interface WPRestError {
 /**
  * Check if an error is a forbidden (403) response from the WordPress REST
  * API. These errors have a `data.status` property set by WP_Error.
+ * A body that is not JSON, such as a firewall page, is not one of them.
  *
  * @param error The caught error to inspect.
  */
 function isForbiddenError( error: unknown ): error is WPRestError {
-	return ( error as WPRestError | undefined )?.data?.status === 403;
+	return (
+		( error as WPRestError | undefined )?.data?.status === 403 &&
+		( error as WPRestError | undefined )?.code !== 'invalid_json'
+	);
 }
 
 /**
