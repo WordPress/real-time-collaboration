@@ -1666,6 +1666,7 @@ describe( 'polling-manager', () => {
 		it.each( [
 			[ 'a 401', 'rest_not_logged_in', 401 ],
 			[ 'a 403 page that is not JSON', 'invalid_json', 403 ],
+			[ 'a JSON 403 from a firewall', 'access_denied', 403 ],
 		] )( 'retries normally on %s', async ( _name, code, status ) => {
 			mockPostSyncUpdate.mockResolvedValueOnce( syncResponse );
 
