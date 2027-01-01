@@ -381,6 +381,25 @@ describe( 'polling-manager cadence', () => {
 		).toHaveLength( 1 );
 	} );
 
+	it( 'a flush (before a save) does not wait for a request while sync waits for a login', async () => {
+		// The login ended: the server refuses the first request.
+		mockPostSyncUpdate.mockRejectedValue( {
+			code: 'rest_cookie_invalid_nonce',
+			data: { status: 403 },
+		} );
+		const session = register();
+		session.addUpdate( { type: 'update', data: 'AA==' }, 1 );
+		const resolved: string[] = [];
+		void flushUpdatesNow().then( () => resolved.push( 'before' ) );
+		await jest.advanceTimersByTimeAsync( 0 );
+		expect( resolved ).toEqual( [ 'before' ] );
+
+		void flushUpdatesNow().then( () => resolved.push( 'during' ) );
+		await jest.advanceTimersByTimeAsync( 0 );
+		expect( resolved ).toEqual( [ 'before', 'during' ] );
+		expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 1 );
+	} );
+
 	it( 'a lone tab going hidden sends its unsent work once, unless a pagehide follows', async () => {
 		mockPostSyncUpdate.mockResolvedValue( response( [ 1 ] ) );
 		const session = register();

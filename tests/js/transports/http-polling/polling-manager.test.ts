@@ -202,6 +202,7 @@ function getServerAwareness(
 
 describe( 'polling-manager', () => {
 	let pollingManager: PollingManager;
+	let flushUpdatesNow: () => Promise< void >;
 	let mockPostSyncUpdate: jest.Mock<
 		typeof import('../../../../plugins/real-time-collaboration/src/transports/http-polling/utils').postSyncUpdate
 	>;
@@ -209,6 +210,7 @@ describe( 'polling-manager', () => {
 		typeof import('../../../../plugins/real-time-collaboration/src/transports/http-polling/utils').postSyncUpdateNonBlocking
 	>;
 	let mockApplyFilters: jest.Mock;
+	let mockAddAction: jest.Mock;
 	let inspector: typeof import('../../../../plugins/real-time-collaboration/src/transports/http-polling/../../../src/debug/inspector').syncDebugApi;
 
 	beforeEach( () => {
@@ -219,11 +221,13 @@ describe( 'polling-manager', () => {
 		jest.isolateModules( () => {
 			const managerModule = require( '../../../../plugins/real-time-collaboration/src/transports/http-polling/polling-manager' );
 			pollingManager = managerModule.pollingManager;
+			flushUpdatesNow = managerModule.flushUpdatesNow;
 			mockPostSyncUpdate =
 				require( '../../../../plugins/real-time-collaboration/src/transports/http-polling/utils' ).postSyncUpdate;
 			mockPostSyncUpdateNonBlocking =
 				require( '../../../../plugins/real-time-collaboration/src/transports/http-polling/utils' ).postSyncUpdateNonBlocking;
 			mockApplyFilters = require( '@wordpress/hooks' ).applyFilters;
+			mockAddAction = require( '@wordpress/hooks' ).addAction;
 			// Same isolated registry as the polling manager: the inspector
 			// buffer must be the instance the tap writes to.
 			inspector =
@@ -1392,6 +1396,22 @@ describe( 'polling-manager', () => {
 	} );
 
 	describe( 'forbidden error handling', () => {
+		// The server's answer to a request without a valid login.
+		const loginEndedError = {
+			code: 'rest_cookie_invalid_nonce',
+			message: 'Cookie check failed',
+			data: { status: 403 },
+		};
+
+		// What Heartbeat does once after the user logs in again.
+		function logIn(): void {
+			for ( const [ hook, , callback ] of mockAddAction.mock.calls ) {
+				if ( 'heartbeat.nonces-expired' === hook ) {
+					( callback as () => void )();
+				}
+			}
+		}
+
 		it( 'silently unregisters only the forbidden room on a 403', async () => {
 			// Respond with two rooms on the first poll.
 			const twoRoomResponse = {
@@ -1731,12 +1751,13 @@ describe( 'polling-manager', () => {
 			expect( mockPostSyncUpdateNonBlocking ).not.toHaveBeenCalled();
 		} );
 
-		it( 'resumes polling for a newly-registered room after a generic 403 unregistered all rooms', async () => {
+		it( 'resumes polling for a newly-registered room after a generic 403 paused polling', async () => {
 			mockPostSyncUpdate.mockResolvedValueOnce( syncResponse );
 
+			const session = createMockSession( 1 );
 			pollingManager.registerRoom( {
 				room: 'test-room',
-				session: createMockSession( 1 ),
+				session,
 				log: jest.fn(),
 				onStatusChange: jest.fn(),
 			} );
@@ -1745,12 +1766,8 @@ describe( 'polling-manager', () => {
 			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 1 );
 
 			// Next poll: a generic 403 without room details.
-			// All rooms get unregistered and the poll loop stops.
-			mockPostSyncUpdate.mockRejectedValueOnce( {
-				code: 'rest_cannot_edit',
-				message: 'You do not have permission to perform this action.',
-				data: { status: 403 },
-			} );
+			// The room stays and the poll loop stops.
+			mockPostSyncUpdate.mockRejectedValueOnce( loginEndedError );
 			await jest.advanceTimersByTimeAsync( 4000 );
 			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 2 );
 
@@ -1776,6 +1793,75 @@ describe( 'polling-manager', () => {
 
 			await jest.advanceTimersByTimeAsync( 0 );
 			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 3 );
+			expect(
+				mockPostSyncUpdate.mock.calls[ 2 ][ 0 ].rooms.map(
+					( room ) => room.room
+				)
+			).toEqual( [ 'test-room', 'new-room' ] );
+			expect( session.destroy ).not.toHaveBeenCalled();
+		} );
+
+		it( 'pauses when the login ends, and sends every edit after the next login', async () => {
+			mockPostSyncUpdate.mockResolvedValueOnce( syncResponse );
+
+			const session = createMockSession( 1 );
+			const onLocalUpdate = getOnLocalUpdate( session );
+			const onStatusChange = jest.fn();
+			pollingManager.registerRoom( {
+				room: 'test-room',
+				session,
+				log: jest.fn(),
+				onStatusChange,
+			} );
+			await jest.advanceTimersByTimeAsync( 0 );
+
+			const failedEdit = createMockUpdate( 3 );
+			const editWhilePaused = createMockUpdate( 6 );
+			onLocalUpdate( failedEdit, 3 );
+			mockPostSyncUpdate.mockRejectedValue( loginEndedError );
+			await jest.advanceTimersByTimeAsync( 4000 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 2 );
+
+			onLocalUpdate( editWhilePaused, 6 );
+			await jest.advanceTimersByTimeAsync( 60000 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 2 );
+			// WordPress shows its own login message.
+			expect( onStatusChange ).not.toHaveBeenCalledWith(
+				expect.objectContaining( { status: 'disconnected' } )
+			);
+
+			mockPostSyncUpdate.mockResolvedValue( syncResponse );
+			logIn();
+			await jest.advanceTimersByTimeAsync( 0 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 3 );
+			expect(
+				mockPostSyncUpdate.mock.calls[ 2 ][ 0 ].rooms[ 0 ].updates
+			).toEqual( [ failedEdit, editWhilePaused ] );
+
+			// The pause is over: a save sends the next edit at once.
+			onLocalUpdate( createMockUpdate( 3 ), 3 );
+			void flushUpdatesNow();
+			await jest.advanceTimersByTimeAsync( 0 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 4 );
+		} );
+
+		it( 'retries once when the login comes during the failing request', async () => {
+			mockPostSyncUpdate.mockRejectedValue( loginEndedError );
+			pollingManager.registerRoom( {
+				room: 'test-room',
+				session: createMockSession( 1 ),
+				log: jest.fn(),
+				onStatusChange: jest.fn(),
+			} );
+			// The first request is on its way.
+			logIn();
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 1 );
+			await jest.advanceTimersByTimeAsync( 0 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 2 );
+
+			// The retry is refused too, without a new login: a pause.
+			await jest.advanceTimersByTimeAsync( 60000 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 2 );
 		} );
 	} );
 

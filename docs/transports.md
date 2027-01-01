@@ -89,6 +89,15 @@ no row repeats. Plain `ws://` must never leave a dev box;
 the `wss://` address behind TLS goes in the "WebSocket server"
 setting.
 
+## When a login ends
+
+When a login ends while a post is open, the tab keeps its unsent edits and
+polling pauses. WordPress shows its own login message. Polling continues
+when WordPress Heartbeat reports the new login, also one in another tab. A
+paused tab also tries once each time the user switches back to it, which
+covers a site without Heartbeat. The websocket transport keeps trying to
+open its socket, and that works after the login.
+
 ## When the last editor leaves
 
 A room keeps changes received by the server when tabs close, reload, or
