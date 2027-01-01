@@ -1833,14 +1833,25 @@ describe( 'polling-manager', () => {
 				expect.objectContaining( { status: 'disconnected' } )
 			);
 
+			// The user also lost the right to edit, and the editor hears it.
 			// A return to the tab makes one request. Another return during that
 			// request makes one more, and the pause renews.
+			mockPostSyncUpdate.mockRejectedValue( {
+				...loginEndedError,
+				code: 'rest_cannot_edit',
+			} );
 			simulateVisibilityChange( 'hidden' );
 			simulateVisibilityChange( 'visible' );
 			simulateVisibilityChange( 'hidden' );
 			simulateVisibilityChange( 'visible' );
 			await jest.advanceTimersByTimeAsync( 60000 );
 			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 4 );
+			expect( onStatusChange ).toHaveBeenLastCalledWith( {
+				status: 'disconnected',
+				error: expect.objectContaining( {
+					code: 'authentication-failed',
+				} ),
+			} );
 
 			mockPostSyncUpdate.mockResolvedValue( syncResponse );
 			logIn();
@@ -1882,7 +1893,7 @@ describe( 'polling-manager', () => {
 			expect( onStatusChange ).toHaveBeenLastCalledWith( {
 				status: 'disconnected',
 				error: expect.objectContaining( {
-					code: 'authentication-failed',
+					code: 'user-changed',
 				} ),
 			} );
 		} );

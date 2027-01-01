@@ -206,10 +206,11 @@ describe( 'an edit sent on a WebSocket that dies before the server reads it', ()
 		} );
 		const onChange = jest.fn();
 		session.onChange( onChange );
+		const onStatusChange = jest.fn();
 		websocketManager.registerRoom( {
 			room: ROOM,
 			session,
-			onStatusChange: jest.fn(),
+			onStatusChange,
 		} );
 		await jest.advanceTimersByTimeAsync( 0 );
 		const firstSocket = latestSocket();
@@ -231,6 +232,7 @@ describe( 'an edit sent on a WebSocket that dies before the server reads it', ()
 			code: 'rest_cookie_invalid_nonce',
 			data: { status: 403 },
 		} );
+		onStatusChange.mockClear();
 		firstSocket.close();
 		await jest.advanceTimersByTimeAsync( 1000 );
 		expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 1 );
@@ -238,6 +240,10 @@ describe( 'an edit sent on a WebSocket that dies before the server reads it', ()
 		// The user logs in, so the next socket opens.
 		const secondSocket = latestSocket();
 		expect( secondSocket ).not.toBe( firstSocket );
+		// Until then, polling alone reports: once for its one request.
+		expect( onStatusChange.mock.calls ).toEqual( [
+			[ { status: 'connecting' } ],
+		] );
 		secondSocket.open();
 		await jest.advanceTimersByTimeAsync( 0 );
 		expect(

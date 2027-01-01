@@ -271,11 +271,14 @@ function handleForbiddenError(
 				'error',
 				true // force
 			);
-			if ( 'rest_sync_user_changed' === error.code ) {
+			// WordPress shows its own message when the login ended.
+			if ( 'rest_cookie_invalid_nonce' !== error.code ) {
 				state.onStatusChange( {
 					status: 'disconnected',
 					error: new ConnectionError(
-						ConnectionErrorCode.AUTHENTICATION_FAILED
+						'rest_sync_user_changed' === error.code
+							? ConnectionErrorCode.USER_CHANGED
+							: ConnectionErrorCode.AUTHENTICATION_FAILED
 					),
 				} );
 			}
@@ -386,9 +389,10 @@ let isManualRetry = false;
 let hasCollaborators = false;
 let isActiveBrowser = 'visible' === document.visibilityState;
 /*
- * Set when the server refused a request because the login ended. Only the
- * next login, a tab that becomes visible, a new room and the dialog's Retry
- * button make a request then. That request ends the pause or renews it.
+ * Set when the server refused the whole request, usually because the login
+ * ended. Only the next login, a tab that becomes visible, a new room and the
+ * dialog's Retry button make a request then. That request ends the pause or
+ * renews it.
  */
 let isPausedUntilLogin = false;
 /*

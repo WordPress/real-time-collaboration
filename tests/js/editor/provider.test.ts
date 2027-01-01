@@ -431,15 +431,23 @@ describe( 'provider: loading a record', () => {
 
 		reportStatus( {
 			status: 'disconnected',
-			error: new ConnectionError(
-				ConnectionErrorCode.AUTHENTICATION_FAILED
-			),
+			error: new ConnectionError( ConnectionErrorCode.USER_CHANGED ),
 		} );
 		reportStatus( { status: 'disconnected', willAutoRetryInMs: 1 } );
 		expect( select( noticesStore ).getNotices() ).toHaveLength( 1 );
 		expect( isDialogOff() ).toBe( true );
 
 		reportStatus( { status: 'connected' } );
+		expect( select( noticesStore ).getNotices() ).toHaveLength( 0 );
+		expect( isDialogOff() ).toBe( false );
+
+		// The user lost the right to edit: the dialog tells that.
+		reportStatus( {
+			status: 'disconnected',
+			error: new ConnectionError(
+				ConnectionErrorCode.AUTHENTICATION_FAILED
+			),
+		} );
 		expect( select( noticesStore ).getNotices() ).toHaveLength( 0 );
 		expect( isDialogOff() ).toBe( false );
 	} );

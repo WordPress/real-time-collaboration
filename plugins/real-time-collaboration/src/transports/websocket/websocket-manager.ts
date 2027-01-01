@@ -754,9 +754,12 @@ function connect(): void {
 		return;
 	}
 	connecting = true;
-	rooms.forEach( ( state ) =>
-		state.onStatusChange( { status: 'connecting' } )
-	);
+	rooms.forEach( ( state ) => {
+		// Polling reports the status of the rooms that it serves.
+		if ( ! state.held ) {
+			state.onStatusChange( { status: 'connecting' } );
+		}
+	} );
 	clearConnectAttemptTimer();
 	connectAttemptTimer = setTimeout( () => {
 		connectAttemptTimer = null;

@@ -346,7 +346,10 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 				return new WP_Error(
 					'rest_cannot_edit',
 					__( 'Client ID is already in use by another user.', 'real-time-collaboration' ),
-					array( 'status' => 403 )
+					array(
+						'status' => 403,
+						'rooms'  => array( $room ),
+					)
 				);
 			}
 

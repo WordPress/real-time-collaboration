@@ -1303,6 +1303,7 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		);
 
 		$this->assertErrorResponse( 'rest_cannot_edit', $response, 403 );
+		$this->assertSame( array( $room ), $response->get_data()['data']['rooms'] );
 	}
 
 	public function test_sync_is_only_for_the_user_who_opened_the_editor() {

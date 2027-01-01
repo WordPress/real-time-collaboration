@@ -1391,10 +1391,7 @@ export function createIntentLogProvider(
 
 				provider.on( 'status', ( status ) => {
 					const error = 'error' in status ? status.error : undefined;
-					if (
-						ConnectionErrorCode.AUTHENTICATION_FAILED ===
-						error?.code
-					) {
+					if ( ConnectionErrorCode.USER_CHANGED === error?.code ) {
 						isOtherUser = true;
 						dispatch( noticesStore ).createErrorNotice(
 							__(

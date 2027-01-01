@@ -102,6 +102,10 @@ and the editor shows a notice. If the first user did not log out, an open
 socket keeps syncing for that user. The tab then stops only when the socket
 has to connect again.
 
+Polling pauses in the same way when the server refuses the tab for another
+reason, for example because the user lost the right to edit posts. The
+visual editor then shows its dialog about permissions.
+
 ## When the last editor leaves
 
 A room keeps changes received by the server when tabs close, reload, or
