@@ -23,6 +23,9 @@
       ],
       "@wordpress/data": [
         "./gutenberg/packages/data/build-types"
+      ],
+      "@wordpress/notices": [
+        "./gutenberg/packages/notices/build-types"
       ]
     },
     "jsx": "react-jsx",

@@ -264,14 +264,22 @@ function handleForbiddenError(
 		}
 
 		isPausedUntilLogin = true;
-		roomStates.forEach( ( state ) =>
+		roomStates.forEach( ( state ) => {
 			state.log(
 				'Permission denied, pausing sync until the user logs in again',
 				{ error },
 				'error',
 				true // force
-			)
-		);
+			);
+			if ( 'rest_sync_user_changed' === error.code ) {
+				state.onStatusChange( {
+					status: 'disconnected',
+					error: new ConnectionError(
+						ConnectionErrorCode.AUTHENTICATION_FAILED
+					),
+				} );
+			}
+		} );
 	}
 }
 

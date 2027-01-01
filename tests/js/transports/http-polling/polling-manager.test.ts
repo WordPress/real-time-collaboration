@@ -1849,12 +1849,17 @@ describe( 'polling-manager', () => {
 		} );
 
 		it( 'retries once when the login comes during the failing request', async () => {
-			mockPostSyncUpdate.mockRejectedValue( loginEndedError );
+			mockPostSyncUpdate.mockRejectedValueOnce( loginEndedError );
+			mockPostSyncUpdate.mockRejectedValue( {
+				...loginEndedError,
+				code: 'rest_sync_user_changed',
+			} );
+			const onStatusChange = jest.fn();
 			pollingManager.registerRoom( {
 				room: 'test-room',
 				session: createMockSession( 1 ),
 				log: jest.fn(),
-				onStatusChange: jest.fn(),
+				onStatusChange,
 			} );
 			// The first request is on its way.
 			logIn();
@@ -1862,9 +1867,15 @@ describe( 'polling-manager', () => {
 			await jest.advanceTimersByTimeAsync( 0 );
 			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 2 );
 
-			// The retry is refused too, without a new login: a pause.
+			// Another user logged in: a pause, and the editor hears why.
 			await jest.advanceTimersByTimeAsync( 60000 );
 			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 2 );
+			expect( onStatusChange ).toHaveBeenLastCalledWith( {
+				status: 'disconnected',
+				error: expect.objectContaining( {
+					code: 'authentication-failed',
+				} ),
+			} );
 		} );
 	} );
 

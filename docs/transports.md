@@ -97,7 +97,8 @@ when WordPress Heartbeat reports the new login, also one in another tab. A
 paused tab also tries once each time the user switches back to it, which
 covers a site without Heartbeat. The websocket transport keeps trying to
 open its socket, and that works after the login. A tab syncs only for the
-user who opened it, so it stays paused while another user is logged in.
+user who opened it. While another user is logged in, it stays paused, and
+the editor shows a notice.
 
 ## When the last editor leaves
 

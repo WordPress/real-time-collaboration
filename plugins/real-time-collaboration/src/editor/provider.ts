@@ -3,6 +3,10 @@
  */
 // eslint-disable-next-line import/no-unresolved -- Provided by the editor runtime.
 import { parse } from '@wordpress/blocks';
+import { dispatch } from '@wordpress/data';
+import { addFilter } from '@wordpress/hooks';
+import { __ } from '@wordpress/i18n';
+import { store as noticesStore } from '@wordpress/notices';
 
 /**
  * Internal dependencies
@@ -26,6 +30,7 @@ import {
 	type IntentLogSession,
 } from '../engines/intent-log-session';
 import { flushUpdatesNow } from '../transports/http-polling/polling-manager';
+import { ConnectionErrorCode } from '../registry/connection-error';
 import { getProviderCreators } from '../registry/transports';
 import type { ProviderCreatorResult } from '../registry/types';
 import { createEntityConflictSource } from '../review/entity-source';
@@ -440,6 +445,13 @@ export function createIntentLogProvider(
 				._wpCollaborationUserId
 		) || 0;
 	const collections = createCollectionRooms( context, userId );
+	// A notice replaces the editor's dialog, which the code editor lacks.
+	let isOtherUser = false;
+	addFilter(
+		'editor.isSyncConnectionErrorHandled',
+		'real-time-collaboration/other-user',
+		( isHandled ) => isHandled || isOtherUser
+	);
 
 	const keyOf = (
 		kind: string,
@@ -1377,7 +1389,31 @@ export function createIntentLogProvider(
 					session: state.session,
 				} );
 
-				provider.on( 'status', onStatusChange );
+				provider.on( 'status', ( status ) => {
+					const error = 'error' in status ? status.error : undefined;
+					if (
+						ConnectionErrorCode.AUTHENTICATION_FAILED ===
+						error?.code
+					) {
+						isOtherUser = true;
+						dispatch( noticesStore ).createErrorNotice(
+							__(
+								'You are logged in as a different user, so this tab stopped syncing. Log in with the first account to continue, or copy your changes before you reload.',
+								'real-time-collaboration'
+							),
+							{ id: 'wp-rtc-other-user', isDismissible: false }
+						);
+					} else if (
+						isOtherUser &&
+						( error || 'connected' === status.status )
+					) {
+						isOtherUser = false;
+						dispatch( noticesStore ).removeNotice(
+							'wp-rtc-other-user'
+						);
+					}
+					onStatusChange( status );
+				} );
 
 				return provider;
 			} )
