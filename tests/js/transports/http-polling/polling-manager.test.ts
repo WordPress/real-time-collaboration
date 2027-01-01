@@ -1666,7 +1666,7 @@ describe( 'polling-manager', () => {
 		it.each( [
 			[ 'a 401', 'rest_not_logged_in', 401 ],
 			[ 'a 403 page that is not JSON', 'invalid_json', 403 ],
-			[ 'a JSON 403 from a firewall', 'access_denied', 403 ],
+			[ 'a JSON 403 from a firewall', 403, 403 ],
 		] )( 'retries normally on %s', async ( _name, code, status ) => {
 			mockPostSyncUpdate.mockResolvedValueOnce( syncResponse );
 
@@ -1833,19 +1833,28 @@ describe( 'polling-manager', () => {
 				expect.objectContaining( { status: 'disconnected' } )
 			);
 
+			// A return to the tab makes one request. Another return during that
+			// request makes one more, and the pause renews.
+			simulateVisibilityChange( 'hidden' );
+			simulateVisibilityChange( 'visible' );
+			simulateVisibilityChange( 'hidden' );
+			simulateVisibilityChange( 'visible' );
+			await jest.advanceTimersByTimeAsync( 60000 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 4 );
+
 			mockPostSyncUpdate.mockResolvedValue( syncResponse );
 			logIn();
 			await jest.advanceTimersByTimeAsync( 0 );
-			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 3 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 5 );
 			expect(
-				mockPostSyncUpdate.mock.calls[ 2 ][ 0 ].rooms[ 0 ].updates
+				mockPostSyncUpdate.mock.calls[ 4 ][ 0 ].rooms[ 0 ].updates
 			).toEqual( [ failedEdit, editWhilePaused ] );
 
 			// The pause is over: a save sends the next edit at once.
 			onLocalUpdate( createMockUpdate( 3 ), 3 );
 			void flushUpdatesNow();
 			await jest.advanceTimersByTimeAsync( 0 );
-			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 4 );
+			expect( mockPostSyncUpdate ).toHaveBeenCalledTimes( 6 );
 		} );
 
 		it( 'retries once when the login comes during the failing request', async () => {

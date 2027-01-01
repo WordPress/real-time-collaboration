@@ -391,7 +391,10 @@ let isActiveBrowser = 'visible' === document.visibilityState;
  * button make a request then. That request ends the pause or renews it.
  */
 let isPausedUntilLogin = false;
-/** Whether the login signal came after the latest request started. */
+/*
+ * Whether the user logged in again or returned to the tab after the latest
+ * request started.
+ */
 let loggedInDuringRequest = false;
 let isPolling = false;
 let isUnloadPending = false;
@@ -1032,6 +1035,8 @@ function handleVisibilityChange() {
 
 	if ( isActiveBrowser && ! wasActive ) {
 		fastDiscoveryUntil = Date.now() + FAST_DISCOVERY_WINDOW_MS;
+		// The user may have logged in while a request was on its way.
+		loggedInDuringRequest = true;
 		/*
 		 * Remove scheduled polling and repoll immediately when reactivated.
 		 *

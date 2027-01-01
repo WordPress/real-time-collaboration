@@ -97,8 +97,10 @@ when WordPress Heartbeat reports the new login, also one in another tab. A
 paused tab also tries once each time the user switches back to it, which
 covers a site without Heartbeat. The websocket transport keeps trying to
 open its socket, and that works after the login. A tab syncs only for the
-user who opened it. While another user is logged in, it stays paused, and
-the editor shows a notice.
+user who opened it. While another user is logged in, polling stays paused,
+and the editor shows a notice. If the first user did not log out, an open
+socket keeps syncing for that user. The tab then stops only when the socket
+has to connect again.
 
 ## When the last editor leaves
 
@@ -314,6 +316,7 @@ neither sends nor shows carets.
   The daemon checks the database every five seconds. Clients use polling
   when storage or the socket fails.
   Restart the daemon after a plugin update. It runs the old code until then.
+  Reload open editors too, for the same reason.
 
   `--max-lifetime=<seconds>` restarts the process after a random 90–100%
   of that interval. Zero disables the limit. A process manager must restart
@@ -398,7 +401,8 @@ becomes a label value.
 - `reason` of a refused WebSocket: `missing_cookie` (often a proxy that
   does not pass cookies on), `invalid_cookie`, `origin_not_allowed`,
   `cannot_edit`, `connection_limit_exceeded`, `ip_limit_exceeded`,
-  `not_ready`, `cache_refresh_failed` and `handshake_timeout`. Health
+  `not_ready`, `cache_refresh_failed`, `handshake_timeout` and `other`
+  (the socket address names another user than the login). Health
   checks and scrapes are not counted. Neither is a socket the daemon
   closes before it reads the request, which it does when it already
   holds its limit of WebSockets and
