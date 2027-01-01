@@ -316,6 +316,15 @@ class WP_RTC_HTTP_Polling_Sync_Server implements WP_RTC_Transport {
 	 * @return bool|WP_Error True if user has permission, otherwise WP_Error with details.
 	 */
 	public function check_permissions( WP_REST_Request $request ) {
+		// A tab syncs only under the login that opened it.
+		if ( isset( $request['user_id'] ) && get_current_user_id() !== (int) $request['user_id'] ) {
+			return new WP_Error(
+				'rest_sync_user_changed',
+				__( 'Another user opened this editor.', 'real-time-collaboration' ),
+				array( 'status' => 403 )
+			);
+		}
+
 		// Minimum cap check. Is user logged in with a contributor role or higher?
 		if ( ! current_user_can( 'edit_posts' ) ) {
 			return new WP_Error(

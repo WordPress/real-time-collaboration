@@ -1305,6 +1305,22 @@ class Tests_Collaboration_WpHttpPollingSyncServer extends WP_Test_REST_Controlle
 		$this->assertErrorResponse( 'rest_cannot_edit', $response, 403 );
 	}
 
+	public function test_sync_is_only_for_the_user_who_opened_the_editor() {
+		wp_set_current_user( self::$editor_id );
+		$request = new WP_REST_Request( 'POST', '/wp-rtc/v1/updates' );
+		$params  = array(
+			'rooms'   => array( $this->build_room( $this->get_post_room() ) ),
+			'user_id' => self::$editor_id,
+		);
+
+		$request->set_body_params( $params );
+		$this->assertSame( 200, rest_get_server()->dispatch( $request )->get_status() );
+
+		$params['user_id'] = self::$editor_id + 1;
+		$request->set_body_params( $params );
+		$this->assertErrorResponse( 'rest_sync_user_changed', rest_get_server()->dispatch( $request ), 403 );
+	}
+
 	/*
 	 * Multiple rooms tests.
 	 */

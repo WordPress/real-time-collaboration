@@ -20,7 +20,7 @@ class Tests_WebSocket_Authentication extends WP_UnitTestCase {
 		return wp_generate_auth_cookie( $user_id ?? $this->editor_id, time() + 3600, 'logged_in' );
 	}
 
-	private function authenticate( string $cookie, array $headers = array() ) {
+	private function authenticate( string $cookie, array $headers = array(), array $query = array() ) {
 		$method = new ReflectionMethod( $this->server, 'authenticate_handshake' );
 		$method->setAccessible( true );
 		return $method->invoke(
@@ -33,6 +33,7 @@ class Tests_WebSocket_Authentication extends WP_UnitTestCase {
 					),
 					$headers
 				),
+				'query'   => $query,
 			)
 		);
 	}
@@ -44,7 +45,9 @@ class Tests_WebSocket_Authentication extends WP_UnitTestCase {
 			'user_id' => $this->editor_id,
 		);
 		$this->assertSame( $expected, $this->authenticate( $cookie ) );
-		$this->assertSame( $expected, $this->authenticate( $cookie ), 'The session can open another socket without a token request.' );
+		$this->assertSame( $expected, $this->authenticate( $cookie, array(), array( 'user_id' => (string) $this->editor_id ) ), 'The session can open another socket without a token request.' );
+		$refused = $this->authenticate( $cookie, array(), array( 'user_id' => (string) ( $this->editor_id + 1 ) ) );
+		$this->assertSame( 'rest_sync_user_changed', $refused->get_error_code(), 'The socket is only for the user who opened the editor.' );
 	}
 
 	public function test_requires_a_valid_cookie() {

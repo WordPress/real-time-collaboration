@@ -96,7 +96,8 @@ polling pauses. WordPress shows its own login message. Polling continues
 when WordPress Heartbeat reports the new login, also one in another tab. A
 paused tab also tries once each time the user switches back to it, which
 covers a site without Heartbeat. The websocket transport keeps trying to
-open its socket, and that works after the login.
+open its socket, and that works after the login. A tab syncs only for the
+user who opened it, so it stays paused while another user is logged in.
 
 ## When the last editor leaves
 
@@ -304,13 +305,14 @@ neither sends nor shows carets.
   falls back to the timer when they cannot.
 - **The sync daemon** (the `websocket` transport): one PHP CLI
   process per site. Run it separately from web and cron workers, behind
-  TLS with WordPress cookies, Origin, and WebSocket upgrade headers passed. The proxy read timeout must
+  TLS with WordPress cookies, Origin, the query string, and WebSocket upgrade headers passed. The proxy read timeout must
   exceed the <!-- const:IDLE_TIMEOUT_S -->45<!-- /const -->-second idle timeout.
   `GET /health` checks the loop. `GET /ready` returns 503 until the
   database check succeeds, when that check is stale, or after shutdown
   starts. Editing connection limits leave reserved slots for probes.
   The daemon checks the database every five seconds. Clients use polling
   when storage or the socket fails.
+  Restart the daemon after a plugin update. It runs the old code until then.
 
   `--max-lifetime=<seconds>` restarts the process after a random 90–100%
   of that interval. Zero disables the limit. A process manager must restart

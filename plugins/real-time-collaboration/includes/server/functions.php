@@ -310,8 +310,8 @@ if ( ! function_exists( 'wp_rtc_print_client_settings' ) ) {
 		wp_add_inline_script(
 			'wp-core-data',
 			'window._wpCollaborationSync = ' . wp_json_encode( $sync ) . ';' .
-			// Shown in the browser only. The server stamps the real user
-			// on every edit from the signed-in request.
+			// The server stamps the real user on every edit from the
+			// signed-in request.
 			'window._wpCollaborationUserId = ' . wp_json_encode( get_current_user_id() ) . ';' .
 			'window._wpCollaborationTransportConfig = ' . wp_json_encode( $transport_config ) . ';' .
 			// Decides what the review screens show. The server checks the

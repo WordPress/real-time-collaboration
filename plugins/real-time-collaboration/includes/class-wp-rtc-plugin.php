@@ -306,9 +306,12 @@ if ( ! class_exists( 'WP_RTC_Plugin' ) ) {
 			if ( in_array( WP_WebSocket_Sync_Transport::TRANSPORT_SLUG, (array) $transports, true ) ) {
 				// No address set means no daemon: the browser gets an empty
 				// address, does not try the socket, and polls.
-				$config[ WP_WebSocket_Sync_Transport::TRANSPORT_SLUG ] = array(
-					'url' => WP_WebSocket_Sync_Transport::has_socket_address() ? WP_WebSocket_Sync_Transport::get_socket_url() : '',
-				);
+				$url = WP_WebSocket_Sync_Transport::has_socket_address() ? WP_WebSocket_Sync_Transport::get_socket_url() : '';
+				if ( '' !== $url ) {
+					// The user who opened the page. The daemon refuses another login.
+					$url .= ( str_contains( $url, '?' ) ? '&' : '?' ) . 'user_id=' . get_current_user_id();
+				}
+				$config[ WP_WebSocket_Sync_Transport::TRANSPORT_SLUG ] = array( 'url' => $url );
 			}
 			return $config;
 		}
